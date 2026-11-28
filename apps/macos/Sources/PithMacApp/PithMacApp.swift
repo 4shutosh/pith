@@ -124,6 +124,14 @@ struct ContentView: View {
                             contentLeading: directory.leading,
                             contentWidth: directory.width
                         )
+                    } else if controller.listScreen?.taskScope != nil {
+                        TasksView(
+                            controller: controller,
+                            tasks: controller.tasks,
+                            tags: controller.tags,
+                            contentLeading: layout.leading,
+                            contentWidth: layout.width
+                        )
                     } else if controller.listScreen == .settings {
                         let directory = EditorLayout.compute(
                             windowWidth: proxy.size.width,
@@ -159,7 +167,7 @@ struct ContentView: View {
 
 
                 HStack(spacing: 0) {
-                    Sidebar(controller: controller, shortcuts: shortcuts, showSearch: $showSearch)
+                    Sidebar(controller: controller, shortcuts: shortcuts, tags: controller.tags, showSearch: $showSearch)
                         .padding(.top, topBarHeight)
                         .frame(width: Self.sidebarWidth)
                         .background(Theme.sidebar)
@@ -172,6 +180,42 @@ struct ContentView: View {
                 .offset(x: sidebarShown ? 0 : -(Self.sidebarWidth + 1))
                 .allowsHitTesting(sidebarShown)
                 .onHover { if compact { peek(.sidebar, $0) } }
+
+                if let blockId = controller.tagPickerBlockId {
+                    ZStack(alignment: .top) {
+                        Theme.sidebar.opacity(0.55)
+                            .ignoresSafeArea()
+                            .onTapGesture { controller.closeTagPicker() }
+                            .transition(.opacity)
+                        TagPicker(
+                            tags: controller.tags.tags,
+                            current: controller.tagPickerTags,
+                            onToggle: { controller.toggleTaskTag(blockId, $0) },
+                            onDismiss: { controller.closeTagPicker() }
+                        )
+                        .padding(.top, PaletteLayout.top)
+                        .transition(.scale(scale: 0.97).combined(with: .opacity))
+                    }
+                    .zIndex(9)
+                }
+
+                if let request = controller.statusMenu {
+                    ZStack(alignment: .topLeading) {
+                        Color.clear
+                            .contentShape(Rectangle())
+                            .onTapGesture { controller.closeStatusMenu() }
+                        let origin = MenuPlacement.origin(anchor: request.anchor, menu: TaskStatusMenu.size, container: proxy.size)
+                        TaskStatusMenu(current: request.current, style: settings.taskMarkStyle) { state in
+                            controller.pickStatus(state)
+                        } onDismiss: {
+                            controller.closeStatusMenu()
+                        }
+                        .offset(x: origin.x, y: origin.y)
+                        .transition(.scale(scale: 0.97, anchor: .topLeading).combined(with: .opacity))
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .zIndex(11)
+                }
 
                 if showSearch {
                     ZStack(alignment: .top) {
@@ -210,6 +254,9 @@ struct ContentView: View {
                 .padding(16)
             }
             .animation(Motion.pop, value: showSearch)
+            .animation(Motion.pop, value: controller.tagPickerBlockId)
+            .animation(Motion.pop, value: controller.statusMenu)
+            .coordinateSpace(name: RootSpace.name)
             .onAppear { sidebarCompact = compact }
             .onChange(of: compact) { now in
                 sidebarCompact = now

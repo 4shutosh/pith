@@ -293,6 +293,9 @@ fn a_version_1_database_migrates_and_supports_undo_groups() -> Result<()> {
             "DROP INDEX idx_txns_actor_undo_group;
              ALTER TABLE txns DROP COLUMN undo_group;
              ALTER TABLE pages DROP COLUMN favorite;
+             DROP INDEX idx_pages_one_default_tag;
+             ALTER TABLE pages DROP COLUMN tracked;
+             ALTER TABLE pages DROP COLUMN default_tag;
              DROP TABLE view_log;
              DROP INDEX idx_blocks_page_live;
              CREATE INDEX idx_blocks_page ON blocks(page_id);
@@ -341,7 +344,7 @@ fn multi_word_tags_keep_their_bracket_form_as_source() -> Result<()> {
 }
 
 #[test]
-fn cycling_a_task_walks_todo_doing_done_and_back_to_plain() -> Result<()> {
+fn cycling_a_task_walks_todo_doing_done_and_back_to_todo() -> Result<()> {
     let mut f = Fixture::new()?;
     let (a, _) = f.block(None, None, "Write the ADR")?;
 
@@ -357,7 +360,7 @@ fn cycling_a_task_walks_todo_doing_done_and_back_to_plain() -> Result<()> {
             "TODO Write the ADR",
             "DOING Write the ADR",
             "DONE Write the ADR",
-            "Write the ADR",
+            "TODO Write the ADR",
         ]
     );
     Ok(())

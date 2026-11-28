@@ -1,3 +1,6 @@
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -7,6 +10,7 @@ use crate::journal::resolve_journal_date;
 use crate::ops::Op;
 use crate::order;
 use crate::store::Store;
+use crate::tasks::{TaskFilter, TaskState};
 use crate::types::{Origin, Page, SearchHit, TxMeta};
 
 const MIN_SHORT_ID_LEN: usize = 6;
@@ -95,6 +99,30 @@ pub struct HistoryEntry {
     pub summary: String,
     pub undoes: Option<Id>,
     pub is_undone: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TagItem {
+    pub id: Id,
+    pub short_id: String,
+    pub title: String,
+    pub is_default: bool,
+    pub todo: u32,
+    pub doing: u32,
+    pub waiting: u32,
+    pub done: u32,
+    pub canceled: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TaskListItem {
+    pub id: Id,
+    pub short_id: String,
+    pub version: i64,
+    pub state: String,
+    pub tags: Vec<String>,
+    pub breadcrumb: Vec<String>,
+    pub content: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -392,6 +420,86 @@ impl<'a> Api<'a> {
             },
         };
         self.execute_write(vec![op], meta, dry_run)
+    }
+
+    pub fn tags(&self) -> Result<Vec<TagItem>> {
+        let mut out = Vec::new();
+        for tag in self.store.task_overview()?.tags {
+            out.push(TagItem {
+                id: tag.page.id,
+                short_id: self.store.short_id(tag.page.id)?,
+                title: tag.page.title,
+                is_default: tag.page.default_tag,
+                todo: tag.counts.todo,
+                doing: tag.counts.doing,
+                waiting: tag.counts.waiting,
+                done: tag.counts.done,
+                canceled: tag.counts.canceled,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn tasks(&self, tag: Option<&str>, state: Option<TaskState>) -> Result<Vec<TaskListItem>> {
+        let tag = tag.map(|t| self.resolve_live_page(t)).transpose()?;
+        let mut titles: HashMap<Id, String> = HashMap::new();
+        let mut out = Vec::new();
+        for item in self.store.task_list(TaskFilter {
+            tag,
+            state,
+            open_only: false,
+        })? {
+            let mut tag_titles = Vec::with_capacity(item.tags.len());
+            for id in item.tags {
+                tag_titles.push(match titles.entry(id) {
+                    Entry::Occupied(known) => known.get().clone(),
+                    Entry::Vacant(slot) => {
+                        let page = self.store.get_page(id)?.ok_or(Error::NotFound(id))?;
+                        slot.insert(page.title).clone()
+                    }
+                });
+            }
+            out.push(TaskListItem {
+                id: item.row.id,
+                short_id: self.store.short_id(item.row.id)?,
+                version: item.row.version,
+                state: item.state.keyword().to_string(),
+                tags: tag_titles,
+                breadcrumb: item.crumbs.into_iter().map(|c| c.label).collect(),
+                content: item.row.rendered_content,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn track_tag(
+        &mut self,
+        target: &str,
+        tracked: bool,
+        meta: &TxMeta,
+        dry_run: bool,
+    ) -> Result<WriteOutcome> {
+        let page_id = self.resolve_live_page(target)?;
+        let ops = self.store.tag_tracked_ops(page_id, tracked)?;
+        self.execute_write(ops, meta, dry_run)
+    }
+
+    pub fn default_tag(
+        &mut self,
+        target: &str,
+        meta: &TxMeta,
+        dry_run: bool,
+    ) -> Result<WriteOutcome> {
+        let page_id = self.resolve_live_page(target)?;
+        let ops = self.store.default_tag_ops(page_id)?;
+        self.execute_write(ops, meta, dry_run)
+    }
+
+    fn resolve_live_page(&self, input: &str) -> Result<Id> {
+        match self.resolve_live_target(input)? {
+            ResolvedTarget::Page(id) => Ok(id),
+            ResolvedTarget::Block(_) => Err(Error::NotFoundRef(input.to_string())),
+        }
     }
 
     pub fn history(

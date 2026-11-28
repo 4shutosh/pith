@@ -15,7 +15,8 @@ final class RefreshPlanTests: XCTestCase {
             reloadAll: reloadAll,
             pages: pages,
             restructuredPages: restructured,
-            staleBlocks: stale
+            staleBlocks: stale,
+            tasksChanged: false
         )
     }
 

@@ -3,7 +3,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
-use pith_core::{Api, Error, Origin, SearchResultItem, ShowResult, Store, TxMeta, WriteOutcome};
+use pith_core::{
+    Api, Error, Origin, SearchResultItem, ShowResult, Store, TaskState, TxMeta, WriteOutcome,
+};
 use pith_md::{ExportReport, ImportOptions, ImportReport, export_markdown, import_logseq_db};
 use serde::Serialize;
 
@@ -11,6 +13,27 @@ use serde::Serialize;
 enum OutputFormat {
     Human,
     Json,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum CliTaskState {
+    Todo,
+    Doing,
+    Waiting,
+    Done,
+    Canceled,
+}
+
+impl From<CliTaskState> for TaskState {
+    fn from(value: CliTaskState) -> Self {
+        match value {
+            CliTaskState::Todo => Self::Todo,
+            CliTaskState::Doing => Self::Doing,
+            CliTaskState::Waiting => Self::Waiting,
+            CliTaskState::Done => Self::Done,
+            CliTaskState::Canceled => Self::Canceled,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -133,6 +156,16 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
+    Tags {
+        #[command(subcommand)]
+        action: Option<TagAction>,
+    },
+    Tasks {
+        #[arg(long)]
+        tag: Option<String>,
+        #[arg(long)]
+        state: Option<CliTaskState>,
+    },
     Import {
         #[command(subcommand)]
         source: ImportSource,
@@ -142,6 +175,25 @@ enum Command {
     },
     Example {
         cmd: Option<String>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum TagAction {
+    Track {
+        tag: String,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    Untrack {
+        tag: String,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    Default {
+        tag: String,
+        #[arg(long)]
+        dry_run: bool,
     },
 }
 
@@ -432,6 +484,64 @@ fn dispatch(api: &mut Api<'_>, cli: Cli) -> Result<(), Error> {
             let outcome = api.undo(&txn_id, &make_meta("undo"), force, dry_run)?;
             print_write_outcome(cli.output, &outcome)?;
         }
+        Command::Tags { action } => match action {
+            None => {
+                let tags = api.tags()?;
+                match cli.output {
+                    OutputFormat::Json => print_json(&tags)?,
+                    OutputFormat::Human => {
+                        if tags.is_empty() {
+                            println!("No tracked tags. Track one with `pith tags track <tag>`.");
+                        }
+                        for tag in tags {
+                            let default = if tag.is_default { "  (default)" } else { "" };
+                            println!(
+                                "#{title}{default}  {doing} doing, {todo} todo, {waiting} waiting, {done} done  (page {id})",
+                                title = tag.title,
+                                doing = tag.doing,
+                                todo = tag.todo,
+                                waiting = tag.waiting,
+                                done = tag.done,
+                                id = tag.short_id
+                            );
+                        }
+                    }
+                }
+            }
+            Some(TagAction::Track { tag, dry_run }) => {
+                let outcome = api.track_tag(&tag, true, &make_meta("track tag"), dry_run)?;
+                print_write_outcome(cli.output, &outcome)?;
+            }
+            Some(TagAction::Untrack { tag, dry_run }) => {
+                let outcome = api.track_tag(&tag, false, &make_meta("untrack tag"), dry_run)?;
+                print_write_outcome(cli.output, &outcome)?;
+            }
+            Some(TagAction::Default { tag, dry_run }) => {
+                let outcome = api.default_tag(&tag, &make_meta("set default tag"), dry_run)?;
+                print_write_outcome(cli.output, &outcome)?;
+            }
+        },
+        Command::Tasks { tag, state } => {
+            let items = api.tasks(tag.as_deref(), state.map(Into::into))?;
+            match cli.output {
+                OutputFormat::Json => print_json(&items)?,
+                OutputFormat::Human => {
+                    if items.is_empty() {
+                        println!("No tasks.");
+                    }
+                    for item in items {
+                        let first = item.content.lines().next().unwrap_or("");
+                        let tag: String = item.tags.iter().map(|t| format!("  #{t}")).collect();
+                        println!(
+                            "[{path}] {first}{tag}  ^{id} v{version}",
+                            path = item.breadcrumb.join(" / "),
+                            id = item.short_id,
+                            version = item.version
+                        );
+                    }
+                }
+            }
+        }
         Command::Import { .. } | Command::Export { .. } | Command::Example { .. } => {}
     }
 
@@ -587,6 +697,12 @@ fn print_example(cmd: Option<&str>) {
         }
         Some("move") => println!("pith move a1b2c3 --to \"Inbox\" --expected-version 1"),
         Some("rm") => println!("pith rm a1b2c3 --expected-version 1"),
+        Some("tags") => println!(
+            "pith tags\npith tags track pith\npith tags default inbox\npith tags untrack pith --dry-run"
+        ),
+        Some("tasks") => println!(
+            "pith tasks --state doing\npith tasks --tag pith\npith tasks --tag pith --state todo --output json"
+        ),
         Some("history") => println!("pith history\npith history --by agent:claude --limit 10"),
         Some("undo") => println!("pith undo 9f1c2e\npith undo 9f1c2e --force"),
         Some("import") => println!(
@@ -594,7 +710,7 @@ fn print_example(cmd: Option<&str>) {
         ),
         Some("export") => println!("pith export ./markdown-backup\npith export ./backup --json"),
         _ => println!(
-            "pith journal \"Hello [[Roadmap]]\"\npith show \"Roadmap\"\npith search \"Hello\"\npith backlinks \"Roadmap\"\npith import logseq export.sqlite --dry-run\npith export ./backup\npith history\npith undo <txn-id>\n\nRun `pith example <cmd>` for command-specific examples."
+            "pith journal \"Hello [[Roadmap]]\"\npith show \"Roadmap\"\npith search \"Hello\"\npith backlinks \"Roadmap\"\npith import logseq export.sqlite --dry-run\npith export ./backup\npith tags\npith tasks --state doing\npith history\npith undo <txn-id>\n\nRun `pith example <cmd>` for command-specific examples."
         ),
     }
 }

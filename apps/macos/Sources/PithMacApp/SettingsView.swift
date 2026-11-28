@@ -10,6 +10,7 @@ struct SettingsView: View {
     let contentWidth: CGFloat
     @Namespace private var themeNamespace
     @Namespace private var surfaceNamespace
+    @Namespace private var taskMarkNamespace
     @Namespace private var dateNamespace
     @Namespace private var accentNamespace
     @Namespace private var recentLimitNamespace
@@ -118,6 +119,40 @@ struct SettingsView: View {
                         }
                     }
                                 }
+
+                Rectangle().fill(Theme.divider).frame(height: 1)
+
+                SettingRow(stacked: isNarrow) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Task progress")
+                            .font(Typography.ui(TypeScale.listRow, .medium))
+                            .foregroundColor(Theme.textPrimary)
+                        Text("How in-progress tasks show the share of their subtasks done")
+                            .font(Typography.ui(TypeScale.meta))
+                            .foregroundColor(Theme.textTertiary)
+                    }
+                } control: {
+                    HStack(spacing: 12) {
+                        HStack(spacing: 6) {
+                            ForEach([0.25, 0.5, 0.75], id: \.self) { progress in
+                                StatusIcon(status: .doing, progress: progress, style: settings.taskMarkStyle)
+                            }
+                            StatusIcon(status: .done, style: settings.taskMarkStyle)
+                        }
+                        SegmentedGroup {
+                            ForEach(TaskMarkStyle.allCases) { style in
+                                SegmentedPill(
+                                    title: style.label,
+                                    isSelected: settings.taskMarkStyle == style,
+                                    namespace: taskMarkNamespace,
+                                    id: "taskMarkStyle"
+                                ) {
+                                    withAnimation(Motion.morph) { settings.taskMarkStyle = style }
+                                }
+                            }
+                        }
+                    }
+                }
 
                 Rectangle().fill(Theme.divider).frame(height: 1)
 

@@ -6,10 +6,13 @@ struct Sidebar: View {
     @ObservedObject var controller: OutlinerController
     @ObservedObject var shortcuts: ShortcutStore
     @ObservedObject var sidebarStore: SidebarStore = .shared
+    @ObservedObject var tags: TaskTagsModel
+    @ObservedObject private var settings = AppSettings.shared
     @Binding var showSearch: Bool
     @Namespace private var selectionNamespace
 
     @State private var showAllFavorites = false
+    @State private var showQuietTags = false
     @State private var isCreatingSection = false
     @State private var newSectionTitle = ""
     @State private var pendingPageForNewSection: String? = nil
@@ -71,6 +74,18 @@ struct Sidebar: View {
                 } action: {
                     controller.showAllPages()
                 }
+                SidebarNavItem(
+                    title: "Tasks",
+                    shortcut: shortcuts.displayString(for: .openTasks),
+                    count: tags.counts.open,
+                    countIsActive: tags.counts.doing > 0,
+                    isSelected: destination == .tasks,
+                    selectionNamespace: selectionNamespace
+                ) {
+                    InProgressIcon()
+                } action: {
+                    controller.showTasks(.open)
+                }
             }
             .padding(.bottom, 8)
 
@@ -80,6 +95,7 @@ struct Sidebar: View {
 
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
+                    tagsSection
                     favoritesSection
 
                     ForEach(Array(sidebarStore.sections.enumerated()), id: \.element.id) { index, section in
@@ -136,6 +152,76 @@ struct Sidebar: View {
         .padding(.top, 12)
         .padding(.horizontal, SidebarMetrics.outerInset)
         .animation(Motion.morph, value: destination)
+        .overlay {
+            if Blueprint.isOn {
+                let rail = SidebarMetrics.outerInset + SidebarMetrics.rowInset
+                BlueprintGuides(xs: [
+                    rail,
+                    rail + SidebarMetrics.iconWidth / 2,
+                    SidebarMetrics.outerInset + SidebarMetrics.textRail,
+                ])
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var tagsSection: some View {
+        let rows = TagSidebarRows(tags.tags)
+        CollapsibleSectionHeader(
+            title: "Tags",
+            count: tags.tags.count,
+            isCollapsed: sidebarStore.tagsCollapsed,
+            onToggle: {
+                withAnimation(Motion.fast) {
+                    sidebarStore.tagsCollapsed.toggle()
+                }
+            }
+        ) {
+            HashIcon()
+        }
+
+        if !sidebarStore.tagsCollapsed {
+            if tags.tags.isEmpty {
+                Text("Track a tag to follow its tasks")
+                    .font(Typography.ui(TypeScale.meta))
+                    .foregroundColor(Theme.textTertiary)
+                    .padding(.leading, SidebarMetrics.nestedInset)
+                    .frame(height: 24)
+            } else {
+                VStack(spacing: 1) {
+                    ForEach(rows.active, id: \.page.id) { tag in
+                        tagItem(tag)
+                    }
+                    if !rows.quiet.isEmpty {
+                        if showQuietTags {
+                            ForEach(rows.quiet, id: \.page.id) { tag in
+                                tagItem(tag)
+                            }
+                        }
+                        SidebarSubtleActionRow(
+                            title: showQuietTags ? "Hide quiet tags" : "Quiet · \(rows.quiet.count)",
+                            leadingInset: SidebarMetrics.nestedInset
+                        ) {
+                            withAnimation(Motion.fast) { showQuietTags.toggle() }
+                        }
+                    }
+                }
+                .animation(Motion.morph, value: rows.active.map(\.page.id))
+            }
+        }
+    }
+
+    private func tagItem(_ tag: FfiTrackedTag) -> some View {
+        SidebarTagItem(
+            tag: tag,
+            style: settings.taskMarkStyle,
+            isSelected: destination == .tag(tag.page.id),
+            selectionNamespace: selectionNamespace,
+            onOpen: { controller.showTasks(.tag(tag.page.id)) },
+            onOpenPage: { controller.selectPage(tag.page.id) },
+            onSetDefault: { controller.setDefaultTag(tag.page.id) },
+            onUntrack: { controller.setTagTracked(tag.page.id, false) }
+        )
     }
 
     @ViewBuilder
@@ -325,6 +411,7 @@ struct Sidebar: View {
             selectionNamespace: selectionNamespace,
             onOpen: { controller.selectPage(page.id) },
             onToggleFavorite: { controller.toggleFavorite(page.id) },
+            onTrackTag: page.journalDay == nil ? { controller.setTagTracked(page.id, true) } : nil,
             onNewSectionWithPage: {
                 beginNewSection(initialPageId: page.id)
             },
@@ -561,6 +648,8 @@ private struct SidebarSubtleActionRow: View {
 private struct SidebarNavItem<Icon: View>: View {
     let title: String
     var shortcut: String? = nil
+    var count: UInt32 = 0
+    var countIsActive = true
     let isSelected: Bool
     let selectionNamespace: Namespace.ID
     @ViewBuilder let icon: () -> Icon
@@ -583,6 +672,8 @@ private struct SidebarNavItem<Icon: View>: View {
                         .font(Typography.ui(11))
                         .foregroundColor(Theme.textTertiary)
                         .transition(.opacity)
+                } else if count > 0 {
+                    SidebarCount(value: count, highlighted: countIsActive)
                 }
             }
             .padding(.horizontal, SidebarMetrics.rowInset)
@@ -606,6 +697,7 @@ private struct SidebarPageItem: View {
     let selectionNamespace: Namespace.ID
     let onOpen: () -> Void
     let onToggleFavorite: () -> Void
+    let onTrackTag: (() -> Void)?
     let onNewSectionWithPage: () -> Void
     let onDelete: (() -> Void)?
     @ObservedObject private var settings = AppSettings.shared
@@ -633,6 +725,9 @@ private struct SidebarPageItem: View {
         .onHover { isHovered = $0 }
         .contextMenu {
             Button(page.favorite ? "Remove from Favorites" : "Add to Favorites", action: onToggleFavorite)
+            if let onTrackTag {
+                Button("Track as Tag", action: onTrackTag)
+            }
             if let section {
                 Button("Remove from “\(section.title)”") {
                     withAnimation(Motion.fast) {
@@ -660,6 +755,82 @@ private struct SidebarPageItem: View {
                 Divider()
                 Button("Delete Page", role: .destructive, action: onDelete)
             }
+        }
+    }
+}
+
+private struct SidebarCount: View {
+    let value: UInt32
+    let highlighted: Bool
+
+    var body: some View {
+        Text("\(value)")
+            .font(Typography.ui(TypeScale.label, .medium))
+            .monospacedDigit()
+            .foregroundColor(highlighted ? Theme.inProgress : Theme.textTertiary)
+    }
+}
+
+private struct SidebarTagItem: View {
+    let tag: FfiTrackedTag
+    let style: TaskMarkStyle
+    let isSelected: Bool
+    let selectionNamespace: Namespace.ID
+    let onOpen: () -> Void
+    let onOpenPage: () -> Void
+    let onSetDefault: () -> Void
+    let onUntrack: () -> Void
+    @State private var isHovered = false
+
+    private var open: UInt32 {
+        tag.counts.open
+    }
+
+    private var status: TaskStatus {
+        if open == 0 && tag.counts.done > 0 { return .done }
+        return tag.counts.doing > 0 ? .doing : .todo
+    }
+
+    var body: some View {
+        Button(action: onOpen) {
+            HStack(spacing: SidebarMetrics.iconGap) {
+                TaskMark(status: status, progress: max(TaskProgress.fraction(tag.counts), 0.001), style: style)
+                    .foregroundColor(tag.counts.doing > 0 ? Theme.inProgress : (status == .done ? Theme.done : Theme.textTertiary))
+                    .frame(width: SidebarMetrics.iconWidth)
+                Text(tag.page.title)
+                    .font(Typography.ui(13, isSelected ? .medium : .regular))
+                    .foregroundColor(isSelected || isHovered ? Theme.textStrong : Theme.textSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                if tag.page.defaultTag {
+                    Text("default")
+                        .font(Typography.ui(TypeScale.label))
+                        .foregroundColor(Theme.textTertiary)
+                        .padding(.horizontal, 4)
+                        .overlay(RoundedRectangle(cornerRadius: 4).stroke(Theme.divider, lineWidth: 1))
+                }
+                Spacer(minLength: 0)
+                if open > 0 {
+                    SidebarCount(value: open, highlighted: tag.counts.doing > 0)
+                }
+            }
+            .padding(.horizontal, SidebarMetrics.rowInset)
+            .frame(height: SidebarMetrics.rowHeight)
+            .background(RowBackground(isSelected: isSelected, isHovered: isHovered, namespace: selectionNamespace))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .cursor(.pointingHand)
+        .animation(Motion.hover, value: isHovered)
+        .onHover { isHovered = $0 }
+        .accessibilityLabel("\(tag.page.title), \(open) open, \(tag.counts.doing) in progress")
+        .contextMenu {
+            Button("Open Tag Page", action: onOpenPage)
+            if !tag.page.defaultTag {
+                Button("Set as Default Tag", action: onSetDefault)
+            }
+            Divider()
+            Button("Untrack Tag", action: onUntrack)
         }
     }
 }

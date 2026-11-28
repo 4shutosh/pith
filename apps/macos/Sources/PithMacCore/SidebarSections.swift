@@ -22,6 +22,7 @@ private struct SidebarStatePayload: Codable {
     var showRecent: Bool
     var recentLimit: Int
     var favoritesPreviewLimit: Int
+    var tagsCollapsed: Bool?
 }
 
 @MainActor
@@ -29,6 +30,7 @@ public final class SidebarStore: ObservableObject {
     public static let shared = SidebarStore()
 
     @Published public private(set) var sections: [SidebarSection] = []
+    @Published public var tagsCollapsed: Bool = false { didSet { save() } }
     @Published public var favoritesCollapsed: Bool = false { didSet { save() } }
     @Published public var recentCollapsed: Bool = false { didSet { save() } }
     @Published public var showRecent: Bool = true { didSet { save() } }
@@ -55,24 +57,24 @@ public final class SidebarStore: ObservableObject {
 
     public func pages(for section: SidebarSection, from allPages: [FfiPage]) -> [FfiPage] {
         let byId = Dictionary(uniqueKeysWithValues: allPages.map { ($0.id, $0) })
-        return section.pageIds.compactMap { byId[$0] }
+        return section.pageIds.compactMap { byId[$0] }.filter { !$0.tracked }
     }
 
     public func pages(for section: SidebarSection, in library: PageLibrary) -> [FfiPage] {
-        section.pageIds.compactMap { library[$0] }
+        section.pageIds.compactMap { library[$0] }.filter { !$0.tracked }
     }
 
     public func recentPages(from allPages: [FfiPage]) -> [FfiPage] {
         guard showRecent else { return [] }
         let excluded = allSectionPageIds
-        let candidates = allPages.filter { $0.journalDay == nil && !$0.favorite && !excluded.contains($0.id) }
+        let candidates = allPages.filter { $0.journalDay == nil && !$0.favorite && !$0.tracked && !excluded.contains($0.id) }
         return PageLibrary.recent(candidates, limit: max(1, recentLimit))
     }
 
     public func recentPages(in library: PageLibrary) -> [FfiPage] {
         guard showRecent else { return [] }
         let excluded = allSectionPageIds
-        let candidates = library.byId.values.filter { $0.journalDay == nil && !$0.favorite && !excluded.contains($0.id) }
+        let candidates = library.byId.values.filter { $0.journalDay == nil && !$0.favorite && !$0.tracked && !excluded.contains($0.id) }
         return PageLibrary.recent(candidates, limit: max(1, recentLimit))
     }
 
@@ -146,6 +148,7 @@ public final class SidebarStore: ObservableObject {
     }
 
     public func resetPreferences() {
+        tagsCollapsed = false
         favoritesCollapsed = false
         recentCollapsed = false
         showRecent = true
@@ -166,6 +169,7 @@ public final class SidebarStore: ObservableObject {
         showRecent = payload.showRecent
         recentLimit = payload.recentLimit
         favoritesPreviewLimit = payload.favoritesPreviewLimit
+        tagsCollapsed = payload.tagsCollapsed ?? false
     }
 
     private func save() {
@@ -176,7 +180,8 @@ public final class SidebarStore: ObservableObject {
             recentCollapsed: recentCollapsed,
             showRecent: showRecent,
             recentLimit: recentLimit,
-            favoritesPreviewLimit: favoritesPreviewLimit
+            favoritesPreviewLimit: favoritesPreviewLimit,
+            tagsCollapsed: tagsCollapsed
         )
         if let data = try? JSONEncoder().encode(payload) {
             defaults.set(data, forKey: storageKey)

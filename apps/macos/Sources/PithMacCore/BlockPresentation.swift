@@ -3,23 +3,55 @@ import PithCore
 public enum TaskStatus: Equatable {
     case todo
     case doing
-    case later
+    case waiting
     case done
     case canceled
 
     public init?(state: String) {
         switch state {
-        case "TODO": self = .todo
+        case "TODO", "LATER": self = .todo
         case "DOING", "NOW": self = .doing
-        case "LATER", "WAITING": self = .later
+        case "WAITING": self = .waiting
         case "DONE": self = .done
         case "CANCELED", "CANCELLED": self = .canceled
         default: return nil
         }
     }
 
+    public init(_ state: FfiTaskState) {
+        switch state {
+        case .todo: self = .todo
+        case .doing: self = .doing
+        case .waiting: self = .waiting
+        case .done: self = .done
+        case .canceled: self = .canceled
+        }
+    }
+
     public var isClosed: Bool {
         self == .done || self == .canceled
+    }
+}
+
+public enum TaskProgress {
+    public static let inFlight = 0.5
+
+    public static func fraction(_ status: TaskStatus, rollup: FfiTaskRollup?) -> Double {
+        switch status {
+        case .done:
+            return 1
+        case .doing:
+            guard let rollup, rollup.total > 0 else { return inFlight }
+            return Double(rollup.done) / Double(rollup.total)
+        case .todo, .waiting, .canceled:
+            return 0
+        }
+    }
+
+    public static func fraction(_ counts: FfiTaskCounts) -> Double {
+        let total = counts.todo + counts.doing + counts.waiting + counts.done
+        guard total > 0 else { return 0 }
+        return Double(counts.done) / Double(total)
     }
 }
 

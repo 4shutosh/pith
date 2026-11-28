@@ -13,7 +13,8 @@ use pith_core::{
     ApplyResult, Backlink, BlockContext, BlockKind, BlockLocation, BlockProp, ChangeCursor,
     ChangeEntry, ChangeFeed, ContextLine, EditOutcome, Error, FlatBlockRow, GraphChanges, Id,
     LinkPreview, Op, Origin, Page, PageMatch, PageSummary, PageWindow, PreviewLine, RenderedSpan,
-    SearchHit, Store, TxMeta, UnlinkedRef, order,
+    SearchHit, Store, TaskCounts, TaskFilter, TaskItem, TaskRollup, TaskState, TrackedTag, TxMeta,
+    UnlinkedRef, order,
 };
 use thiserror::Error;
 use uuid::Uuid;
@@ -115,6 +116,8 @@ pub struct FfiPage {
     pub journal_day: Option<i32>,
     pub document_mode: bool,
     pub favorite: bool,
+    pub tracked: bool,
+    pub default_tag: bool,
     pub version: i64,
     pub updated_at: i64,
 }
@@ -127,6 +130,8 @@ impl From<Page> for FfiPage {
             journal_day: page.journal_day,
             document_mode: page.document_mode,
             favorite: page.favorite,
+            tracked: page.tracked,
+            default_tag: page.default_tag,
             version: page.version,
             updated_at: page.updated_at,
         }
@@ -215,7 +220,139 @@ pub struct FfiFlatBlockRow {
     pub display: FfiBlockDisplay,
     pub collapsed: bool,
     pub has_children: bool,
+    pub task_rollup: Option<FfiTaskRollup>,
     pub version: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct FfiTaskRollup {
+    pub done: u32,
+    pub total: u32,
+}
+
+impl From<TaskRollup> for FfiTaskRollup {
+    fn from(rollup: TaskRollup) -> Self {
+        Self {
+            done: rollup.done,
+            total: rollup.total,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiTaskState {
+    Todo,
+    Doing,
+    Waiting,
+    Done,
+    Canceled,
+}
+
+impl From<TaskState> for FfiTaskState {
+    fn from(state: TaskState) -> Self {
+        match state {
+            TaskState::Todo => Self::Todo,
+            TaskState::Doing => Self::Doing,
+            TaskState::Waiting => Self::Waiting,
+            TaskState::Done => Self::Done,
+            TaskState::Canceled => Self::Canceled,
+        }
+    }
+}
+
+impl From<FfiTaskState> for TaskState {
+    fn from(state: FfiTaskState) -> Self {
+        match state {
+            FfiTaskState::Todo => Self::Todo,
+            FfiTaskState::Doing => Self::Doing,
+            FfiTaskState::Waiting => Self::Waiting,
+            FfiTaskState::Done => Self::Done,
+            FfiTaskState::Canceled => Self::Canceled,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, uniffi::Record)]
+pub struct FfiTaskCounts {
+    pub open: u32,
+    pub todo: u32,
+    pub doing: u32,
+    pub waiting: u32,
+    pub done: u32,
+    pub canceled: u32,
+}
+
+impl From<TaskCounts> for FfiTaskCounts {
+    fn from(counts: TaskCounts) -> Self {
+        Self {
+            open: counts.open(),
+            todo: counts.todo,
+            doing: counts.doing,
+            waiting: counts.waiting,
+            done: counts.done,
+            canceled: counts.canceled,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiTaskTags {
+    pub own: Vec<String>,
+    pub inherited: Vec<String>,
+    pub fallback: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiTaskOverview {
+    pub tags: Vec<FfiTrackedTag>,
+    pub counts: FfiTaskCounts,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiTrackedTag {
+    pub page: FfiPage,
+    pub counts: FfiTaskCounts,
+}
+
+impl From<TrackedTag> for FfiTrackedTag {
+    fn from(tag: TrackedTag) -> Self {
+        Self {
+            page: tag.page.into(),
+            counts: tag.counts.into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiTaskItem {
+    pub row: FfiFlatBlockRow,
+    pub state: FfiTaskState,
+    pub tag_ids: Vec<String>,
+    pub own_tag_ids: Vec<String>,
+    pub crumbs: Vec<FfiCrumb>,
+    pub updated_at: i64,
+    pub page_journal_day: Option<i32>,
+}
+
+impl From<TaskItem> for FfiTaskItem {
+    fn from(item: TaskItem) -> Self {
+        Self {
+            row: item.row.into(),
+            state: item.state.into(),
+            tag_ids: item.tags.into_iter().map(|id| id.to_string()).collect(),
+            own_tag_ids: item.own_tags.into_iter().map(|id| id.to_string()).collect(),
+            updated_at: item.updated_at,
+            page_journal_day: item.page_journal_day,
+            crumbs: item
+                .crumbs
+                .into_iter()
+                .map(|c| FfiCrumb {
+                    block_id: c.block_id.map(|id| id.to_string()),
+                    label: c.label,
+                })
+                .collect(),
+        }
+    }
 }
 
 impl From<FlatBlockRow> for FfiFlatBlockRow {
@@ -234,6 +371,7 @@ impl From<FlatBlockRow> for FfiFlatBlockRow {
             display: row.display.into(),
             collapsed: row.collapsed,
             has_children: row.has_children,
+            task_rollup: row.task_rollup.map(Into::into),
             version: row.version,
         }
     }
@@ -932,6 +1070,7 @@ pub struct FfiGraphChanges {
     pub pages: Vec<String>,
     pub restructured_pages: Vec<String>,
     pub stale_blocks: Vec<String>,
+    pub tasks_changed: bool,
 }
 
 impl From<GraphChanges> for FfiGraphChanges {
@@ -943,6 +1082,7 @@ impl From<GraphChanges> for FfiGraphChanges {
             pages: strings(changes.pages),
             restructured_pages: strings(changes.restructured_pages),
             stale_blocks: strings(changes.stale_blocks),
+            tasks_changed: changes.tasks_changed,
         }
     }
 }
@@ -1572,6 +1712,127 @@ impl PithGraph {
         Ok(store
             .cycle_task(block_id, base_version, &meta.into())?
             .into())
+    }
+
+    pub fn task_overview(&self) -> Result<FfiTaskOverview, FfiError> {
+        let store = self.store.lock().map_err(|_| FfiError::LockPoisoned)?;
+        let overview = store.task_overview()?;
+        Ok(FfiTaskOverview {
+            tags: overview.tags.into_iter().map(Into::into).collect(),
+            counts: overview.counts.into(),
+        })
+    }
+
+    pub fn task_list(
+        &self,
+        tag_id: Option<String>,
+        state: Option<FfiTaskState>,
+        open_only: bool,
+    ) -> Result<Vec<FfiTaskItem>, FfiError> {
+        let filter = TaskFilter {
+            tag: tag_id.as_deref().map(parse_id).transpose()?,
+            state: state.map(Into::into),
+            open_only,
+        };
+        let store = self.store.lock().map_err(|_| FfiError::LockPoisoned)?;
+        Ok(store
+            .task_list(filter)?
+            .into_iter()
+            .map(Into::into)
+            .collect())
+    }
+
+    pub fn task_tags(&self, block_id: String) -> Result<Option<FfiTaskTags>, FfiError> {
+        let block_id = parse_id(&block_id)?;
+        let store = self.store.lock().map_err(|_| FfiError::LockPoisoned)?;
+        let strings = |ids: Vec<Id>| ids.into_iter().map(|id| id.to_string()).collect();
+        Ok(store.task_tags(block_id)?.map(|tags| FfiTaskTags {
+            own: strings(tags.own),
+            inherited: strings(tags.inherited),
+            fallback: tags.fallback.map(|id| id.to_string()),
+        }))
+    }
+
+    pub fn set_tag_tracked(
+        &self,
+        page_id: String,
+        tracked: bool,
+        meta: FfiTxMeta,
+    ) -> Result<FfiApplyResult, FfiError> {
+        let page_id = parse_id(&page_id)?;
+        let mut store = self.store.lock().map_err(|_| FfiError::LockPoisoned)?;
+        Ok(store
+            .set_tag_tracked(page_id, tracked, &meta.into())?
+            .into())
+    }
+
+    pub fn set_default_tag(
+        &self,
+        page_id: String,
+        meta: FfiTxMeta,
+    ) -> Result<FfiApplyResult, FfiError> {
+        let page_id = parse_id(&page_id)?;
+        let mut store = self.store.lock().map_err(|_| FfiError::LockPoisoned)?;
+        Ok(store.set_default_tag(page_id, &meta.into())?.into())
+    }
+
+    pub fn add_task_tag(
+        &self,
+        block_id: String,
+        base_version: i64,
+        tag_id: String,
+        meta: FfiTxMeta,
+    ) -> Result<FfiEditOutcome, FfiError> {
+        let block_id = parse_id(&block_id)?;
+        let tag_id = parse_id(&tag_id)?;
+        let mut store = self.store.lock().map_err(|_| FfiError::LockPoisoned)?;
+        Ok(store
+            .add_task_tag(block_id, base_version, tag_id, &meta.into())?
+            .into())
+    }
+
+    pub fn remove_task_tag(
+        &self,
+        block_id: String,
+        base_version: i64,
+        tag_id: String,
+        meta: FfiTxMeta,
+    ) -> Result<FfiEditOutcome, FfiError> {
+        let block_id = parse_id(&block_id)?;
+        let tag_id = parse_id(&tag_id)?;
+        let mut store = self.store.lock().map_err(|_| FfiError::LockPoisoned)?;
+        Ok(store
+            .remove_task_tag(block_id, base_version, tag_id, &meta.into())?
+            .into())
+    }
+
+    pub fn set_task_state(
+        &self,
+        block_id: String,
+        base_version: i64,
+        state: Option<FfiTaskState>,
+        meta: FfiTxMeta,
+    ) -> Result<FfiEditOutcome, FfiError> {
+        let block_id = parse_id(&block_id)?;
+        let mut store = self.store.lock().map_err(|_| FfiError::LockPoisoned)?;
+        Ok(store
+            .set_task_state(block_id, base_version, state.map(Into::into), &meta.into())?
+            .into())
+    }
+
+    pub fn backspace_at_start(
+        &self,
+        block_id: String,
+        base_version: i64,
+        content: String,
+        text: String,
+        meta: FfiTxMeta,
+    ) -> Result<Option<FfiEditOutcome>, FfiError> {
+        let block_id = parse_id(&block_id)?;
+        let mut store = self.store.lock().map_err(|_| FfiError::LockPoisoned)?;
+        Ok(store
+            .backspace_at_start(block_id, base_version, &content, &text, &meta.into())?
+            .map(Into::into))
     }
 
     pub fn toggle_task_done(

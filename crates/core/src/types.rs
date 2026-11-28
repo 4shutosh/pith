@@ -76,6 +76,8 @@ pub struct Page {
     pub journal_day: Option<i32>,
     pub document_mode: bool,
     pub favorite: bool,
+    pub tracked: bool,
+    pub default_tag: bool,
     pub created_at: i64,
     pub updated_at: i64,
     pub created_by: String,
@@ -289,6 +291,7 @@ pub struct FlatBlockRow {
     pub display: crate::display::BlockDisplay,
     pub collapsed: bool,
     pub has_children: bool,
+    pub task_rollup: Option<crate::tasks::TaskRollup>,
     pub version: i64,
 }
 

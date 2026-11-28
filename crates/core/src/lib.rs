@@ -13,11 +13,12 @@ pub mod ranking;
 pub mod schema;
 pub mod snippet;
 pub mod store;
+pub mod tasks;
 pub mod types;
 
 pub use api::{
     Api, BacklinkItem, BacklinksResult, HistoryEntry, MarkdownNode, OutlineBlock, OutlinePage,
-    SearchResultItem, ShowResult, WriteOutcome,
+    SearchResultItem, ShowResult, TagItem, TaskListItem, WriteOutcome,
 };
 
 pub use changes::{ChangeCursor, GraphChanges};
@@ -25,6 +26,9 @@ pub use error::{Error, Result};
 pub use id::Id;
 pub use ops::Op;
 pub use store::{LiveBlockState, LivePageState, LiveSnapshot, Store};
+pub use tasks::{
+    TaskCounts, TaskFilter, TaskItem, TaskOverview, TaskRollup, TaskState, TaskTags, TrackedTag,
+};
 pub use types::{
     ApplyResult, Backlink, Block, BlockContext, BlockKind, BlockLocation, BlockProp, ChangeEntry,
     ChangeFeed, ContextLine, Crumb, EditOutcome, FlatBlockRow, JournalActivity, LinkPreview,

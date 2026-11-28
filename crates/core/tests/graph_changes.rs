@@ -314,6 +314,9 @@ fn a_version_3_database_gains_the_view_log_on_open() -> Result<()> {
                  CREATE INDEX idx_blocks_page ON blocks(page_id);
                  DROP INDEX idx_refs_target_src;
                  CREATE INDEX idx_refs_target ON refs(target);
+                 DROP INDEX idx_pages_one_default_tag;
+                 ALTER TABLE pages DROP COLUMN tracked;
+                 ALTER TABLE pages DROP COLUMN default_tag;
                  PRAGMA user_version = 3;",
             )?;
         }

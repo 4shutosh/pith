@@ -64,6 +64,42 @@ enum DesignSnapshot {
             controller.showSettings()
             await capture(window, directory, "\(mode.rawValue)-9-settings")
 
+            await controller.refreshTags().value
+            if let tag = controller.tags.tags.max(by: { $0.counts.open < $1.counts.open }) {
+                for style in TaskMarkStyle.allCases {
+                    AppSettings.shared.taskMarkStyle = style
+                    controller.showTasks(.tag(tag.page.id))
+                    await controller.refreshTasks()?.value
+                    await capture(window, directory, "\(mode.rawValue)-13-tag-\(style.rawValue)")
+                }
+                AppSettings.shared.taskMarkStyle = .arc
+                for width in [520, 380] {
+                    window.setContentSize(NSSize(width: width, height: 820))
+                    await capture(window, directory, "\(mode.rawValue)-13-tag-\(width)")
+                }
+                window.setContentSize(NSSize(width: 1280, height: 820))
+                if let task = controller.tasks.visibleItems.first {
+                    controller.openTagPicker(for: task.row.id)
+                    await capture(window, directory, "\(mode.rawValue)-15-tag-picker")
+                    controller.closeTagPicker()
+                }
+                controller.selectPage(tag.page.id)
+                await capture(window, directory, "\(mode.rawValue)-14-tag-page-rollups")
+                controller.showTasks(.open)
+                await controller.refreshTasks()?.value
+                await capture(window, directory, "\(mode.rawValue)-15-tasks")
+                if let first = controller.tasks.visibleItems.first {
+                    controller.openStatusMenu(StatusMenuRequest(blockId: first.row.id, current: TaskStatus(first.state), anchor: CGRect(x: 408, y: 238, width: 14, height: 14)))
+                    await capture(window, directory, "\(mode.rawValue)-16-status-menu")
+                    controller.closeStatusMenu()
+                }
+                for width in [520, 380] {
+                    window.setContentSize(NSSize(width: width, height: 820))
+                    await capture(window, directory, "\(mode.rawValue)-15-tasks-\(width)")
+                }
+                window.setContentSize(NSSize(width: 1280, height: 820))
+            }
+
             controller.createNewBlankPage()
             await capture(window, directory, "\(mode.rawValue)-10-new-page")
 

@@ -102,51 +102,173 @@ struct ChevronIcon: View {
 
 struct TaskMark: View {
     let status: TaskStatus
+    var progress: Double = 0
+    var style: TaskMarkStyle = .arc
+    @State private var checkDrawn: CGFloat = 1
+
+    static let size: CGFloat = 14
+    private static let ringInset: CGFloat = 1.3
+    private static let ringWidth: CGFloat = 1.25
 
     var body: some View {
-        Canvas { context, size in
-            let inset: CGFloat = 1.5
-            let rect = CGRect(x: inset, y: inset, width: size.width - inset * 2, height: size.height - inset * 2)
-            let circle = Path(ellipseIn: rect)
+        ZStack {
             switch status {
             case .todo:
-                context.stroke(circle, with: .foreground, lineWidth: 1.25)
-            case .later:
-                context.stroke(
-                    circle,
-                    with: .foreground,
-                    style: StrokeStyle(lineWidth: 1.25, dash: [2.2, 2.2])
-                )
+                Circle()
+                    .inset(by: Self.ringInset)
+                    .stroke(lineWidth: Self.ringWidth)
             case .doing:
-                context.stroke(circle, with: .foreground, lineWidth: 1.25)
-                let inner = rect.insetBy(dx: 2.8, dy: 2.8)
-                context.fill(Path(ellipseIn: inner), with: .foreground)
+                if style == .gauge {
+                    gauge
+                } else {
+                    arc
+                }
+            case .waiting:
+                Circle()
+                    .inset(by: Self.ringInset)
+                    .stroke(style: StrokeStyle(lineWidth: Self.ringWidth, dash: [2.1, 1.9]))
+                PauseBars()
+                    .stroke(style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
             case .done:
-                context.fill(circle, with: .foreground)
-                var check = Path()
-                check.move(to: CGPoint(x: 3.8, y: 6.8))
-                check.addLine(to: CGPoint(x: 5.8, y: 8.8))
-                check.addLine(to: CGPoint(x: 9.4, y: 4.7))
-                context.stroke(
-                    check,
-                    with: .color(Theme.canvas),
-                    style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round)
-                )
+                Circle()
+                    .inset(by: 0.6)
+                    .fill()
+                CheckStroke()
+                    .trim(from: 0, to: checkDrawn)
+                    .stroke(Theme.canvas, style: StrokeStyle(lineWidth: 1.75, lineCap: .round, lineJoin: .round))
             case .canceled:
-                context.stroke(circle, with: .foreground, lineWidth: 1.25)
-                var cross = Path()
-                cross.move(to: CGPoint(x: 4.5, y: 4.5))
-                cross.addLine(to: CGPoint(x: 8.5, y: 8.5))
-                cross.move(to: CGPoint(x: 8.5, y: 4.5))
-                cross.addLine(to: CGPoint(x: 4.5, y: 8.5))
-                context.stroke(
-                    cross,
-                    with: .foreground,
-                    style: StrokeStyle(lineWidth: 1.2, lineCap: .round)
-                )
+                Circle()
+                    .inset(by: Self.ringInset)
+                    .stroke(lineWidth: Self.ringWidth)
+                CancelSlash()
+                    .stroke(style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
             }
         }
-        .frame(width: 13, height: 13)
+        .frame(width: Self.size, height: Self.size)
+        .onChange(of: status) { next in
+            guard next == .done else { return }
+            checkDrawn = 0
+            withAnimation(Motion.morph) { checkDrawn = 1 }
+        }
+    }
+
+    private var arc: some View {
+        ZStack {
+            Circle()
+                .inset(by: Self.ringInset)
+                .stroke(lineWidth: 1.6)
+                .opacity(0.28)
+            ProgressArc(progress: max(progress, 0.08))
+                .stroke(style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+                .animation(Motion.morph, value: progress)
+        }
+    }
+
+    private var gauge: some View {
+        ZStack {
+            Circle()
+                .inset(by: Self.ringInset)
+                .stroke(lineWidth: Self.ringWidth)
+            Circle()
+                .inset(by: 2.6)
+                .fill()
+                .opacity(0.16)
+            ProgressWedge(progress: max(progress, 0.2))
+                .inset(by: 2.6)
+                .fill()
+                .animation(Motion.morph, value: progress)
+        }
+    }
+}
+
+private struct ProgressArc: Shape {
+    var progress: Double
+
+    var animatableData: Double {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let inset: CGFloat = 1.3
+        let radius = min(rect.width, rect.height) / 2 - inset
+        var path = Path()
+        path.addArc(
+            center: CGPoint(x: rect.midX, y: rect.midY),
+            radius: radius,
+            startAngle: .degrees(-90),
+            endAngle: .degrees(-90 + 360 * min(progress, 1)),
+            clockwise: false
+        )
+        return path
+    }
+}
+
+private struct ProgressWedge: InsettableShape {
+    var progress: Double
+    var insetAmount: CGFloat = 0
+
+    var animatableData: Double {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let radius = min(rect.width, rect.height) / 2 - insetAmount
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        guard progress < 1 else {
+            return Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
+        }
+        var path = Path()
+        path.move(to: center)
+        path.addArc(
+            center: center,
+            radius: radius,
+            startAngle: .degrees(-90),
+            endAngle: .degrees(-90 + 360 * progress),
+            clockwise: false
+        )
+        path.closeSubpath()
+        return path
+    }
+
+    func inset(by amount: CGFloat) -> ProgressWedge {
+        var copy = self
+        copy.insetAmount += amount
+        return copy
+    }
+}
+
+private struct CheckStroke: Shape {
+    func path(in rect: CGRect) -> Path {
+        let unit = rect.width / 14
+        var path = Path()
+        path.move(to: CGPoint(x: 4.25 * unit, y: 7.35 * unit))
+        path.addLine(to: CGPoint(x: 6.15 * unit, y: 9.2 * unit))
+        path.addLine(to: CGPoint(x: 9.85 * unit, y: 5.15 * unit))
+        return path
+    }
+}
+
+private struct PauseBars: Shape {
+    func path(in rect: CGRect) -> Path {
+        let unit = rect.width / 14
+        var path = Path()
+        path.move(to: CGPoint(x: 5.9 * unit, y: 5.2 * unit))
+        path.addLine(to: CGPoint(x: 5.9 * unit, y: 8.8 * unit))
+        path.move(to: CGPoint(x: 8.1 * unit, y: 5.2 * unit))
+        path.addLine(to: CGPoint(x: 8.1 * unit, y: 8.8 * unit))
+        return path
+    }
+}
+
+private struct CancelSlash: Shape {
+    func path(in rect: CGRect) -> Path {
+        let unit = rect.width / 14
+        var path = Path()
+        path.move(to: CGPoint(x: 4.9 * unit, y: 9.1 * unit))
+        path.addLine(to: CGPoint(x: 9.1 * unit, y: 4.9 * unit))
+        return path
     }
 }
 
@@ -210,6 +332,40 @@ struct MoonIcon: View {
             context.fill(Path(ellipseIn: disc), with: .foreground)
         }
         .frame(width: 15, height: 15)
+    }
+}
+
+struct HashIcon: View {
+    var body: some View {
+        Canvas { context, _ in
+            var path = Path()
+            path.move(to: CGPoint(x: 5.6, y: 2.5))
+            path.addLine(to: CGPoint(x: 4.6, y: 11.5))
+            path.move(to: CGPoint(x: 9.6, y: 2.5))
+            path.addLine(to: CGPoint(x: 8.6, y: 11.5))
+            path.move(to: CGPoint(x: 2.6, y: 5.3))
+            path.addLine(to: CGPoint(x: 11.8, y: 5.3))
+            path.move(to: CGPoint(x: 2.2, y: 8.9))
+            path.addLine(to: CGPoint(x: 11.4, y: 8.9))
+            context.stroke(path, with: .foreground, style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
+        }
+        .frame(width: 14, height: 14)
+    }
+}
+
+struct InProgressIcon: View {
+    var body: some View {
+        Canvas { context, size in
+            let rect = CGRect(x: 1.5, y: 1.5, width: size.width - 3, height: size.height - 3)
+            context.stroke(Path(ellipseIn: rect), with: .foreground, lineWidth: 1.2)
+            var wedge = Path()
+            let center = CGPoint(x: size.width / 2, y: size.height / 2)
+            wedge.move(to: center)
+            wedge.addArc(center: center, radius: 3.6, startAngle: .degrees(-90), endAngle: .degrees(90), clockwise: false)
+            wedge.closeSubpath()
+            context.fill(wedge, with: .foreground)
+        }
+        .frame(width: 14, height: 14)
     }
 }
 

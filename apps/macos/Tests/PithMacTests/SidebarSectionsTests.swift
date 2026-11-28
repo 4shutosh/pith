@@ -25,6 +25,8 @@ final class SidebarSectionsTests: XCTestCase {
             journalDay: journalDay,
             documentMode: false,
             favorite: favorite,
+            tracked: false,
+            defaultTag: false,
             version: 1,
             updatedAt: updatedAt
         )

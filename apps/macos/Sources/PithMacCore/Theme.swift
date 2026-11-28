@@ -289,6 +289,10 @@ public enum Typography {
         .custom(monoFamily, size: size)
     }
 
+    public static func capCenter(_ size: CGFloat) -> CGFloat {
+        nsSans(size).capHeight / 2
+    }
+
     public static func nsSans(_ size: CGFloat) -> NSFont {
         NSFontManager.shared.font(withFamily: sansFamily, traits: [], weight: 5, size: size)
             ?? .systemFont(ofSize: size)

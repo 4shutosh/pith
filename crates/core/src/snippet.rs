@@ -84,6 +84,10 @@ pub fn crumb(content: &str) -> String {
     truncate(first_line, MAX_CRUMB_CHARS)
 }
 
+pub fn plain_crumb(content: &str) -> String {
+    crumb(&content.replace("[[", "").replace("]]", ""))
+}
+
 pub fn without_link_brackets(segments: Vec<Segment>) -> Vec<Segment> {
     let mut out: Vec<Segment> = Vec::new();
     for segment in segments {

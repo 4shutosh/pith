@@ -10,6 +10,7 @@ public enum NavTarget: Equatable {
     case settings
     case journals
     case newPage
+    case tasks(TaskScope)
 
     var pageId: String? {
         if case let .page(id, _) = self { return id }
@@ -21,6 +22,12 @@ public enum ListScreen: Equatable {
     case allPages
     case shortcuts
     case settings
+    case tasks(TaskScope)
+
+    public var taskScope: TaskScope? {
+        if case let .tasks(scope) = self { return scope }
+        return nil
+    }
 }
 
 public enum SidebarDestination: Equatable {
@@ -28,6 +35,8 @@ public enum SidebarDestination: Equatable {
     case allPages
     case shortcuts
     case settings
+    case tasks
+    case tag(String)
     case page(String)
 }
 
@@ -57,7 +66,16 @@ public final class OutlinerController: ObservableObject {
     public var draftText: String = ""
     @Published public var requestedCursorOffset: Int?
     @Published public var cursorRequestSeq: UInt64 = 0
-    @Published public private(set) var listScreen: ListScreen?
+    @Published public private(set) var listScreen: ListScreen? {
+        didSet {
+            if listScreen?.taskScope == nil && tasks.scope != nil {
+                tasks.close()
+            }
+        }
+    }
+    @Published public var tagPickerBlockId: String?
+    @Published public private(set) var statusMenu: StatusMenuRequest?
+    @Published public private(set) var tagPickerTags: FfiTaskTags?
     @Published public var zoomedBlockId: String?
     @Published public var breadcrumb: [FfiCrumb] = []
     @Published public var completion: CompletionState?
@@ -73,6 +91,8 @@ public final class OutlinerController: ObservableObject {
     public let find = FindState()
     public let directory = PageDirectoryModel()
     public let transfer = TransferState()
+    public let tags = TaskTagsModel()
+    public let tasks = TasksModel()
     public let actor: String
     public let todayTitle: String
     public var debounceNanoseconds: UInt64 = 300_000_000
@@ -94,6 +114,29 @@ public final class OutlinerController: ObservableObject {
         guard let self else { return }
         do {
             directory.show(try await background.run { try $0.listPageSummaries() })
+        } catch {
+            report(error)
+        }
+    }
+    private lazy var tagsFlight: SingleFlight<Void> = SingleFlight { [weak self] _ in
+        guard let self else { return }
+        do {
+            let overview = try await background.run { try $0.taskOverview() }
+            self.tags.show(tags: overview.tags, counts: overview.counts)
+        } catch {
+            report(error)
+        }
+    }
+    private lazy var tasksFlight: SingleFlight<TaskScope> = SingleFlight { [weak self] scope in
+        guard let self else { return }
+        do {
+            let items = try await worker.run { graph in
+                switch scope {
+                case .open: return try graph.taskList(tagId: nil, state: nil, openOnly: true)
+                case let .tag(id): return try graph.taskList(tagId: id, state: nil, openOnly: false)
+                }
+            }
+            self.tasks.show(items, for: scope, tags: self.tags.tags)
         } catch {
             report(error)
         }
@@ -138,6 +181,7 @@ public final class OutlinerController: ObservableObject {
         self.changeCursor = try graph.changeCursor()
         self.isJournalStream = true
         try showTodayJournal()
+        refreshTags()
     }
 
     public var currentPage: FfiPage? {
@@ -224,7 +268,12 @@ public final class OutlinerController: ObservableObject {
         case .allPages: return .allPages
         case .shortcuts: return .shortcuts
         case .settings: return .settings
+        case .tasks(.open): return .tasks
+        case let .tasks(.tag(id)): return .tag(id)
         case nil: break
+        }
+        if let page = currentPage, page.tracked, zoomedBlockId == nil {
+            return .tag(page.id)
         }
         if isJournalStream && zoomedBlockId == nil {
             return .journals
@@ -245,6 +294,8 @@ public final class OutlinerController: ObservableObject {
             report(error)
         }
         loadView()
+        refreshTags()
+        refreshTasks()
     }
 
     private func loadView() {
@@ -276,6 +327,10 @@ public final class OutlinerController: ObservableObject {
             let changes = try graph.changesAfter(cursor: changeCursor)
             let plan = RefreshPlan.make(changes, visiblePages: visiblePageIds, loadedRows: Set(rows.map(\.id)))
             changeCursor = changes.cursor
+            if changes.reloadAll || changes.tasksChanged {
+                refreshTags()
+                refreshTasks()
+            }
             guard !plan.isEmpty else { return }
             if plan.reloadAll {
                 try reloadPageLists()
@@ -317,6 +372,151 @@ public final class OutlinerController: ObservableObject {
             errorMessage = nil
         } catch {
             report(error)
+        }
+    }
+
+    public var isTagRefreshQueued: Bool {
+        tagsFlight.hasPending
+    }
+
+    @discardableResult
+    public func refreshTags() -> Task<Void, Never> {
+        tagsFlight.submit(())
+    }
+
+    @discardableResult
+    public func refreshTasks() -> Task<Void, Never>? {
+        guard let scope = listScreen?.taskScope else { return nil }
+        return tasksFlight.submit(scope)
+    }
+
+    public func showTasks(_ scope: TaskScope) {
+        pushHistoryIfNeeded(for: .tasks(scope))
+        clearSelection()
+        leaveBlock()
+        closeFind()
+        isJournalStream = false
+        tasks.close()
+        tasks.open(scope)
+        listScreen = .tasks(scope)
+        refreshTasks()
+    }
+
+    public var tagActionPage: FfiPage? {
+        if let id = listScreen?.taskScope?.tagId {
+            return library[id]
+        }
+        guard listScreen == nil, zoomedBlockId == nil, !isJournalStream, let page = currentPage, page.journalDay == nil else {
+            return nil
+        }
+        return page
+    }
+
+    public func setTagTracked(_ pageId: String, _ tracked: Bool) {
+        run {
+            _ = try graph.setTagTracked(pageId: pageId, tracked: tracked, meta: meta(tracked ? "track tag" : "untrack tag"))
+            applyChanges()
+            if !tracked, listScreen?.taskScope == .tag(pageId) {
+                selectPage(pageId)
+            }
+        }
+    }
+
+    public func setDefaultTag(_ pageId: String) {
+        run {
+            _ = try graph.setDefaultTag(pageId: pageId, meta: meta("set default tag"))
+            applyChanges()
+        }
+    }
+
+    public var actionTaskId: String? {
+        if let row = focusedTaskRow { return row.id }
+        guard selectedBlockIds.count == 1, let id = selectedBlockIds.first,
+              rows.first(where: { $0.id == id })?.display.taskState != nil else { return nil }
+        return id
+    }
+
+    public func openTagPicker(for blockId: String? = nil) {
+        guard let blockId = blockId ?? actionTaskId else { return }
+        if focusedBlockId == blockId {
+            flushDraft()
+        }
+        run {
+            tagPickerTags = try graph.taskTags(blockId: blockId)
+            tagPickerBlockId = tagPickerTags == nil ? nil : blockId
+        }
+    }
+
+    public func closeTagPicker() {
+        tagPickerBlockId = nil
+        tagPickerTags = nil
+    }
+
+    public func toggleTaskTag(_ blockId: String, _ tagId: String) {
+        guard let current = tagPickerTags, tagPickerBlockId == blockId else { return }
+        switch TagPickerMark(tagId, in: current) {
+        case .inherited:
+            return
+        case .own:
+            editTask(blockId) { graph, version in
+                try graph.removeTaskTag(blockId: blockId, baseVersion: version, tagId: tagId, meta: self.meta("remove task tag"))
+            }
+        case .fallback, .none:
+            editTask(blockId) { graph, version in
+                try graph.addTaskTag(blockId: blockId, baseVersion: version, tagId: tagId, meta: self.meta("add task tag"))
+            }
+        }
+        if tagPickerBlockId == blockId {
+            tagPickerTags = (try? graph.taskTags(blockId: blockId)) ?? nil
+        }
+    }
+
+    public func openStatusMenu(_ request: StatusMenuRequest) {
+        statusMenu = request
+    }
+
+    public func closeStatusMenu() {
+        statusMenu = nil
+    }
+
+    public func pickStatus(_ state: FfiTaskState?) {
+        guard let request = statusMenu else { return }
+        statusMenu = nil
+        setTaskState(request.blockId, state)
+    }
+
+    public func setTaskState(_ blockId: String, _ state: FfiTaskState?) {
+        editTask(blockId) { graph, version in
+            try graph.setTaskState(blockId: blockId, baseVersion: version, state: state, meta: self.meta("set task state"))
+        }
+    }
+
+    private func editTask(_ blockId: String, _ write: (PithGraph, Int64) throws -> FfiEditOutcome) {
+        if focusedBlockId == blockId {
+            flushDraft()
+        }
+        run {
+            guard let version = try graph.blockRow(blockId: blockId)?.version else { return }
+            _ = try write(graph, version)
+            if focusedBlockId == blockId {
+                refreshFocused(caretFromEnd: 0)
+            } else {
+                applyChanges()
+            }
+        }
+    }
+
+    public func toggleListedTaskDone(_ item: FfiTaskItem) {
+        run {
+            _ = try graph.toggleTaskDone(blockId: item.row.id, baseVersion: item.row.version, meta: meta("toggle task"))
+            applyChanges()
+        }
+    }
+
+    public func cycleListedTask(_ item: FfiTaskItem) {
+        run {
+            _ = try graph.cycleTask(blockId: item.row.id, baseVersion: item.row.version, meta: meta("cycle task"))
+            applyChanges()
         }
     }
 
@@ -737,9 +937,13 @@ public final class OutlinerController: ObservableObject {
         case .previousDay, .nextDay: return isShowingJournal
         case .goBack: return canGoBack || zoomedBlockId != nil
         case .goForward: return canGoForward
-        case .openPalette, .goToToday, .openJournals, .openAllPages, .searchShortcuts, .openShortcuts, .openSettings,
-             .toggleSidebar, .toggleTheme:
+        case .openPalette, .goToToday, .openJournals, .openAllPages, .openTasks, .searchShortcuts, .openShortcuts,
+             .openSettings, .toggleSidebar, .toggleTheme:
             return true
+        case .toggleTrackedTag: return tagActionPage != nil
+        case .setDefaultTag: return tagActionPage.map { !$0.defaultTag } ?? false
+        case .editTaskTags: return !tags.tags.isEmpty && actionTaskId != nil
+        case .markTaskWaiting, .cancelTask: return actionTaskId != nil
         case .importLogseqGraph, .exportMarkdown:
             return !transfer.isRunning
         case .focusEditor: return listScreen == nil
@@ -771,6 +975,14 @@ public final class OutlinerController: ObservableObject {
         case .previousDay: stepJournalDay(-1)
         case .nextDay: stepJournalDay(1)
         case .openAllPages: showAllPages()
+        case .openTasks: showTasks(.open)
+        case .toggleTrackedTag:
+            if let page = tagActionPage { setTagTracked(page.id, !page.tracked) }
+        case .setDefaultTag:
+            if let page = tagActionPage { setDefaultTag(page.id) }
+        case .editTaskTags: openTagPicker()
+        case .markTaskWaiting: if let id = actionTaskId { setTaskState(id, .waiting) }
+        case .cancelTask: if let id = actionTaskId { setTaskState(id, .canceled) }
         case .openShortcuts: showShortcuts()
         case .openSettings: showSettings()
         case .goBack: goBack()
@@ -1025,10 +1237,21 @@ public final class OutlinerController: ObservableObject {
     }
 
     public func title(for action: AppAction) -> String {
-        if action == .toggleFavorite {
+        switch action {
+        case .toggleFavorite:
             return currentPage?.favorite == true ? "Remove from Favorites" : "Add to Favorites"
+        case .toggleTrackedTag:
+            return tagActionPage?.tracked == true ? "Untrack Tag" : "Track as Tag"
+        default:
+            return action.title
         }
-        return action.title
+    }
+
+    private var focusedTaskRow: FfiFlatBlockRow? {
+        guard let id = focusedBlockId, let row = rows.first(where: { $0.id == id }), row.display.taskState != nil else {
+            return nil
+        }
+        return row
     }
 
     public func toggleFavorite(_ pageId: String) {
@@ -1064,6 +1287,7 @@ public final class OutlinerController: ObservableObject {
     }
 
     private func currentNavTarget() -> NavTarget? {
+        if let scope = listScreen?.taskScope { return .tasks(scope) }
         if listScreen == .allPages { return .allPages }
         if listScreen == .shortcuts { return .shortcuts }
         if listScreen == .settings { return .settings }
@@ -1118,6 +1342,11 @@ public final class OutlinerController: ObservableObject {
             listScreen = .shortcuts
         case .settings:
             listScreen = .settings
+        case let .tasks(scope):
+            tasks.close()
+            tasks.open(scope)
+            listScreen = .tasks(scope)
+            refreshTasks()
         case let .pendingJournal(title):
             listScreen = nil
             zoomedBlockId = nil
@@ -1505,12 +1734,14 @@ public final class OutlinerController: ObservableObject {
         guard let blockId = focusedBlockId else { return }
         cancelPendingSave()
         let text = draftText
+        let content = BlockPresentation.combine(prefix: editPrefix, body: text)
         command {
-            try graph.mergeIntoPrevious(
+            try graph.backspaceAtStart(
                 blockId: blockId,
                 baseVersion: draftBaseVersion,
+                content: content,
                 text: text,
-                meta: meta("merge block")
+                meta: meta("backspace at start")
             )
         }
     }

@@ -8,6 +8,7 @@ use crate::ops::Op;
 use crate::order;
 use crate::parser;
 use crate::store::{Store, known_links};
+use crate::tasks;
 use crate::types::{ApplyResult, Block, EditOutcome, TxMeta};
 
 impl Store {
@@ -227,6 +228,120 @@ impl Store {
         self.set_task_state_with(id, base_version, meta, |current| match current {
             Some("DONE") => Some("TODO"),
             _ => Some("DONE"),
+        })
+    }
+
+    pub fn backspace_at_start(
+        &mut self,
+        id: Id,
+        base_version: i64,
+        content: &str,
+        text: &str,
+        meta: &TxMeta,
+    ) -> Result<Option<EditOutcome>> {
+        if parser::parse_task_state(content).is_none() {
+            return self.merge_into_previous(id, base_version, text, meta);
+        }
+        let cleared = parser::set_task_state_in_content(content, None);
+        let result = self.apply_ops(
+            &[Op::UpdateBlock {
+                id,
+                content: self.pin_links(&cleared, &[id])?,
+                expected_version: Some(base_version),
+            }],
+            meta,
+        )?;
+        Ok(Some(EditOutcome {
+            result,
+            focus_block: id,
+            cursor: Some(0),
+        }))
+    }
+
+    pub fn add_task_tag(
+        &mut self,
+        id: Id,
+        base_version: i64,
+        tag: Id,
+        meta: &TxMeta,
+    ) -> Result<EditOutcome> {
+        let block = self.live_task(id)?;
+        self.tracked_tag(tag)?;
+        let has_it = self.task_tags(id)?.is_some_and(|current| current.has(tag));
+        let content = (!has_it).then(|| tasks::with_tag_added(&block.content, tag));
+        self.write_task_text(id, base_version, content, meta)
+    }
+
+    pub fn remove_task_tag(
+        &mut self,
+        id: Id,
+        base_version: i64,
+        tag: Id,
+        meta: &TxMeta,
+    ) -> Result<EditOutcome> {
+        let block = self.live_task(id)?;
+        let tracking = self.tracked_tag(tag)?;
+        let content = if tasks::own_tracked_tags(&block.content, &tracking.tracked).contains(&tag) {
+            let title = self.get_page(tag)?.ok_or(Error::NotFound(tag))?.title;
+            Some(tasks::with_tag_removed(
+                &block.content,
+                tag,
+                &title,
+                &tracking.tracked,
+            ))
+        } else {
+            None
+        };
+        self.write_task_text(id, base_version, content, meta)
+    }
+
+    pub fn set_task_state(
+        &mut self,
+        id: Id,
+        base_version: i64,
+        state: Option<tasks::TaskState>,
+        meta: &TxMeta,
+    ) -> Result<EditOutcome> {
+        self.set_task_state_with(id, base_version, meta, |_| {
+            state.map(tasks::TaskState::keyword)
+        })
+    }
+
+    fn live_task(&self, id: Id) -> Result<Block> {
+        let block = self.live_block(id)?;
+        if parser::parse_task_state(&block.content).is_none() {
+            return Err(Error::NotATask(id));
+        }
+        Ok(block)
+    }
+
+    fn tracked_tag(&self, tag: Id) -> Result<tasks::Tracking> {
+        let tracking = self.tag_tracking()?;
+        if !tracking.tracked.contains(&tag) {
+            return Err(Error::TagNotTracked(tag));
+        }
+        Ok(tracking)
+    }
+
+    fn write_task_text(
+        &mut self,
+        id: Id,
+        base_version: i64,
+        content: Option<String>,
+        meta: &TxMeta,
+    ) -> Result<EditOutcome> {
+        let ops: Vec<Op> = content
+            .into_iter()
+            .map(|content| Op::UpdateBlock {
+                id,
+                content,
+                expected_version: Some(base_version),
+            })
+            .collect();
+        Ok(EditOutcome {
+            result: self.apply_ops(&ops, meta)?,
+            focus_block: id,
+            cursor: None,
         })
     }
 
@@ -918,7 +1033,6 @@ pub fn next_task_state(current: Option<&str>) -> Option<&'static str> {
         None => Some("TODO"),
         Some("TODO") => Some("DOING"),
         Some("DOING") | Some("NOW") => Some("DONE"),
-        Some("DONE") => None,
         Some(_) => Some("TODO"),
     }
 }

@@ -16,7 +16,8 @@ final class AppearanceTests: XCTestCase {
     func testTaskStatesMapToStatusIcons() {
         XCTAssertEqual(TaskStatus(state: "TODO"), .todo)
         XCTAssertEqual(TaskStatus(state: "NOW"), .doing)
-        XCTAssertEqual(TaskStatus(state: "WAITING"), .later)
+        XCTAssertEqual(TaskStatus(state: "WAITING"), .waiting)
+        XCTAssertEqual(TaskStatus(state: "LATER"), .todo)
         XCTAssertEqual(TaskStatus(state: "DONE"), .done)
         XCTAssertEqual(TaskStatus(state: "CANCELLED"), .canceled)
         XCTAssertNil(TaskStatus(state: "MAYBE"))
@@ -160,7 +161,7 @@ final class AppearanceTests: XCTestCase {
 
     func testRecentPagesAreNewestFirstAndCapped() {
         func page(_ title: String, _ updated: Int64) -> FfiPage {
-            FfiPage(id: title, title: title, journalDay: nil, documentMode: false, favorite: false, version: 1, updatedAt: updated)
+            FfiPage(id: title, title: title, journalDay: nil, documentMode: false, favorite: false, tracked: false, defaultTag: false, version: 1, updatedAt: updated)
         }
         let pages = [page("Old", 10), page("Newest", 30), page("Middle", 20)]
         XCTAssertEqual(PageLibrary.recent(pages, limit: 2).map(\.title), ["Newest", "Middle"])

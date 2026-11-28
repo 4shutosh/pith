@@ -2,7 +2,7 @@ use rusqlite::{Connection, TransactionBehavior};
 
 use crate::error::Result;
 
-const CURRENT_SCHEMA_VERSION: i64 = 5;
+const CURRENT_SCHEMA_VERSION: i64 = 7;
 
 const MIGRATION_V1: &str = "
 CREATE TABLE pages (
@@ -145,6 +145,20 @@ CREATE INDEX idx_refs_target_src ON refs(target, src_block);
 DROP INDEX idx_refs_target;
 ";
 
+const MIGRATION_V6: &str = "
+ALTER TABLE pages ADD COLUMN tracked INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE pages ADD COLUMN default_tag INTEGER NOT NULL DEFAULT 0;
+CREATE UNIQUE INDEX idx_pages_one_default_tag ON pages(default_tag) WHERE default_tag = 1;
+";
+
+const MIGRATION_V7: &str = "
+UPDATE pages SET default_tag = 0 WHERE deleted_at IS NOT NULL OR tracked = 0;
+UPDATE pages SET tracked = 0 WHERE journal_day IS NOT NULL;
+DROP INDEX idx_pages_one_default_tag;
+CREATE UNIQUE INDEX idx_pages_one_default_tag ON pages(default_tag)
+    WHERE default_tag = 1 AND deleted_at IS NULL;
+";
+
 pub fn configure_and_migrate(conn: &mut Connection) -> Result<()> {
     conn.execute_batch(
         "PRAGMA journal_mode = WAL;
@@ -174,6 +188,14 @@ pub fn configure_and_migrate(conn: &mut Connection) -> Result<()> {
         if version < 5 {
             tx.execute_batch(MIGRATION_V5)?;
             tx.pragma_update(None, "user_version", 5)?;
+        }
+        if version < 6 {
+            tx.execute_batch(MIGRATION_V6)?;
+            tx.pragma_update(None, "user_version", 6)?;
+        }
+        if version < 7 {
+            tx.execute_batch(MIGRATION_V7)?;
+            tx.pragma_update(None, "user_version", 7)?;
         }
         tx.commit()?;
     }

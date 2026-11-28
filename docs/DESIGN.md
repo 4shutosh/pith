@@ -58,7 +58,7 @@ No other sizes. Weight carries emphasis (regular, medium, semibold); size carrie
 ## Colour
 
 - Use `Theme` tokens only. Every token has a dark and a light value and must look right in both; check both before shipping.
-- One accent (amber) for links, the caret and in-progress state. Tags use their own green so they read apart from links. Done uses the done green. Don't use the accent for decoration.
+- One accent (amber) for links, the caret and in-progress state, including in-progress counts. Tags use their own green so they read apart from links. Done uses the done green. Don't use the accent for decoration.
 - Text has four strengths: strong (titles, selected), primary (blocks), secondary (sidebar labels), tertiary (meta, hints). Pick by role, not by look.
 
 ## Components
@@ -81,6 +81,7 @@ Width-driven decisions (`EditorLayout`, `AdaptiveColumns`, `PageDirectoryLayout`
 
 - **Radii:** 6 for rows and small controls, 7 for fields and list rows, 8 for cards.
 - **Icons mark landmarks and state, never repeating content.** Fixed navigation items and section headers get an icon (Journals, All pages, Favorites, Recent), as do state (task marks, the favorite star in All pages), function (the collapse arrow, the window-control toggles) and a field's identity (the search magnifier). Repeating rows such as page lists have none, except where one list mixes kinds: each ⌘K result marks its kind (page, journal, block bullet, command, more, create) in one 16 pt icon column aligned to the row's first line. Icons are drawn with SwiftUI shapes in `Icons.swift`, 14–15 pt frames, strokes of 1.1–1.25 pt, coloured by the foreground; no SF Symbols.
+- **Task marks** (`TaskMark` in `Icons.swift`, 14 pt): to do is a ring, waiting a dashed ring with pause bars, canceled a ring with a slash, done a filled done-green circle whose check draws in when a task is finished. In progress shows how much of the work below it is done (half when it has no subtasks), in the style chosen in Settings: **Arc** (a faint track with an accent arc) or **Gauge** (an accent ring with a tinted face and a filling wedge). Parents with tasks below them show a `done/total` chip at the row's right edge.
 - **Hit targets:** at least 24 pt; rows and toolbar buttons 28 pt.
 - **Markers in text:** formatting markers (`**`, `*`, `~~`, `==`, backticks) are hidden outside editing and shown dimmed while editing. Page-link brackets currently stay visible.
 - **Journal calendar.** All pages → Journals is the journal history: every month from the first written day to today in one scroll, newest first, Monday-start weeks with blanks (never neighbouring months' days). A written day's cell is tinted with `Theme.journalInk` by how much was written (1–2, 3–6, 7–15, 16+ blocks); unwritten days are bare numerals, future days dimmer. Today carries a short accent underline; the selected day a 1.5 pt `textStrong` ring. Keyboard and hover share one selection, and the selected day is previewed beside the months when both fit (`JournalCalendarLayout`), above them when narrower. Click or ↵ opens the day; an unwritten day opens as a pending journal, created only when text is written. Arrows move by day and week, ⇞/⇟ by month, ⌥←/⌥→ jump between written days, T returns to today.
@@ -106,7 +107,8 @@ Width-driven decisions (`EditorLayout`, `AdaptiveColumns`, `PageDirectoryLayout`
 
 ## Interaction
 
-- **One selection.** The sidebar highlights at most one item for the current view (`sidebarDestination`). A page never appears in two sidebar lists.
+- **One selection.** The sidebar highlights at most one item for the current view (`sidebarDestination`). A page never appears in two sidebar lists; a tracked tag lives only in Tags.
+- **Tags and tasks.** The sidebar's first section lists tracked tags, each with its progress mark and open count (accent when something is in progress); tags with nothing open fold into a "Quiet" row, except the default. "Tasks" sits with Journals and All pages: every open task across tags (In progress, To do, Waiting; the first 20 of To do and Waiting until expanded), with its open count in the accent when something is in progress, for picking up the next thing. Clicking a task's mark (outliner or task screens) opens the status menu under it (`MenuPlacement` keeps it inside the window, flipping above near the bottom): To do, Doing, Waiting, Done, Canceled with their marks and number keys 1–5, then Clear (0) to turn the task back into text; ⌥-click still marks it done in one step. Task screens have a filter field (`/`; every word must match the task text or where it lives), a sort (Recent, Oldest first, By page) and, on Tasks, chips for each tag with open tasks plus "No tag". Task rows follow one grid (`TaskRowMetrics`): a 14 pt icon column flush with the section labels, centred on the first line's cap height, and text 10 pt after it; tags and location sit on the title's baseline, capped at 40% of the width, and move under the title below 600 pt (`TaskScreenLayout`). Rows show only tags not already written in the task. Lists are lazy and rows redraw only when their own data changes; hover is kept inside the row so scrolling under the pointer never redraws the list. A tag opens its own task screen (In progress, To do, Waiting, Done; the first 20 done until expanded); a task whose state changes stays in its section until the screen is reopened, so rows never jump away from the pointer. Task rows show their other tags beside the breadcrumb. **Task Tags…** (palette or a task's context menu) opens a checklist of tracked tags: tags written on the task toggle, inherited ones show checked and locked, and the default shows as "default"; it stays open for several changes. A task's context menu also offers Mark as Waiting and Cancel Task.
 - **Unified scrollable sidebar sections.** Favorites, custom user sections, and Recent live inside one vertical scroll area with collapsible headers so no section can starve or clip another.
 - **Shortcut hints appear on hover**, not permanently.
 - **Destructive actions confirm** wherever they appear and stay undoable with ⌘Z. The same action behaves the same everywhere.
@@ -121,6 +123,8 @@ Width-driven decisions (`EditorLayout`, `AdaptiveColumns`, `PageDirectoryLayout`
    ```sh
    cd apps/macos && PITH_DB=/tmp/pith-play.db PITH_SNAPSHOT=/tmp/pith-shots swift run PithMacApp
    ```
+
+   Add `PITH_BLUEPRINT=1` to draw each screen's layout guides (icon column centres, text rails, content edges) from the same metrics the views use. Anything that sits off its line is misaligned.
 
    At 1280 × 820 pt the captures are 2 px per pt. Check that the new element shares the column's left and right edges, sits on the 4 pt grid, and looks right in light and dark.
 3. If a rule had to bend, change this file and the token in the same change.

@@ -45,8 +45,8 @@ public struct PageLibrary: Equatable {
 
     private mutating func derive() {
         favorites = byId.values
-            .filter(\.favorite)
+            .filter { $0.favorite && !$0.tracked }
             .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
-        recents = Self.recent(byId.values.filter { $0.journalDay == nil && !$0.favorite }, limit: Self.recentLimit)
+        recents = Self.recent(byId.values.filter { $0.journalDay == nil && !$0.favorite && !$0.tracked }, limit: Self.recentLimit)
     }
 }

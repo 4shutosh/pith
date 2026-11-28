@@ -204,6 +204,7 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
     case goToToday
     case openJournals
     case openAllPages
+    case openTasks
     case searchShortcuts
     case openShortcuts
     case goBack
@@ -219,10 +220,15 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
     case toggleFavorite
     case renamePage
     case deletePage
+    case toggleTrackedTag
+    case setDefaultTag
     case importLogseqGraph
     case exportMarkdown
 
     case cycleTask
+    case editTaskTags
+    case markTaskWaiting
+    case cancelTask
     case bold
     case italic
     case strikethrough
@@ -251,6 +257,12 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .focusEditor: return "Focus Editor"
         case .openJournals: return "Go to Journals"
         case .openAllPages: return "Go to All Pages"
+        case .openTasks: return "Go to Tasks"
+        case .toggleTrackedTag: return "Track or Untrack Tag"
+        case .setDefaultTag: return "Set as Default Tag"
+        case .editTaskTags: return "Task Tags…"
+        case .markTaskWaiting: return "Mark Task as Waiting"
+        case .cancelTask: return "Cancel Task"
         case .searchShortcuts: return "Search Keyboard Shortcuts"
         case .openShortcuts: return "Keyboard Shortcuts Settings"
         case .goBack: return "Navigate Back"
@@ -292,6 +304,12 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .focusEditor: return "write type edit cursor start typing"
         case .openJournals: return "today daily notes"
         case .openAllPages: return "directory list index"
+        case .openTasks: return "tasks todo open doing next pick progress"
+        case .toggleTrackedTag: return "tag track follow tasks project area"
+        case .setDefaultTag: return "tag inbox default untagged tasks"
+        case .editTaskTags: return "tag task add remove retag project"
+        case .markTaskWaiting: return "task waiting blocked pause hold"
+        case .cancelTask: return "task cancel drop abandon"
         case .searchShortcuts: return "keys keybindings hotkeys shortcut lookup cheat sheet"
         case .openShortcuts: return "keys keybindings hotkeys customize settings preferences"
         case .goBack: return "back history previous"
@@ -327,11 +345,12 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
 
     public var category: ShortcutCategory {
         switch self {
-        case .openPalette, .goToToday, .openJournals, .openAllPages, .searchShortcuts, .openShortcuts,
+        case .openPalette, .goToToday, .openJournals, .openAllPages, .openTasks, .searchShortcuts, .openShortcuts,
              .goBack, .goForward, .previousDay, .nextDay:
             return .navigation
         case .newPage, .focusEditor, .findInPage, .expandAll, .collapseAll, .toggleFavorite, .renamePage, .deletePage,
-             .importLogseqGraph, .exportMarkdown:
+             .toggleTrackedTag, .setDefaultTag, .editTaskTags, .markTaskWaiting, .cancelTask, .importLogseqGraph,
+             .exportMarkdown:
             return .page
         case .cycleTask, .bold, .italic, .strikethrough, .highlight,
              .moveBlockUp, .moveBlockDown, .toggleBlockCollapse, .copyBlockMarkdown:
@@ -363,6 +382,10 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .focusEditor: return KeyCombo(.character("e"), [.command])
         case .openJournals: return KeyCombo(.character("j"), [.command])
         case .openAllPages: return KeyCombo(.character("p"), [.command, .shift])
+        case .openTasks: return KeyCombo(.character("d"), [.command, .shift])
+        case .toggleTrackedTag: return nil
+        case .setDefaultTag: return nil
+        case .editTaskTags, .markTaskWaiting, .cancelTask: return nil
         case .searchShortcuts: return KeyCombo(.character("/"), [.command])
         case .openShortcuts: return KeyCombo(.character("/"), [.command, .option])
         case .goBack: return KeyCombo(.character("["), [.command])
@@ -605,6 +628,7 @@ public enum BuiltInContext: String, CaseIterable, Identifiable {
     case writing
     case selection
     case allPages
+    case tasks
     case palette
 
     public var id: String { rawValue }
@@ -614,6 +638,7 @@ public enum BuiltInContext: String, CaseIterable, Identifiable {
         case .writing: return "While writing"
         case .selection: return "With blocks selected"
         case .allPages: return "All pages"
+        case .tasks: return "Tasks"
         case .palette: return "Command palette"
         }
     }
@@ -634,7 +659,7 @@ public struct BuiltInKey: Equatable, Identifiable {
     public static let all: [BuiltInKey] = [
         BuiltInKey(keycaps: ["↵"], title: "Split block / new block", context: .writing),
         BuiltInKey(keycaps: ["⇧", "↵"], title: "New line inside the block", context: .writing),
-        BuiltInKey(keycaps: ["⌫"], title: "Merge with the block above (at start)", context: .writing),
+        BuiltInKey(keycaps: ["⌫"], title: "Clear the task mark, then merge with the block above (at start)", context: .writing),
         BuiltInKey(keycaps: ["⇥"], title: "Indent", context: .writing),
         BuiltInKey(keycaps: ["⇧", "⇥"], title: "Outdent", context: .writing),
         BuiltInKey(keycaps: ["↑", "↓"], title: "Move between blocks", context: .writing),
@@ -663,6 +688,15 @@ public struct BuiltInKey: Equatable, Identifiable {
         BuiltInKey(keycaps: ["⌥", "←", "→"], title: "Previous / next written journal day", context: .allPages),
         BuiltInKey(keycaps: ["T"], title: "Jump to today in calendar", context: .allPages),
         BuiltInKey(keycaps: ["↵"], title: "Open the selected day", context: .allPages),
+        BuiltInKey(keycaps: ["↑", "↓"], title: "Highlight a task", context: .tasks),
+        BuiltInKey(keycaps: ["↵"], title: "Open the highlighted task in its page", context: .tasks),
+        BuiltInKey(keycaps: ["⌘", "↵"], title: "Cycle the highlighted task: to do, in progress, done", context: .tasks),
+        BuiltInKey(keycaps: ["D"], title: "Mark the highlighted task done or to do", context: .tasks),
+        BuiltInKey(keycaps: ["/"], title: "Filter tasks", context: .tasks),
+        BuiltInKey(keycaps: ["Click"], title: "Open the status menu on a task's mark", context: .tasks),
+        BuiltInKey(keycaps: ["⌥", "Click"], title: "Mark a task done or to do from its mark", context: .tasks),
+        BuiltInKey(keycaps: ["1", "–", "5"], title: "Status menu: to do, doing, waiting, done, canceled", context: .tasks),
+        BuiltInKey(keycaps: ["0"], title: "Status menu: clear the status", context: .tasks),
         BuiltInKey(keycaps: ["↑", "↓"], title: "Move through results", context: .palette),
         BuiltInKey(keycaps: ["↵"], title: "Open or run", context: .palette),
         BuiltInKey(keycaps: ["⌘", "↵"], title: "Change the selected command's shortcut, or create a page from the search", context: .palette),

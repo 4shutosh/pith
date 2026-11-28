@@ -50,6 +50,20 @@ public enum JournalDateFormat: String, CaseIterable, Codable, Identifiable {
     }
 }
 
+public enum TaskMarkStyle: String, CaseIterable, Codable, Identifiable {
+    case arc
+    case gauge
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .arc: return "Arc"
+        case .gauge: return "Gauge"
+        }
+    }
+}
+
 @MainActor
 public final class AppSettings: ObservableObject {
     public static let shared = AppSettings()
@@ -80,7 +94,14 @@ public final class AppSettings: ObservableObject {
         }
     }
 
+    @Published public var taskMarkStyle: TaskMarkStyle {
+        didSet {
+            defaults.set(taskMarkStyle.rawValue, forKey: taskMarkStyleKey)
+        }
+    }
+
     private let defaults: UserDefaults
+    private let taskMarkStyleKey = "pith.taskMarkStyle"
     private let accentKey = "pith.accent"
     private let surfaceKey = "pith.surface"
     private let dateFormatKey = "pith.dateFormat"
@@ -96,6 +117,7 @@ public final class AppSettings: ObservableObject {
         self.surface = storedSurface
         self.dateFormat = storedDate
         self.showLinkBrackets = storedBrackets
+        self.taskMarkStyle = defaults.string(forKey: taskMarkStyleKey).flatMap(TaskMarkStyle.init(rawValue:)) ?? .arc
         Theme.currentAccent = storedAccent
         Theme.currentSurface = storedSurface
     }
@@ -109,5 +131,6 @@ public final class AppSettings: ObservableObject {
         surface = .warm
         dateFormat = .iso
         showLinkBrackets = true
+        taskMarkStyle = .arc
     }
 }

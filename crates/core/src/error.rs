@@ -57,6 +57,9 @@ pub enum Error {
     },
     InvalidOrderChar(char),
     InvariantViolation(String),
+    TagNotTracked(Id),
+    NotATask(Id),
+    JournalCannotBeTag(Id),
 }
 
 impl Error {
@@ -128,6 +131,11 @@ impl Error {
             }
             Self::InvalidOrderChar(c) => format!("invalid order key character: {c}"),
             Self::InvariantViolation(detail) => format!("invariant violation: {detail}"),
+            Self::TagNotTracked(id) => format!("tag is not tracked: {}", show_id(*id)),
+            Self::NotATask(id) => format!("block is not a task: {}", show_id(*id)),
+            Self::JournalCannotBeTag(id) => {
+                format!("a journal page cannot be a tag: {}", show_id(*id))
+            }
         }
     }
 
@@ -155,6 +163,9 @@ impl Error {
             Self::UndoConflict { .. } => "undo_conflict",
             Self::InvalidOrderBounds { .. } | Self::InvalidOrderChar(_) => "invalid_order_key",
             Self::InvariantViolation(_) => "invariant_violation",
+            Self::TagNotTracked(_) => "tag_not_tracked",
+            Self::NotATask(_) => "not_a_task",
+            Self::JournalCannotBeTag(_) => "journal_cannot_be_tag",
         }
     }
 

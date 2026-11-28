@@ -313,3 +313,111 @@ struct PreviewNote: View {
             .foregroundColor(Theme.textTertiary)
     }
 }
+
+protocol SortOption: Hashable, CaseIterable, RawRepresentable where RawValue == String {}
+
+extension PageDirectorySort: SortOption {}
+
+extension TaskSort: SortOption {}
+
+struct SortPicker<Option: SortOption>: View {
+    @Binding var sort: Option
+    let compact: Bool
+    @State private var isOpen = false
+    @State private var isHovered = false
+
+    var body: some View {
+        Button {
+            isOpen.toggle()
+        } label: {
+            HStack(spacing: 6) {
+                if !compact {
+                    Text("Sort")
+                        .foregroundColor(Theme.textTertiary)
+                }
+                Text(sort.rawValue)
+                    .fontWeight(.medium)
+                    .foregroundColor(Theme.textPrimary)
+                ChevronIcon(expanded: true)
+                    .foregroundColor(Theme.textTertiary)
+            }
+            .font(Typography.ui(TypeScale.meta))
+            .fixedSize()
+            .padding(.horizontal, 9)
+            .frame(height: 26)
+            .background(
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(isOpen || isHovered ? Theme.hover : Theme.elevated)
+            )
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.elevatedBorder, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .cursor(.pointingHand)
+        .onHover { isHovered = $0 }
+        .help("Change sort order")
+        .popover(isPresented: $isOpen, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 1) {
+                ForEach(Array(Option.allCases), id: \.self) { option in
+                    SortOptionRow(title: option.rawValue, isSelected: option == sort) {
+                        sort = option
+                        isOpen = false
+                    }
+                }
+            }
+            .padding(5)
+            .frame(width: 180)
+            .background(Theme.elevated)
+        }
+    }
+}
+
+struct SortOptionRow: View {
+    let title: String
+    let isSelected: Bool
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                CheckIcon()
+                    .foregroundColor(Theme.accent)
+                    .opacity(isSelected ? 1 : 0)
+                Text(title)
+                    .font(Typography.ui(TypeScale.ui, isSelected ? .medium : .regular))
+                    .foregroundColor(isSelected || isHovered ? Theme.textStrong : Theme.textPrimary)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 28)
+            .background(RoundedRectangle(cornerRadius: 6).fill(isHovered ? Theme.hover : Color.clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .cursor(.pointingHand)
+        .onHover { isHovered = $0 }
+    }
+}
+
+enum Blueprint {
+    static let isOn = ProcessInfo.processInfo.environment["PITH_BLUEPRINT"] != nil
+}
+
+struct BlueprintGuides: View {
+    let xs: [CGFloat]
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(Array(xs.enumerated()), id: \.offset) { _, x in
+                Rectangle()
+                    .fill(Theme.danger.opacity(0.55))
+                    .frame(width: 1)
+                    .frame(maxHeight: .infinity)
+                    .offset(x: x)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .allowsHitTesting(false)
+    }
+}

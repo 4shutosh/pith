@@ -12,6 +12,7 @@ use crate::journal::resolve_journal_date;
 use crate::ops::Op;
 use crate::parser;
 use crate::schema::configure_and_migrate;
+use crate::tasks::{self, TaggedTask, TaskFilter, TaskItem, TaskOverview, TaskTags, TrackedTag};
 use crate::types::{
     ApplyResult, Backlink, Block, ChangeEntry, ChangeFeed, Crumb, FlatBlockRow, JournalActivity,
     OpRecord, Origin, Page, PageWindow, PropRecord, SearchHit, TxMeta, TxnRecord,
@@ -33,6 +34,8 @@ pub struct LivePageState {
     pub title: String,
     pub journal_day: Option<i32>,
     pub document_mode: bool,
+    pub tracked: bool,
+    pub default_tag: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -127,7 +130,7 @@ impl Store {
         self.conn
             .query_row(
                 "SELECT id, title, title_lower, journal_day, document_mode,
-                        created_at, updated_at, created_by, updated_by, deleted_at, version, favorite
+                        created_at, updated_at, created_by, updated_by, deleted_at, version, favorite, tracked, default_tag
                  FROM pages WHERE journal_day = ?1 AND deleted_at IS NULL",
                 params![journal_day],
                 row_to_page,
@@ -207,7 +210,7 @@ impl Store {
         self.conn
             .query_row(
                 "SELECT id, title, title_lower, journal_day, document_mode,
-                        created_at, updated_at, created_by, updated_by, deleted_at, version, favorite
+                        created_at, updated_at, created_by, updated_by, deleted_at, version, favorite, tracked, default_tag
                  FROM pages WHERE id = ?1",
                 params![id.as_bytes().as_slice()],
                 row_to_page,
@@ -221,7 +224,7 @@ impl Store {
         self.conn
             .query_row(
                 "SELECT id, title, title_lower, journal_day, document_mode,
-                        created_at, updated_at, created_by, updated_by, deleted_at, version, favorite
+                        created_at, updated_at, created_by, updated_by, deleted_at, version, favorite, tracked, default_tag
                  FROM pages WHERE title_lower = ?1 AND deleted_at IS NULL",
                 params![lower],
                 row_to_page,
@@ -233,7 +236,7 @@ impl Store {
     pub fn list_live_pages(&self) -> Result<Vec<Page>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, title, title_lower, journal_day, document_mode,
-                    created_at, updated_at, created_by, updated_by, deleted_at, version, favorite
+                    created_at, updated_at, created_by, updated_by, deleted_at, version, favorite, tracked, default_tag
              FROM pages WHERE deleted_at IS NULL ORDER BY title_lower, id",
         )?;
         let rows = stmt.query_map([], row_to_page)?;
@@ -247,7 +250,7 @@ impl Store {
     pub fn journals_before(&self, journal_day: i32, limit: usize) -> Result<Vec<Page>> {
         let sql = format!(
             "SELECT id, title, title_lower, journal_day, document_mode,
-                    created_at, updated_at, created_by, updated_by, deleted_at, version, favorite
+                    created_at, updated_at, created_by, updated_by, deleted_at, version, favorite, tracked, default_tag
              FROM pages
              WHERE deleted_at IS NULL AND journal_day IS NOT NULL AND journal_day < ?1
                AND EXISTS (SELECT 1 FROM blocks WHERE {WRITTEN_BLOCK})
@@ -290,7 +293,7 @@ impl Store {
     pub fn list_journals(&self, limit: usize) -> Result<Vec<Page>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, title, title_lower, journal_day, document_mode,
-                    created_at, updated_at, created_by, updated_by, deleted_at, version, favorite
+                    created_at, updated_at, created_by, updated_by, deleted_at, version, favorite, tracked, default_tag
              FROM pages
              WHERE deleted_at IS NULL AND journal_day IS NOT NULL
              ORDER BY journal_day DESC
@@ -308,7 +311,7 @@ impl Store {
         let mut stmt = self.conn.prepare(
             "SELECT p.id, p.title, p.title_lower, p.journal_day, p.document_mode,
                     p.created_at, p.updated_at, p.created_by, p.updated_by, p.deleted_at,
-                    p.version, p.favorite,
+                    p.version, p.favorite, p.tracked, p.default_tag,
                     (SELECT COUNT(*) FROM blocks b
                      WHERE b.page_id = p.id AND b.deleted_at IS NULL),
                     (SELECT COUNT(DISTINCT r.src_block) FROM refs r
@@ -319,8 +322,8 @@ impl Store {
         )?;
         let rows = stmt.query_map([], |row| {
             let page = row_to_page(row)?;
-            let block_count: i64 = row.get(12)?;
-            let backlink_count: i64 = row.get(13)?;
+            let block_count: i64 = row.get(14)?;
+            let backlink_count: i64 = row.get(15)?;
             Ok(crate::types::PageSummary {
                 page,
                 block_count: block_count.max(0) as u64,
@@ -440,6 +443,8 @@ impl Store {
                     title: page.title,
                     journal_day: page.journal_day,
                     document_mode: page.document_mode,
+                    tracked: page.tracked,
+                    default_tag: page.default_tag,
                 },
             );
         }
@@ -540,6 +545,181 @@ impl Store {
         Ok(out)
     }
 
+    pub fn task_overview(&self) -> Result<TaskOverview> {
+        let tagged = tasks::tagged_tasks(&self.conn)?;
+        let by_tag = tasks::counts_by_tag(&tagged);
+        let mut stmt = self.conn.prepare(
+            "SELECT id, title, title_lower, journal_day, document_mode,
+                    created_at, updated_at, created_by, updated_by, deleted_at, version, favorite, tracked, default_tag
+             FROM pages WHERE tracked = 1 AND deleted_at IS NULL ORDER BY title_lower, id",
+        )?;
+        let rows = stmt.query_map([], row_to_page)?;
+        let mut tags = Vec::new();
+        for row in rows {
+            let page = row?;
+            let counts = by_tag.get(&page.id).copied().unwrap_or_default();
+            tags.push(TrackedTag { page, counts });
+        }
+        Ok(TaskOverview {
+            tags,
+            counts: tasks::overall_counts(&tagged),
+        })
+    }
+
+    pub fn task_tags(&self, block_id: Id) -> Result<Option<TaskTags>> {
+        tasks::task_tags(&self.conn, block_id)
+    }
+
+    pub fn task_list(&self, filter: TaskFilter) -> Result<Vec<TaskItem>> {
+        let mut by_page: HashMap<Id, Vec<TaggedTask>> = HashMap::new();
+        for task in tasks::tagged_tasks(&self.conn)? {
+            let tag_matches = filter.tag.is_none_or(|tag| task.tags.contains(&tag));
+            let state_matches = filter.state.is_none_or(|state| task.state == state)
+                && (!filter.open_only || task.state.is_open());
+            if tag_matches && state_matches {
+                by_page.entry(task.page_id).or_default().push(task);
+            }
+        }
+        let mut pages = Vec::with_capacity(by_page.len());
+        for (page_id, picked) in &by_page {
+            let page = self.get_page(*page_id)?.ok_or(Error::NotFound(*page_id))?;
+            let newest = picked.iter().map(|t| t.updated_at).max().unwrap_or(0);
+            pages.push((newest, page));
+        }
+        pages.sort_by(|(a_newest, a), (b_newest, b)| {
+            b_newest
+                .cmp(a_newest)
+                .then_with(|| a.title_lower.cmp(&b.title_lower))
+                .then(a.id.cmp(&b.id))
+        });
+
+        let mut title_cache: HashMap<Id, Option<derive::PageLookup>> = HashMap::new();
+        let mut out = Vec::new();
+        for (_, page) in pages {
+            let wanted: HashMap<Id, TaggedTask> = by_page
+                .remove(&page.id)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|t| (t.block_id, t))
+                .collect();
+            let tree = self.walk_tree(page.id, None, true)?;
+            let parents: HashMap<Id, Option<Id>> = tree
+                .iter()
+                .map(|item| (item.block.id, item.block.parent_id))
+                .collect();
+            let states: Vec<(Id, tasks::TaskState)> = tree
+                .iter()
+                .filter_map(|item| {
+                    parser::parse_task_state(&item.block.content)
+                        .and_then(|keyword| tasks::TaskState::from_keyword(&keyword))
+                        .map(|state| (item.block.id, state))
+                })
+                .collect();
+            let rollups = tasks::rollups(&states, |id| Ok(parents.get(&id).copied().flatten()))?;
+            let mut labels: HashMap<Id, String> = HashMap::new();
+            let mut ancestors: Vec<&Block> = Vec::new();
+            for item in &tree {
+                ancestors.truncate(item.depth as usize);
+                if let Some(task) = wanted.get(&item.block.id) {
+                    let mut crumbs = vec![Crumb {
+                        block_id: None,
+                        label: page.title.clone(),
+                    }];
+                    for ancestor in &ancestors {
+                        let label = match labels.get(&ancestor.id) {
+                            Some(label) => label.clone(),
+                            None => {
+                                let rendered = crate::snippet::plain_crumb(
+                                    &self.render_content(&ancestor.content)?,
+                                );
+                                let label = parser::set_task_state_in_content(&rendered, None);
+                                labels.insert(ancestor.id, label.clone());
+                                label
+                            }
+                        };
+                        crumbs.push(Crumb {
+                            block_id: Some(ancestor.id),
+                            label,
+                        });
+                    }
+                    let row = self.flat_row(
+                        &item.block,
+                        0,
+                        item.has_children,
+                        rollups.get(&item.block.id).copied(),
+                        &mut title_cache,
+                    )?;
+                    out.push(TaskItem {
+                        row,
+                        state: task.state,
+                        tags: task.tags.clone(),
+                        own_tags: task.own_tags.clone(),
+                        crumbs,
+                        updated_at: item.block.updated_at,
+                        page_journal_day: page.journal_day,
+                    });
+                }
+                ancestors.push(&item.block);
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn set_tag_tracked(
+        &mut self,
+        page_id: Id,
+        tracked: bool,
+        meta: &TxMeta,
+    ) -> Result<ApplyResult> {
+        let ops = self.tag_tracked_ops(page_id, tracked)?;
+        self.apply_ops(&ops, meta)
+    }
+
+    pub fn set_default_tag(&mut self, page_id: Id, meta: &TxMeta) -> Result<ApplyResult> {
+        let ops = self.default_tag_ops(page_id)?;
+        self.apply_ops(&ops, meta)
+    }
+
+    pub fn tag_tracked_ops(&self, page_id: Id, tracked: bool) -> Result<Vec<Op>> {
+        let page = self.get_page(page_id)?.ok_or(Error::NotFound(page_id))?;
+        let mut ops = Vec::new();
+        if !tracked && page.default_tag {
+            ops.push(Op::SetPageDefaultTag {
+                id: page_id,
+                is_default: false,
+            });
+        }
+        if page.tracked != tracked {
+            ops.push(Op::SetPageTracked {
+                id: page_id,
+                tracked,
+            });
+        }
+        Ok(ops)
+    }
+
+    pub fn default_tag_ops(&self, page_id: Id) -> Result<Vec<Op>> {
+        let page = self.get_page(page_id)?.ok_or(Error::NotFound(page_id))?;
+        let mut ops = Vec::new();
+        if !page.tracked {
+            ops.push(Op::SetPageTracked {
+                id: page_id,
+                tracked: true,
+            });
+        }
+        if !page.default_tag {
+            ops.push(Op::SetPageDefaultTag {
+                id: page_id,
+                is_default: true,
+            });
+        }
+        Ok(ops)
+    }
+
+    pub(crate) fn tag_tracking(&self) -> Result<tasks::Tracking> {
+        tasks::tracking(&self.conn)
+    }
+
     pub fn rebuild_derived(&mut self) -> Result<()> {
         derive::rebuild_all(&mut self.conn)
     }
@@ -557,11 +737,13 @@ impl Store {
         let mut title_cache: HashMap<Id, Option<derive::PageLookup>> = HashMap::new();
         let mut rows = Vec::with_capacity(end - start);
 
+        let rollups = tasks::page_rollups(&self.conn, page.id)?;
         for item in &visible[start..end] {
             rows.push(self.flat_row(
                 &item.block,
                 item.depth,
                 item.has_children,
+                rollups.get(&item.block.id).copied(),
                 &mut title_cache,
             )?);
         }
@@ -589,10 +771,12 @@ impl Store {
         }
         let has_children = !self.list_children(block.page_id, Some(id))?.is_empty();
         let mut title_cache = HashMap::new();
+        let rollup = tasks::block_rollup(&self.conn, id)?;
         Ok(Some(self.flat_row(
             &block,
             depth,
             has_children,
+            rollup,
             &mut title_cache,
         )?))
     }
@@ -602,6 +786,7 @@ impl Store {
         block: &Block,
         depth: u32,
         has_children: bool,
+        task_rollup: Option<tasks::TaskRollup>,
         title_cache: &mut HashMap<Id, Option<derive::PageLookup>>,
     ) -> Result<FlatBlockRow> {
         let rendered_content =
@@ -626,6 +811,7 @@ impl Store {
             display,
             collapsed: block.collapsed,
             has_children,
+            task_rollup,
             version: block.version,
         })
     }
@@ -644,8 +830,13 @@ impl Store {
         let mut title_cache: HashMap<Id, Option<derive::PageLookup>> = HashMap::new();
         let mut out = Vec::new();
         for item in blocks {
-            let row =
-                self.flat_row(&item.block, item.depth, item.has_children, &mut title_cache)?;
+            let row = self.flat_row(
+                &item.block,
+                item.depth,
+                item.has_children,
+                None,
+                &mut title_cache,
+            )?;
             for (start, len) in parser::find_case_insensitive_matches(&row.display.text(), trimmed)
             {
                 out.push(crate::types::PageMatch {
@@ -891,11 +1082,13 @@ impl Store {
         let end = start.saturating_add(limit as usize).min(visible.len());
         let mut title_cache: HashMap<Id, Option<derive::PageLookup>> = HashMap::new();
         let mut rows = Vec::with_capacity(end - start);
+        let rollups = tasks::page_rollups(&self.conn, page.id)?;
         for item in &visible[start..end] {
             rows.push(self.flat_row(
                 &item.block,
                 item.depth,
                 item.has_children,
+                rollups.get(&item.block.id).copied(),
                 &mut title_cache,
             )?);
         }
@@ -958,7 +1151,7 @@ impl Store {
         let upper = format!("{lower}\u{10FFFF}");
         let mut stmt = self.conn.prepare_cached(
             "SELECT id, title, title_lower, journal_day, document_mode,
-                    created_at, updated_at, created_by, updated_by, deleted_at, version, favorite
+                    created_at, updated_at, created_by, updated_by, deleted_at, version, favorite, tracked, default_tag
              FROM pages
              WHERE deleted_at IS NULL AND title_lower >= ?1 AND title_lower <= ?2
              ORDER BY title_lower LIMIT ?3",
@@ -1646,8 +1839,18 @@ fn apply_single_op(tx: &Transaction<'_>, op: &Op, meta: &TxMeta, now: i64) -> Re
                 params![now, meta.actor, id.as_bytes().as_slice()],
             )?;
 
-            let mut inverse = Vec::with_capacity(1 + live_blocks.len());
+            let mut inverse = Vec::with_capacity(2 + live_blocks.len());
             inverse.push(Op::RestorePage { id: *id });
+            if page.default_tag {
+                tx.execute(
+                    "UPDATE pages SET default_tag = 0 WHERE id = ?1",
+                    params![id.as_bytes().as_slice()],
+                )?;
+                inverse.push(Op::SetPageDefaultTag {
+                    id: *id,
+                    is_default: true,
+                });
+            }
 
             let mut touched = Vec::with_capacity(1 + live_blocks.len());
             touched.push(*id);
@@ -1921,6 +2124,71 @@ fn apply_single_op(tx: &Transaction<'_>, op: &Op, meta: &TxMeta, now: i64) -> Re
             })
         }
 
+        Op::SetPageTracked { id, tracked } => {
+            let page = require_live_page(tx, *id)?;
+            if *tracked && page.journal_day.is_some() {
+                return Err(Error::JournalCannotBeTag(*id));
+            }
+            if !*tracked && page.default_tag {
+                return Err(Error::TagNotTracked(*id));
+            }
+            tx.execute(
+                "UPDATE pages SET tracked = ?1 WHERE id = ?2",
+                params![i64::from(*tracked), id.as_bytes().as_slice()],
+            )?;
+            Ok(AppliedOp {
+                forward: op.clone(),
+                inverse: vec![Op::SetPageTracked {
+                    id: *id,
+                    tracked: page.tracked,
+                }],
+                touched: vec![*id],
+            })
+        }
+
+        Op::SetPageDefaultTag { id, is_default } => {
+            let page = if *is_default {
+                require_live_page(tx, *id)?
+            } else {
+                fetch_page(tx, *id)?.ok_or(Error::NotFound(*id))?
+            };
+            if *is_default && !page.tracked {
+                return Err(Error::TagNotTracked(*id));
+            }
+            let previous = if *is_default {
+                live_default_tag_other_than(tx, *id)?
+            } else {
+                None
+            };
+            if let Some(previous) = previous {
+                tx.execute(
+                    "UPDATE pages SET default_tag = 0 WHERE id = ?1",
+                    params![previous.as_bytes().as_slice()],
+                )?;
+            }
+            tx.execute(
+                "UPDATE pages SET default_tag = ?1 WHERE id = ?2",
+                params![i64::from(*is_default), id.as_bytes().as_slice()],
+            )?;
+            let mut inverse = vec![Op::SetPageDefaultTag {
+                id: *id,
+                is_default: page.default_tag,
+            }];
+            let mut touched = vec![*id];
+            if let Some(previous) = previous {
+                inverse.push(Op::SetPageDefaultTag {
+                    id: previous,
+                    is_default: true,
+                });
+                touched.push(previous);
+            }
+            Ok(AppliedOp {
+                forward: op.clone(),
+                inverse,
+                touched,
+            })
+        }
+
         Op::SetPageFavorite { id, favorite } => {
             require_live_page(tx, *id)?;
             tx.execute(
@@ -1938,6 +2206,7 @@ fn apply_single_op(tx: &Transaction<'_>, op: &Op, meta: &TxMeta, now: i64) -> Re
 }
 
 fn verify_touched_invariants(tx: &Transaction<'_>, touched: &BTreeSet<Id>) -> Result<()> {
+    verify_tag_flags(tx)?;
     for &entity_id in touched {
         if let Some(block) = fetch_block(tx, entity_id)? {
             if block.deleted_at.is_none() {
@@ -2019,7 +2288,36 @@ fn verify_touched_invariants(tx: &Transaction<'_>, touched: &BTreeSet<Id>) -> Re
     Ok(())
 }
 
+fn verify_tag_flags(conn: &Connection) -> Result<()> {
+    let (misplaced, live_defaults, tracked_journals): (i64, i64, i64) = conn.query_row(
+        "SELECT
+             COUNT(*) FILTER (WHERE default_tag = 1 AND (tracked = 0 OR deleted_at IS NOT NULL)),
+             COUNT(*) FILTER (WHERE default_tag = 1 AND deleted_at IS NULL),
+             COUNT(*) FILTER (WHERE tracked = 1 AND journal_day IS NOT NULL)
+         FROM pages",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    if misplaced > 0 {
+        return Err(Error::InvariantViolation(
+            "the default tag must be a live tracked page".to_string(),
+        ));
+    }
+    if live_defaults > 1 {
+        return Err(Error::InvariantViolation(
+            "more than one default tag".to_string(),
+        ));
+    }
+    if tracked_journals > 0 {
+        return Err(Error::InvariantViolation(
+            "a journal page is tracked as a tag".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 fn verify_invariants_conn(conn: &Connection) -> Result<()> {
+    verify_tag_flags(conn)?;
     let mut page_stmt = conn.prepare("SELECT id FROM pages WHERE deleted_at IS NULL")?;
     let mut live_pages = HashSet::new();
     for row in page_stmt.query_map([], |row| row.get::<_, Vec<u8>>(0))? {
@@ -2087,10 +2385,26 @@ fn verify_invariants_conn(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+fn live_default_tag_other_than(tx: &Transaction<'_>, id: Id) -> Result<Option<Id>> {
+    let bytes: Option<Vec<u8>> = tx
+        .query_row(
+            "SELECT id FROM pages WHERE default_tag = 1 AND deleted_at IS NULL AND id <> ?1",
+            params![id.as_bytes().as_slice()],
+            |r| r.get(0),
+        )
+        .optional()?;
+    bytes
+        .map(|b| {
+            Id::from_slice(&b)
+                .ok_or_else(|| Error::InvariantViolation("invalid page id".to_string()))
+        })
+        .transpose()
+}
+
 fn fetch_page(tx: &Transaction<'_>, id: Id) -> Result<Option<Page>> {
     tx.query_row(
         "SELECT id, title, title_lower, journal_day, document_mode,
-                created_at, updated_at, created_by, updated_by, deleted_at, version, favorite
+                created_at, updated_at, created_by, updated_by, deleted_at, version, favorite, tracked, default_tag
          FROM pages WHERE id = ?1",
         params![id.as_bytes().as_slice()],
         row_to_page,
@@ -2296,6 +2610,8 @@ fn row_to_page(row: &Row<'_>) -> rusqlite::Result<Page> {
     let id = Id::from_slice(&id_bytes).ok_or(rusqlite::Error::InvalidQuery)?;
     let document_mode: i64 = row.get(4)?;
     let favorite: i64 = row.get(11)?;
+    let tracked: i64 = row.get(12)?;
+    let default_tag: i64 = row.get(13)?;
     Ok(Page {
         id,
         title: row.get(1)?,
@@ -2303,6 +2619,8 @@ fn row_to_page(row: &Row<'_>) -> rusqlite::Result<Page> {
         journal_day: row.get(3)?,
         document_mode: document_mode != 0,
         favorite: favorite != 0,
+        tracked: tracked != 0,
+        default_tag: default_tag != 0,
         created_at: row.get(5)?,
         updated_at: row.get(6)?,
         created_by: row.get(7)?,

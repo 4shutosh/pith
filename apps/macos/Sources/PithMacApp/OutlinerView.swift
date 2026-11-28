@@ -373,6 +373,11 @@ private struct OutlineRow: View, Equatable {
                 activeFindOrdinal: activeFindOrdinal
             )
             .padding(.leading, Self.textGap)
+            if let rollup = row.taskRollup, !isFocused {
+                RollupChip(rollup: rollup)
+                    .frame(height: markerHeight)
+                    .padding(.leading, 8)
+            }
         }
         .padding(.leading, CGFloat(row.depth) * Self.indent)
         .padding(.top, topPadding)
@@ -552,15 +557,14 @@ private struct OutlineRow: View, Equatable {
     @ViewBuilder
     private func marker(_ status: TaskStatus?) -> some View {
         if let status {
-            Button {
-                controller.toggleTaskDone(row.id)
-            } label: {
-                StatusIcon(status: status)
-                    .frame(width: 18, height: BlockStyle.lineHeight)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(PressButtonStyle(scale: 0.88))
-            .cursor(.pointingHand)
+            TaskStatusButton(
+                status: status,
+                progress: TaskProgress.fraction(status, rollup: row.taskRollup),
+                style: settings.taskMarkStyle,
+                height: BlockStyle.lineHeight,
+                onOpenMenu: { controller.openStatusMenu(StatusMenuRequest(blockId: row.id, current: status, anchor: $0)) },
+                onToggleDone: { controller.toggleTaskDone(row.id) }
+            )
         } else {
             Button {
                 controller.zoom(into: row.id)
@@ -588,18 +592,21 @@ private struct OutlineRow: View, Equatable {
 
 struct StatusIcon: View {
     let status: TaskStatus
+    var progress: Double = 0
+    var style: TaskMarkStyle = .arc
 
     var body: some View {
-        TaskMark(status: status)
-            .foregroundColor(color)
+        TaskMark(status: status, progress: progress, style: style)
+            .foregroundColor(Self.color(status))
             .scaleEffect(status == .done ? 1.04 : 1.0)
             .animation(Motion.pop, value: status)
             .accessibilityLabel(label)
     }
 
-    private var color: Color {
+    static func color(_ status: TaskStatus) -> Color {
         switch status {
-        case .todo, .later, .canceled: return Theme.textTertiary
+        case .todo, .canceled: return Theme.textTertiary
+        case .waiting: return Theme.textSecondary
         case .doing: return Theme.inProgress
         case .done: return Theme.done
         }
@@ -608,11 +615,42 @@ struct StatusIcon: View {
     private var label: String {
         switch status {
         case .todo: return "To do"
-        case .doing: return "In progress"
-        case .later: return "Later"
+        case .doing: return "In progress, \(Int((progress * 100).rounded())) percent"
+        case .waiting: return "Waiting"
         case .done: return "Done"
         case .canceled: return "Canceled"
         }
+    }
+}
+
+struct RollupChip: View {
+    let rollup: FfiTaskRollup
+
+    private var isComplete: Bool {
+        rollup.total > 0 && rollup.done == rollup.total
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            GeometryReader { proxy in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Theme.guide)
+                    Capsule()
+                        .fill(isComplete ? Theme.done : Theme.inProgress)
+                        .frame(width: proxy.size.width * CGFloat(rollup.done) / CGFloat(max(rollup.total, 1)))
+                }
+            }
+            .frame(width: 24, height: 3)
+            Text("\(rollup.done)/\(rollup.total)")
+                .font(Typography.ui(TypeScale.meta, .medium))
+                .monospacedDigit()
+                .foregroundColor(isComplete ? Theme.done : Theme.textTertiary)
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 20)
+        .background(Capsule().fill(Theme.hover))
+        .animation(Motion.morph, value: rollup.done)
+        .accessibilityLabel("\(rollup.done) of \(rollup.total) subtasks done")
     }
 }
 

@@ -31,6 +31,8 @@ For notes on prior art, see [research/logseq-db.md](research/logseq-db.md).
 -- content
 pages  (seq INTEGER PRIMARY KEY, id BLOB UNIQUE, title TEXT, title_lower TEXT, journal_day INTEGER NULL,
         document_mode INTEGER DEFAULT 0, favorite INTEGER DEFAULT 0,
+        tracked INTEGER DEFAULT 0,       -- this page is a tag whose tasks are followed
+        default_tag INTEGER DEFAULT 0,   -- tasks with no tag belong here; at most one page
         created_at, updated_at, created_by, updated_by, deleted_at NULL, version INTEGER)
   UNIQUE INDEX (title_lower) WHERE deleted_at IS NULL   -- a soft-deleted title can be reused
   UNIQUE INDEX (journal_day) WHERE deleted_at IS NULL   -- one journal page per day
@@ -109,6 +111,7 @@ Markdown export/mirroring runs explicitly (`pith export`) or as a debounced hook
 - **Content ops** (versioned, recorded for undo):
   - `insert_block`, `update_block`, `move_block`, `delete_block`, `restore_block`
   - `create_page`, `rename_page`, `delete_page`, `restore_page`
+  - `set_page_tracked`, `set_page_default_tag`: page flags like favorite, so they carry no version and the last write wins. The default tag must be a live tracked page and a journal page can't be tracked. Setting a default takes it from the current holder inside the same write, and deleting the default page clears its flag; both are undone exactly.
 
   `delete_page` tombstones the page and all its blocks in the same txn.
 - **Helpers that compile to content ops:**
@@ -116,7 +119,7 @@ Markdown export/mirroring runs explicitly (`pith export`) or as a debounced hook
   - indent, outdent and move up/down become `move_block`
 - **View-state ops** `set_collapsed` and `set_page_favorite`: persisted and synced, but they do not bump `version` and are not recorded for undo. They are appended to `view_log` instead of `txns`, in the same transaction, so readers and sync see them while undo history and its conflict checks never do.
 
-**Change feed.** A long-lived reader keeps a cursor (the newest `txns` and `view_log` seqs) and asks the core what changed after it. The core answers in viewer terms, derived from the logged ops: pages whose row changed (created, renamed, deleted, restored, favorited), pages whose visible tree changed (insert, move from or to, delete, restore, collapse), and blocks whose displayed row is stale (edited blocks, plus every block that displays a changed block or page through a ref). Past a fixed number of ops it answers "reload everything" instead of diffing. Readers apply their own writes through the same feed, so there is one refresh path for local, external and synced changes.
+**Change feed.** A long-lived reader keeps a cursor (the newest `txns` and `view_log` seqs) and asks the core what changed after it. The core answers in viewer terms, derived from the logged ops: pages whose row changed (created, renamed, deleted, restored, favorited), pages whose visible tree changed (insert, move from or to, delete, restore, collapse), and blocks whose displayed row is stale (edited blocks, plus every block that displays a changed block or page through a ref). It also says whether tasks changed: a task, a block with a tracked tag or a block with tasks below it was written, moved, deleted or restored, a page holding or linked from tasks was renamed, or tag tracking changed. Readers refresh task views only then. Past a fixed number of ops it answers "reload everything" instead of diffing. Readers apply their own writes through the same feed, so there is one refresh path for local, external and synced changes.
 
 **Undo** applies the `inverse` ops of txn T as a new txn with `origin=undo, undoes=T`. Its checks and its write run in one `BEGIN IMMEDIATE` transaction, so two processes can't both undo T. Only undo can create `origin=undo` txns; `apply_ops` rejects that origin from callers.
 
@@ -138,6 +141,8 @@ Saves during one editing session share an `undo_group`, so a typing burst is one
 **Saving keeps link identity.** When text that came from a block is saved (edit, split, merge), titles the block already linked resolve to the same page ids, including deleted pages, so editing never mints a duplicate page and a deleted page stays restorable. Only titles new to the text are looked up among live pages (and created if missing). Edits carry the version the editor started from, so a change made elsewhere surfaces as a conflict instead of being overwritten. A journal page is created together with its first block, so opening the app writes nothing; a new page likewise exists only on screen until it is named or gets its first block (`start_page` creates both in one transaction), so abandoning it leaves nothing behind.
 
 **Display:** the core turns block content into typed spans (text, code, task, page link, tag, block ref), each carrying its exact source text, so the spans join back into the editable text. The core also decides what is displayed: each row carries its display runs (shown text, source text and style), with formatting markers, the task keyword and heading or quote prefixes hidden, block kinds (heading, code, quote, divider) and properties resolved. UIs style those runs and never re-parse content or re-derive what is shown; for text being edited, the core also returns highlight ranges. Anything that points into displayed text, such as find-in-page matches, is computed by the core against that same displayed text and covers the whole tree, collapsed blocks included. The core returns facts (flags, counts, paths), never user-facing sentences; each app words them. A block is displayed and edited by the same text view, so focusing a block never shifts it; the task keyword stays outside the edited text and is changed by commands (cycle, toggle done) in the core.
+
+**Tasks and tags.** A block is a task when its first word is a task keyword: `TODO`/`LATER`, `DOING`/`NOW`, `WAITING`, `DONE`, `CANCELED`. Cycling goes TODO → DOING → DONE → TODO; Backspace at the start of a task clears the keyword before it would merge blocks. A tag page can be *tracked*, which makes it a home for tasks, and one tracked tag can be the *default*. Tracking is a page flag set by undoable ops rather than text, so it costs nothing to change and never rewrites notes. A task's tags are derived on read, never stored, by one rule in `tasks.rs` that every reader shares, the same path rule Logseq uses: a task carries every tracked tag written on it (`#tag` or `#[[tag]]`), every tracked tag on the blocks above it, and its page if that page is tracked; only a task with none of these falls back to the default tag. Page links (`[[tag]]`) are mentions and never tag a task. Moving a block therefore moves its tasks between tags. Tags are edited as tags, never moved: adding one appends it to the first line unless the task already carries it, and removing one touches only tags written on the task itself, deleting a tag at the end of a line and turning a tag inside a sentence back into its word, so no words are lost. A tag inherited from above can only be changed where it is written. Any state can be set directly (`set_task_state`), and the app offers Waiting and Cancel beside the TODO → DOING → DONE cycle. Task lists put the page whose listed task changed most recently first, then follow outline order within a page; a tag counts every task that carries it, while the overall counts count each task once. Progress is derived too: each row carries how many tasks below it are done out of all non-canceled ones, and each tracked tag carries counts per state. A parent is never completed automatically.
 
 ---
 
@@ -173,6 +178,8 @@ There is one typed API in `pith-core`. The CLI and MCP are thin wrappers generat
 | `move(id, parent, after?, expected_version)` | Fails on version mismatch; bumps version |
 | `delete(id, expected_version)` | Soft delete (D7) |
 | `history(actor?, since?)` / `undo(txn_id)` | Lets the user review and revert a whole agent session |
+| `tags()` / `tasks(tag?, state?)` | Tracked tags with counts per state (one pass with the overall counts); tasks with their tag and breadcrumb, most recently changed page first |
+| `track_tag(tag, tracked)` / `default_tag(tag)` | Page flags; undoable |
 
 - Every write tool supports `dry_run`, which returns the planned ops.
 - The CLI has `--output human|json` with error codes and hints; diagnostics go to stderr.

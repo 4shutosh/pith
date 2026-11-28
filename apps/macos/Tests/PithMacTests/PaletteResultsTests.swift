@@ -98,7 +98,7 @@ final class PaletteResultsTests: XCTestCase {
     }
 
     func testAnEmptyQueryShowsRecentPagesThenCommands() {
-        let recents = (1...8).map { FfiPage(id: "r\($0)", title: "Recent \($0)", journalDay: $0 == 1 ? 20261128 : nil, documentMode: false, favorite: false, version: 1, updatedAt: 0) }
+        let recents = (1...8).map { FfiPage(id: "r\($0)", title: "Recent \($0)", journalDay: $0 == 1 ? 20261128 : nil, documentMode: false, favorite: false, tracked: false, defaultTag: false, version: 1, updatedAt: 0) }
         let results = PaletteResults.build(query: "", filter: .all, hits: [], commands: [command(.toggleTheme, 0)], recents: recents, expanded: [])
         XCTAssertEqual(ids(results), ["page:r1", "page:r2", "page:r3", "page:r4", "page:r5", "page:r6", "command:toggleTheme"])
         XCTAssertEqual(results.rows.map(\.section), ["Recent", "Recent", "Recent", "Recent", "Recent", "Recent", "Commands"])

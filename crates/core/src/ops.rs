@@ -57,6 +57,14 @@ pub enum Op {
         id: Id,
         favorite: bool,
     },
+    SetPageTracked {
+        id: Id,
+        tracked: bool,
+    },
+    SetPageDefaultTag {
+        id: Id,
+        is_default: bool,
+    },
 }
 
 impl Op {

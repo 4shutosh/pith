@@ -336,3 +336,47 @@ fn search_items_carry_the_matched_line_without_repeating_block_content() -> Resu
     assert!(json.get("content").is_none());
     Ok(())
 }
+
+#[test]
+fn agents_list_tags_and_tasks_and_track_tags_by_name() -> Result<()> {
+    let mut store = Store::open_in_memory()?;
+    let mut api = Api::new(&mut store);
+    api.journal_append(
+        "- DOING ship streams #pith\n- TODO call plumber",
+        Some("2026-11-28"),
+        &user_meta("journal"),
+        false,
+    )?;
+
+    let preview = api.track_tag("pith", true, &agent_meta("track"), true)?;
+    assert!(preview.dry_run);
+    assert_eq!(preview.ops.len(), 1);
+    assert!(api.tags()?.is_empty());
+
+    api.track_tag("pith", true, &agent_meta("track"), false)?;
+    api.default_tag("pith", &agent_meta("default"), false)?;
+    let tags = api.tags()?;
+    assert_eq!(tags.len(), 1);
+    assert_eq!(tags[0].title, "pith");
+    assert!(tags[0].is_default);
+    assert_eq!((tags[0].todo, tags[0].doing, tags[0].done), (1, 1, 0));
+
+    let doing = api.tasks(Some("pith"), Some(pith_core::TaskState::Doing))?;
+    let listed: Vec<(String, Vec<String>, Vec<String>)> = doing
+        .into_iter()
+        .map(|t| (t.state, t.tags, t.breadcrumb))
+        .collect();
+    assert_eq!(
+        listed,
+        vec![(
+            "DOING".to_string(),
+            vec!["pith".to_string()],
+            vec!["2026-11-28".to_string()]
+        )]
+    );
+    assert!(matches!(
+        api.tasks(Some("no such tag"), None),
+        Err(Error::NotFoundRef(_))
+    ));
+    Ok(())
+}
