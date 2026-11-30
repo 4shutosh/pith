@@ -479,8 +479,11 @@ impl<'a> Api<'a> {
         meta: &TxMeta,
         dry_run: bool,
     ) -> Result<WriteOutcome> {
-        let page_id = self.resolve_live_page(target)?;
-        let ops = self.store.tag_tracked_ops(page_id, tracked)?;
+        let ops = match self.resolve_live_page(target) {
+            Ok(page_id) => self.store.tag_tracked_ops(page_id, tracked)?,
+            Err(Error::NotFoundRef(_)) if tracked => self.store.tag_named_ops(target)?.1,
+            Err(error) => return Err(error),
+        };
         self.execute_write(ops, meta, dry_run)
     }
 

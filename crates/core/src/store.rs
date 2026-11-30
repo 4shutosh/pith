@@ -12,7 +12,9 @@ use crate::journal::resolve_journal_date;
 use crate::ops::Op;
 use crate::parser;
 use crate::schema::configure_and_migrate;
-use crate::tasks::{self, TaggedTask, TaskFilter, TaskItem, TaskOverview, TaskTags, TrackedTag};
+use crate::tasks::{
+    self, TagSuggestion, TaggedTask, TaskFilter, TaskItem, TaskOverview, TaskTags, TrackedTag,
+};
 use crate::types::{
     ApplyResult, Backlink, Block, ChangeEntry, ChangeFeed, Crumb, FlatBlockRow, JournalActivity,
     OpRecord, Origin, Page, PageWindow, PropRecord, SearchHit, TxMeta, TxnRecord,
@@ -696,6 +698,66 @@ impl Store {
             });
         }
         Ok(ops)
+    }
+
+    pub fn track_tag_named(&mut self, name: &str, meta: &TxMeta) -> Result<(Id, ApplyResult)> {
+        let (id, ops) = self.tag_named_ops(name)?;
+        Ok((id, self.apply_ops(&ops, meta)?))
+    }
+
+    pub fn tag_named_ops(&self, name: &str) -> Result<(Id, Vec<Op>)> {
+        let title = tasks::tag_title(name);
+        if title.is_empty() {
+            return Err(Error::EmptyInput);
+        }
+        if let Some(page) = self.get_page_by_title(title)? {
+            if page.journal_day.is_some() {
+                return Err(Error::JournalCannotBeTag(page.id));
+            }
+            return Ok((page.id, self.tag_tracked_ops(page.id, true)?));
+        }
+        let id = Id::new();
+        Ok((
+            id,
+            vec![
+                Op::CreatePage {
+                    id,
+                    title: title.to_string(),
+                    journal_day: None,
+                    document_mode: false,
+                },
+                Op::SetPageTracked { id, tracked: true },
+            ],
+        ))
+    }
+
+    pub fn tag_suggestions(&self, query: &str, limit: usize) -> Result<Vec<TagSuggestion>> {
+        let needle = tasks::tag_title(query).to_lowercase();
+        let mut stmt = self.conn.prepare(
+            "SELECT p.id, p.title, p.title_lower, p.journal_day, p.document_mode,
+                    p.created_at, p.updated_at, p.created_by, p.updated_by, p.deleted_at, p.version,
+                    p.favorite, p.tracked, p.default_tag, COUNT(DISTINCT r.src_block)
+             FROM pages p
+             JOIN refs r ON r.target = p.id AND r.kind = 'tag'
+             JOIN blocks b ON b.id = r.src_block AND b.deleted_at IS NULL
+             WHERE p.deleted_at IS NULL AND p.tracked = 0 AND p.journal_day IS NULL
+               AND instr(p.title_lower, ?1) > 0
+             GROUP BY p.id
+             ORDER BY COUNT(DISTINCT r.src_block) DESC, p.title_lower, p.id
+             LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![needle, limit as i64], |row| {
+            let uses: i64 = row.get(14)?;
+            Ok(TagSuggestion {
+                page: row_to_page(row)?,
+                uses: uses.max(0) as u32,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
     }
 
     pub fn default_tag_ops(&self, page_id: Id) -> Result<Vec<Op>> {

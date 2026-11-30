@@ -34,4 +34,17 @@ final class CompactSidebarTests: XCTestCase {
         XCTAssertFalse(open)
         XCTAssertFalse(peek)
     }
+
+    func testClickingTheSidebarButtonPinsItOnlyInWideWindows() {
+        XCTAssertTrue(SidebarPeek.clickPins(compact: false))
+        XCTAssertFalse(SidebarPeek.clickPins(compact: true))
+    }
+
+    func testOnlyTheToolbarButtonCanOpenThePeekingSidebar() {
+        XCTAssertTrue(SidebarPeek.accepts(.toggle, inside: true, sidebarVisible: false))
+        XCTAssertFalse(SidebarPeek.accepts(.sidebar, inside: true, sidebarVisible: false))
+        XCTAssertTrue(SidebarPeek.accepts(.sidebar, inside: true, sidebarVisible: true))
+        XCTAssertTrue(SidebarPeek.accepts(.sidebar, inside: false, sidebarVisible: false))
+        XCTAssertTrue(SidebarPeek.accepts(.toggle, inside: false, sidebarVisible: true))
+    }
 }

@@ -222,6 +222,7 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
     case deletePage
     case toggleTrackedTag
     case setDefaultTag
+    case addTagToSidebar
     case importLogseqGraph
     case exportMarkdown
 
@@ -260,6 +261,7 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .openTasks: return "Go to Tasks"
         case .toggleTrackedTag: return "Track or Untrack Tag"
         case .setDefaultTag: return "Set as Default Tag"
+        case .addTagToSidebar: return "Track a Tag…"
         case .editTaskTags: return "Task Tags…"
         case .markTaskWaiting: return "Mark Task as Waiting"
         case .cancelTask: return "Cancel Task"
@@ -307,6 +309,7 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .openTasks: return "tasks todo open doing next pick progress"
         case .toggleTrackedTag: return "tag track follow tasks project area"
         case .setDefaultTag: return "tag inbox default untagged tasks"
+        case .addTagToSidebar: return "tag track follow new add sidebar project area"
         case .editTaskTags: return "tag task add remove retag project"
         case .markTaskWaiting: return "task waiting blocked pause hold"
         case .cancelTask: return "task cancel drop abandon"
@@ -349,7 +352,7 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
              .goBack, .goForward, .previousDay, .nextDay:
             return .navigation
         case .newPage, .focusEditor, .findInPage, .expandAll, .collapseAll, .toggleFavorite, .renamePage, .deletePage,
-             .toggleTrackedTag, .setDefaultTag, .editTaskTags, .markTaskWaiting, .cancelTask, .importLogseqGraph,
+             .toggleTrackedTag, .setDefaultTag, .addTagToSidebar, .editTaskTags, .markTaskWaiting, .cancelTask, .importLogseqGraph,
              .exportMarkdown:
             return .page
         case .cycleTask, .bold, .italic, .strikethrough, .highlight,
@@ -385,7 +388,7 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .openTasks: return KeyCombo(.character("d"), [.command, .shift])
         case .toggleTrackedTag: return nil
         case .setDefaultTag: return nil
-        case .editTaskTags, .markTaskWaiting, .cancelTask: return nil
+        case .addTagToSidebar, .editTaskTags, .markTaskWaiting, .cancelTask: return nil
         case .searchShortcuts: return KeyCombo(.character("/"), [.command])
         case .openShortcuts: return KeyCombo(.character("/"), [.command, .option])
         case .goBack: return KeyCombo(.character("["), [.command])
@@ -465,7 +468,7 @@ private struct StoredBinding: Codable {
 
 @MainActor
 public final class ShortcutStore: ObservableObject {
-    public static let shared = ShortcutStore()
+    public static let shared = ShortcutStore(defaults: AppDefaults.store)
 
     @Published public private(set) var overrides: [AppAction: KeyCombo?] = [:]
 

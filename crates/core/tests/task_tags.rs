@@ -805,3 +805,91 @@ fn the_open_list_spans_every_tag_and_leaves_out_done_and_canceled() -> Result<()
     assert_eq!(open, expected);
     Ok(())
 }
+
+#[test]
+fn a_tag_is_tracked_by_name_creating_its_page_once() -> Result<()> {
+    let mut g = Graph::new()?;
+    let notes = g.page("Notes")?;
+    g.block(notes, None, "TODO buy milk #errands")?;
+    let errands = g.store.get_page_by_title("errands")?.context("errands")?.id;
+
+    let (id, _) = g.store.track_tag_named("#errands", &meta())?;
+    assert_eq!(id, errands);
+    assert!(g.store.get_page(errands)?.context("page")?.tracked);
+
+    let (again, outcome) = g.store.track_tag_named("errands", &meta())?;
+    assert_eq!(again, errands);
+    assert_eq!(outcome.txn_id, None);
+
+    let (created, _) = g.store.track_tag_named("  #[[big project]] ", &meta())?;
+    let page = g.store.get_page(created)?.context("created")?;
+    assert_eq!(page.title, "big project");
+    assert!(page.tracked);
+
+    assert!(matches!(
+        g.store.track_tag_named(" # ", &meta()),
+        Err(Error::EmptyInput)
+    ));
+    let day = Id::new();
+    g.store.apply_ops(
+        &[Op::CreatePage {
+            id: day,
+            title: "2026-11-30".to_string(),
+            journal_day: Some(20261130),
+            document_mode: false,
+        }],
+        &meta(),
+    )?;
+    assert!(matches!(
+        g.store.track_tag_named("2026-11-30", &meta()),
+        Err(Error::JournalCannotBeTag(id)) if id == day
+    ));
+    g.store.check_invariants()?;
+    Ok(())
+}
+
+#[test]
+fn tag_suggestions_rank_untracked_tags_by_use_and_filter_by_name() -> Result<()> {
+    let mut g = Graph::new()?;
+    let notes = g.page("Notes")?;
+    g.block(notes, None, "TODO a #errands")?;
+    g.block(notes, None, "TODO b #errands")?;
+    g.block(notes, None, "note #reading")?;
+    g.block(notes, None, "TODO c #Work")?;
+    g.block(notes, None, "TODO d #Work")?;
+    g.block(notes, None, "TODO e #Work")?;
+    let gone = g.block(notes, None, "old #archive")?;
+    g.store.apply_ops(
+        &[Op::DeleteBlock {
+            id: gone,
+            expected_version: None,
+        }],
+        &meta(),
+    )?;
+    g.page("linked only")?;
+    g.block(notes, None, "see [[linked only]]")?;
+    let work = g.store.get_page_by_title("Work")?.context("work")?.id;
+
+    let titles = |g: &Graph, query: &str| -> Result<Vec<(String, u32)>> {
+        Ok(g.store
+            .tag_suggestions(query, 10)?
+            .into_iter()
+            .map(|s| (s.page.title, s.uses))
+            .collect())
+    };
+    assert_eq!(
+        titles(&g, "")?,
+        vec![
+            ("Work".to_string(), 3),
+            ("errands".to_string(), 2),
+            ("reading".to_string(), 1),
+        ]
+    );
+    assert_eq!(titles(&g, "#ER")?, vec![("errands".to_string(), 2)]);
+    g.track(work)?;
+    assert_eq!(
+        titles(&g, "")?,
+        vec![("errands".to_string(), 2), ("reading".to_string(), 1)]
+    );
+    Ok(())
+}

@@ -57,7 +57,7 @@ final class ShortcutRulesTests: XCTestCase {
         let controller = try OutlinerController(graph: try PithGraph.openInMemory(), shortcuts: try freshStore())
         controller.openPageByTitle("Roadmap")
         XCTAssertEqual(controller.paletteItems(matching: "theme").map(\.action), [.toggleTheme, .openSettings])
-        XCTAssertEqual(controller.paletteItems(matching: "sidebar").map(\.action), [.toggleSidebar])
+        XCTAssertEqual(controller.paletteItems(matching: "sidebar").map(\.action), [.toggleSidebar, .addTagToSidebar])
         XCTAssertEqual(controller.paletteItems(matching: "delete").map(\.action), [.deletePage])
         XCTAssertEqual(controller.paletteItems(matching: "back").map(\.action), [.goBack])
     }

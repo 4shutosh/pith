@@ -296,6 +296,12 @@ impl From<TaskCounts> for FfiTaskCounts {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiTagSuggestion {
+    pub page: FfiPage,
+    pub uses: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiTaskTags {
     pub own: Vec<String>,
     pub inherited: Vec<String>,
@@ -1764,6 +1770,28 @@ impl PithGraph {
         Ok(store
             .set_tag_tracked(page_id, tracked, &meta.into())?
             .into())
+    }
+
+    pub fn track_tag_named(&self, name: String, meta: FfiTxMeta) -> Result<String, FfiError> {
+        let mut store = self.store.lock().map_err(|_| FfiError::LockPoisoned)?;
+        let (id, _) = store.track_tag_named(&name, &meta.into())?;
+        Ok(id.to_string())
+    }
+
+    pub fn tag_suggestions(
+        &self,
+        query: String,
+        limit: u32,
+    ) -> Result<Vec<FfiTagSuggestion>, FfiError> {
+        let store = self.store.lock().map_err(|_| FfiError::LockPoisoned)?;
+        Ok(store
+            .tag_suggestions(&query, limit as usize)?
+            .into_iter()
+            .map(|suggestion| FfiTagSuggestion {
+                page: suggestion.page.into(),
+                uses: suggestion.uses,
+            })
+            .collect())
     }
 
     pub fn set_default_tag(

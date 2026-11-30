@@ -179,7 +179,8 @@ There is one typed API in `pith-core`. The CLI and MCP are thin wrappers generat
 | `delete(id, expected_version)` | Soft delete (D7) |
 | `history(actor?, since?)` / `undo(txn_id)` | Lets the user review and revert a whole agent session |
 | `tags()` / `tasks(tag?, state?)` | Tracked tags with counts per state (one pass with the overall counts); tasks with their tag and breadcrumb, most recently changed page first |
-| `track_tag(tag, tracked)` / `default_tag(tag)` | Page flags; undoable |
+| `track_tag(tag, tracked)` / `default_tag(tag)` | Page flags; undoable. Tracking a name with no page creates the page in the same transaction (`#name` and `[[name]]` are accepted) |
+| `tag_suggestions(query)` | Untracked tags in use, most used first, filtered by name |
 
 - Every write tool supports `dry_run`, which returns the planned ops.
 - The CLI has `--output human|json` with error codes and hints; diagnostics go to stderr.

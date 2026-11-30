@@ -167,10 +167,15 @@ final class PithTextView: NSTextView {
     }
 
     override func cursorUpdate(with event: NSEvent) {
+        guard isUncovered(atWindowPoint: event.locationInWindow) else { return }
         applyHoverCursor(for: event)
     }
 
     override func mouseMoved(with event: NSEvent) {
+        guard isUncovered(atWindowPoint: event.locationInWindow) else {
+            dismissHoverPreview()
+            return
+        }
         applyHoverCursor(for: event)
         updateHoverPreview(for: event)
     }
@@ -681,5 +686,14 @@ struct BlockTextView: NSViewRepresentable {
                 return false
             }
         }
+    }
+}
+
+extension NSView {
+    func isUncovered(atWindowPoint point: NSPoint) -> Bool {
+        guard let content = window?.contentView else { return false }
+        let local = content.superview.map { $0.convert(point, from: nil) } ?? point
+        guard let hit = content.hitTest(local) else { return false }
+        return hit === self || hit.isDescendant(of: self)
     }
 }

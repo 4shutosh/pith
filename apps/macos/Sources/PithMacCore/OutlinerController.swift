@@ -74,6 +74,7 @@ public final class OutlinerController: ObservableObject {
         }
     }
     @Published public var tagPickerBlockId: String?
+    @Published public private(set) var isAddingTag = false
     @Published public private(set) var statusMenu: StatusMenuRequest?
     @Published public private(set) var tagPickerTags: FfiTaskTags?
     @Published public var zoomedBlockId: String?
@@ -434,6 +435,27 @@ public final class OutlinerController: ObservableObject {
         guard selectedBlockIds.count == 1, let id = selectedBlockIds.first,
               rows.first(where: { $0.id == id })?.display.taskState != nil else { return nil }
         return id
+    }
+
+    public func beginAddingTag() {
+        isAddingTag = true
+    }
+
+    public func cancelAddingTag() {
+        isAddingTag = false
+    }
+
+    public func tagSuggestions(_ query: String) -> [FfiTagSuggestion] {
+        (try? graph.tagSuggestions(query: query, limit: 6)) ?? []
+    }
+
+    public func addTag(named name: String) {
+        run {
+            let id = try graph.trackTagNamed(name: name, meta: meta("add tag"))
+            isAddingTag = false
+            applyChanges()
+            showTasks(.tag(id))
+        }
     }
 
     public func openTagPicker(for blockId: String? = nil) {
@@ -942,6 +964,7 @@ public final class OutlinerController: ObservableObject {
             return true
         case .toggleTrackedTag: return tagActionPage != nil
         case .setDefaultTag: return tagActionPage.map { !$0.defaultTag } ?? false
+        case .addTagToSidebar: return true
         case .editTaskTags: return !tags.tags.isEmpty && actionTaskId != nil
         case .markTaskWaiting, .cancelTask: return actionTaskId != nil
         case .importLogseqGraph, .exportMarkdown:
@@ -980,6 +1003,7 @@ public final class OutlinerController: ObservableObject {
             if let page = tagActionPage { setTagTracked(page.id, !page.tracked) }
         case .setDefaultTag:
             if let page = tagActionPage { setDefaultTag(page.id) }
+        case .addTagToSidebar: beginAddingTag()
         case .editTaskTags: openTagPicker()
         case .markTaskWaiting: if let id = actionTaskId { setTaskState(id, .waiting) }
         case .cancelTask: if let id = actionTaskId { setTaskState(id, .canceled) }

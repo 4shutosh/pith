@@ -27,7 +27,8 @@ pub use id::Id;
 pub use ops::Op;
 pub use store::{LiveBlockState, LivePageState, LiveSnapshot, Store};
 pub use tasks::{
-    TaskCounts, TaskFilter, TaskItem, TaskOverview, TaskRollup, TaskState, TaskTags, TrackedTag,
+    TagSuggestion, TaskCounts, TaskFilter, TaskItem, TaskOverview, TaskRollup, TaskState, TaskTags,
+    TrackedTag,
 };
 pub use types::{
     ApplyResult, Backlink, Block, BlockContext, BlockKind, BlockLocation, BlockProp, ChangeEntry,

@@ -175,18 +175,30 @@ struct Sidebar: View {
                 withAnimation(Motion.fast) {
                     sidebarStore.tagsCollapsed.toggle()
                 }
-            }
+            },
+            onAdd: {
+                withAnimation(Motion.fast) { sidebarStore.tagsCollapsed = false }
+                controller.beginAddingTag()
+            },
+            addHelp: "Add a tag to the sidebar"
         ) {
             HashIcon()
         }
 
         if !sidebarStore.tagsCollapsed {
+            if controller.isAddingTag {
+                TagAddField(
+                    suggestions: { controller.tagSuggestions($0) },
+                    onAdd: { controller.addTag(named: $0) },
+                    onCancel: { controller.cancelAddingTag() }
+                )
+            }
             if tags.tags.isEmpty {
-                Text("Track a tag to follow its tasks")
-                    .font(Typography.ui(TypeScale.meta))
-                    .foregroundColor(Theme.textTertiary)
-                    .padding(.leading, SidebarMetrics.nestedInset)
-                    .frame(height: 24)
+                if !controller.isAddingTag {
+                    SidebarSubtleActionRow(title: "Add a tag to follow its tasks", showPlus: true) {
+                        controller.beginAddingTag()
+                    }
+                }
             } else {
                 VStack(spacing: 1) {
                     ForEach(rows.active, id: \.page.id) { tag in
@@ -207,6 +219,11 @@ struct Sidebar: View {
                     }
                 }
                 .animation(Motion.morph, value: rows.active.map(\.page.id))
+                if !controller.isAddingTag {
+                    SidebarSubtleActionRow(title: "Add tag", showPlus: true) {
+                        controller.beginAddingTag()
+                    }
+                }
             }
         }
     }
@@ -529,6 +546,96 @@ private struct SectionsDivider: View {
     }
 }
 
+private struct TagAddField: View {
+    let suggestions: (String) -> [FfiTagSuggestion]
+    let onAdd: (String) -> Void
+    let onCancel: () -> Void
+    @State private var draft = TagNameDraft()
+    @State private var listed: [FfiTagSuggestion] = []
+    @FocusState private var focused: Bool
+
+    private var titles: [String] {
+        listed.map(\.page.title)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: SidebarMetrics.iconGap) {
+                HashIcon()
+                    .foregroundColor(Theme.textTertiary)
+                    .frame(width: SidebarMetrics.iconWidth)
+                TextField("Tag name", text: $draft.text)
+                    .textFieldStyle(.plain)
+                    .font(Typography.ui(13))
+                    .foregroundColor(Theme.textPrimary)
+                    .focused($focused)
+                    .onAppear {
+                        listed = suggestions("")
+                        DispatchQueue.main.async { focused = true }
+                    }
+                    .onChange(of: draft.text) { text in
+                        listed = suggestions(text)
+                        draft.highlighted = nil
+                    }
+                    .onSubmit(commit)
+                    .onExitCommand(perform: onCancel)
+            }
+            .padding(.horizontal, SidebarMetrics.rowInset)
+            .frame(height: SidebarMetrics.rowHeight)
+            .background(RoundedRectangle(cornerRadius: 6).fill(Theme.hover))
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.divider, lineWidth: 1))
+
+            ForEach(Array(listed.enumerated()), id: \.element.page.id) { index, suggestion in
+                Button {
+                    onAdd(suggestion.page.title)
+                } label: {
+                    HStack(spacing: 6) {
+                        Text("#" + suggestion.page.title)
+                            .font(Typography.ui(TypeScale.meta))
+                            .foregroundColor(draft.highlighted == index ? Theme.textStrong : Theme.textSecondary)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                        Text("\(suggestion.uses)")
+                            .font(Typography.ui(TypeScale.label))
+                            .monospacedDigit()
+                            .foregroundColor(Theme.textTertiary)
+                    }
+                    .padding(.leading, SidebarMetrics.nestedInset)
+                    .padding(.trailing, SidebarMetrics.rowInset)
+                    .frame(height: 24)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(draft.highlighted == index ? Theme.hover : Color.clear))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .cursor(.pointingHand)
+                .onHover { if $0 { draft.highlighted = index } }
+            }
+            Text(listed.isEmpty ? "↵ adds the tag · esc cancels" : "↵ adds · ↑↓ suggestions · esc cancels")
+                .font(Typography.ui(TypeScale.label))
+                .foregroundColor(Theme.textTertiary)
+                .padding(.leading, SidebarMetrics.nestedInset)
+                .frame(height: 22)
+        }
+        .padding(.vertical, 2)
+        .keyScope(.overlay, whileEditingText: true) { stroke in
+            switch (stroke.key, stroke.modifiers) {
+            case (.down, []): draft.move(1, count: listed.count)
+            case (.up, []): draft.move(-1, count: listed.count)
+            default: return false
+            }
+            return true
+        }
+    }
+
+    private func commit() {
+        guard let name = draft.choice(from: titles) else {
+            onCancel()
+            return
+        }
+        onAdd(name)
+    }
+}
+
 private struct SectionTitleField: View {
     let placeholder: String
     @Binding var text: String
@@ -564,6 +671,8 @@ private struct CollapsibleSectionHeader<Icon: View>: View {
     let count: Int
     let isCollapsed: Bool
     let onToggle: () -> Void
+    var onAdd: (() -> Void)? = nil
+    var addHelp = ""
     @ViewBuilder let icon: () -> Icon
     @State private var isHovered = false
 
@@ -596,6 +705,18 @@ private struct CollapsibleSectionHeader<Icon: View>: View {
                     }
                 }
                 Spacer(minLength: 0)
+                if let onAdd {
+                    Button(action: onAdd) {
+                        PlusIcon()
+                            .foregroundColor(Theme.textSecondary)
+                            .frame(width: 18, height: 18)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressButtonStyle(scale: 0.9))
+                    .cursor(.pointingHand)
+                    .help(addHelp)
+                    .opacity(isHovered ? 1 : 0)
+                }
             }
             .padding(.horizontal, SidebarMetrics.rowInset)
             .padding(.top, 16)

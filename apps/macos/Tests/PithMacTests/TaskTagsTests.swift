@@ -170,6 +170,43 @@ final class TaskTagsTests: XCTestCase {
         XCTAssertEqual(AppSettings(defaults: defaults).taskMarkStyle, .gauge)
     }
 
+    func testAddingATagUsesTheHighlightedSuggestionElseWhatWasTyped() {
+        let suggestions = ["errands", "reading"]
+        XCTAssertEqual(TagNameDraft(text: "  new tag ").choice(from: suggestions), "new tag")
+        XCTAssertNil(TagNameDraft(text: "   ").choice(from: suggestions))
+        XCTAssertEqual(TagNameDraft(text: "er", highlighted: 1).choice(from: suggestions), "reading")
+
+        var draft = TagNameDraft(text: "e")
+        draft.move(1, count: 2)
+        XCTAssertEqual(draft.highlighted, 0)
+        draft.move(1, count: 2)
+        draft.move(1, count: 2)
+        XCTAssertEqual(draft.highlighted, 1)
+        draft.move(-1, count: 2)
+        draft.move(-1, count: 2)
+        XCTAssertNil(draft.highlighted)
+        draft.move(1, count: 0)
+        XCTAssertNil(draft.highlighted)
+    }
+
+    func testAddingATagByNameTracksItAndOpensItsTasks() throws {
+        let graph = try PithGraph.openInMemory()
+        let notes = try page(graph, "Notes")
+        _ = try graph.appendBlock(pageId: notes, text: "TODO buy milk #errands", meta: setup)
+        let controller = try OutlinerController(graph: graph)
+        XCTAssertTrue(controller.isAvailable(.addTagToSidebar))
+        controller.perform(.addTagToSidebar)
+        XCTAssertTrue(controller.isAddingTag)
+        XCTAssertEqual(controller.tagSuggestions("err").map(\.page.title), ["errands"])
+
+        controller.addTag(named: "#errands")
+        XCTAssertFalse(controller.isAddingTag)
+        let errands = try XCTUnwrap(try graph.listPages().first { $0.title == "errands" })
+        XCTAssertTrue(errands.tracked)
+        XCTAssertEqual(controller.listScreen, .tasks(.tag(errands.id)))
+        XCTAssertEqual(controller.tagSuggestions(""), [])
+    }
+
     func testTheStatusMenuListsEveryStateThenClearWithNumberKeys() {
         XCTAssertEqual(TaskStatusOption.all.map(\.title), ["To do", "Doing", "Waiting", "Done", "Canceled", "Clear"])
         XCTAssertEqual(TaskStatusOption.all.map(\.state), [.todo, .doing, .waiting, .done, .canceled, nil])

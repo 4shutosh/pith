@@ -4,7 +4,7 @@ import SwiftUI
 
 struct LinkedReferences: View {
     @ObservedObject var controller: OutlinerController
-    @AppStorage("pith.linkedReferencesCollapsed") private var isCollapsed = false
+    @AppStorage("pith.linkedReferencesCollapsed", store: AppDefaults.store) private var isCollapsed = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {

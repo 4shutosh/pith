@@ -27,7 +27,7 @@ private struct SidebarStatePayload: Codable {
 
 @MainActor
 public final class SidebarStore: ObservableObject {
-    public static let shared = SidebarStore()
+    public static let shared = SidebarStore(defaults: AppDefaults.store)
 
     @Published public private(set) var sections: [SidebarSection] = []
     @Published public var tagsCollapsed: Bool = false { didSet { save() } }

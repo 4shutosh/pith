@@ -276,23 +276,18 @@ struct PageListView: View {
     }
 
     private var newButton: some View {
-            Button {
-                showSearch = true
-            } label: {
-                HStack(spacing: 4) {
-                    PlusIcon()
-                    Text("New")
-                        .font(Typography.ui(12, .medium))
-                }
-                .foregroundColor(Theme.textPrimary)
-                .padding(.horizontal, 9)
-                .frame(height: 27)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Theme.selected))
-                .contentShape(Rectangle())
+        Button {
+            showSearch = true
+        } label: {
+            HStack(spacing: 4) {
+                PlusIcon()
+                Text("New")
             }
-            .buttonStyle(PressButtonStyle())
-            .cursor(.pointingHand)
-            .help("Create or open page (⌘K)")
+        }
+        .buttonStyle(.bordered)
+        .fixedSize()
+        .cursor(.pointingHand)
+        .help("Create or open page (⌘K)")
     }
 
     private var toolbar: some View {

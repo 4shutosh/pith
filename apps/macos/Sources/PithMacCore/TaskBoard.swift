@@ -409,3 +409,34 @@ public enum MenuPlacement {
         return CGPoint(x: x, y: y)
     }
 }
+
+public struct TagNameDraft: Equatable {
+    public var text: String
+    public var highlighted: Int?
+
+    public init(text: String = "", highlighted: Int? = nil) {
+        self.text = text
+        self.highlighted = highlighted
+    }
+
+    public func choice(from suggestions: [String]) -> String? {
+        if let highlighted, suggestions.indices.contains(highlighted) {
+            return suggestions[highlighted]
+        }
+        let typed = text.trimmingCharacters(in: .whitespaces)
+        return typed.isEmpty ? nil : typed
+    }
+
+    public mutating func move(_ delta: Int, count: Int) {
+        guard count > 0 else {
+            highlighted = nil
+            return
+        }
+        switch highlighted {
+        case nil: highlighted = delta > 0 ? 0 : nil
+        case let index?:
+            let next = index + delta
+            highlighted = next < 0 ? nil : min(next, count - 1)
+        }
+    }
+}

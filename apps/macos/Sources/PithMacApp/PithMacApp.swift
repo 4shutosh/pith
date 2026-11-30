@@ -15,7 +15,7 @@ struct ContentView: View {
     @Binding var themeMode: ThemeMode
     @State private var isPeeking = false
     @State private var trafficLightCenterY: CGFloat = 16
-    @State private var peekZones: Set<PeekZone> = []
+    @State private var peekZones: Set<SidebarPeek.Zone> = []
     @StateObject private var keyRouter: KeyRouter
     private let monitorSystemEvents: Bool
     @State private var focusBeforePalette: String?
@@ -47,15 +47,12 @@ struct ContentView: View {
     private static let minimumTopBarHeight: CGFloat = 32
     private static let titleBarControlsLeading: CGFloat = 78
 
-    private enum PeekZone {
-        case toggle
-        case sidebar
-    }
-
     private func topBar(compact: Bool, docked: Bool) -> some View {
         HStack(spacing: 2) {
-            SidebarToggleButton(label: compact || !showSidebar ? "Show sidebar" : "Hide sidebar") {
-                performer.perform(.toggleSidebar)
+            SidebarToggleButton(label: compact ? "Hover to show sidebar" : (showSidebar ? "Hide sidebar" : "Show sidebar")) {
+                if SidebarPeek.clickPins(compact: compact) {
+                    performer.perform(.toggleSidebar)
+                }
             }
             .onHover { if compact { peek(.toggle, $0) } }
             ThemeToggleButton(mode: $themeMode)
@@ -76,7 +73,8 @@ struct ContentView: View {
         max(Self.minimumTopBarHeight, (trafficLightCenterY * 2).rounded())
     }
 
-    private func peek(_ zone: PeekZone, _ inside: Bool) {
+    private func peek(_ zone: SidebarPeek.Zone, _ inside: Bool, sidebarVisible: Bool = true) {
+        guard SidebarPeek.accepts(zone, inside: inside, sidebarVisible: sidebarVisible) else { return }
         if inside {
             peekZones.insert(zone)
             withAnimation(Motion.drawer) { isPeeking = true }
@@ -175,11 +173,11 @@ struct ContentView: View {
                         .fill(Theme.divider)
                         .frame(width: 1)
                 }
+                .onHover { if compact { peek(.sidebar, $0, sidebarVisible: sidebarShown) } }
                 .compositingGroup()
-                .shadow(color: compact && sidebarShown ? Theme.shadow : .clear, radius: 24, x: 8)
+                .shadow(color: compact && sidebarShown ? Theme.shadow.opacity(0.45) : .clear, radius: 12, x: 3)
                 .offset(x: sidebarShown ? 0 : -(Self.sidebarWidth + 1))
                 .allowsHitTesting(sidebarShown)
-                .onHover { if compact { peek(.sidebar, $0) } }
 
                 if let blockId = controller.tagPickerBlockId {
                     ZStack(alignment: .top) {
@@ -210,7 +208,8 @@ struct ContentView: View {
                         } onDismiss: {
                             controller.closeStatusMenu()
                         }
-                        .offset(x: origin.x, y: origin.y)
+                        .padding(.leading, origin.x)
+                        .padding(.top, origin.y)
                         .transition(.scale(scale: 0.97, anchor: .topLeading).combined(with: .opacity))
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -369,7 +368,7 @@ struct PithMacApp: App {
     @State private var showSidebar = true
     @State private var sidebarCompact = false
     @State private var sidebarPeek = false
-    @AppStorage("pith.theme") private var themeMode: ThemeMode = .system
+    @AppStorage("pith.theme", store: AppDefaults.store) private var themeMode: ThemeMode = .system
 
     init() {
         Typography.registerBundledFonts()

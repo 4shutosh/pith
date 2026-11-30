@@ -91,6 +91,22 @@ pub struct TrackedTag {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TagSuggestion {
+    pub page: crate::types::Page,
+    pub uses: u32,
+}
+
+pub fn tag_title(input: &str) -> &str {
+    let trimmed = input.trim();
+    let without_hash = trimmed.strip_prefix('#').unwrap_or(trimmed);
+    without_hash
+        .strip_prefix("[[")
+        .and_then(|rest| rest.strip_suffix("]]"))
+        .unwrap_or(without_hash)
+        .trim()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskOverview {
     pub tags: Vec<TrackedTag>,
     pub counts: TaskCounts,

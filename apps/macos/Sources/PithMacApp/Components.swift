@@ -49,18 +49,24 @@ struct SecondaryButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            Text(title)
-                .font(Typography.ui(TypeScale.meta, .medium))
-                .foregroundColor(Theme.textSecondary)
-                .fixedSize()
-                .padding(.horizontal, 12)
-                .frame(height: 28)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Theme.hover))
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.divider, lineWidth: 1))
+        Button(title, action: action)
+            .buttonStyle(.bordered)
+            .controlSize(.regular)
+            .fixedSize()
+            .cursor(.pointingHand)
+    }
+}
+
+struct SegmentedGroup<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        HStack(spacing: 2) {
+            content()
         }
-        .buttonStyle(PressButtonStyle(scale: 0.97))
-        .cursor(.pointingHand)
+        .padding(3)
+        .background(RoundedRectangle(cornerRadius: 7).fill(Theme.canvas))
+        .overlay(RoundedRectangle(cornerRadius: 7).stroke(Theme.divider, lineWidth: 1))
     }
 }
 
@@ -252,19 +258,6 @@ struct SettingRow<Label: View, Control: View>: View {
     }
 }
 
-struct SegmentedGroup<Content: View>: View {
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        HStack(spacing: 2) {
-            content()
-        }
-        .padding(3)
-        .background(RoundedRectangle(cornerRadius: 7).fill(Theme.canvas))
-        .overlay(RoundedRectangle(cornerRadius: 7).stroke(Theme.divider, lineWidth: 1))
-    }
-}
-
 struct KeyHint: View {
     let keys: String
     let label: String
@@ -323,80 +316,31 @@ extension TaskSort: SortOption {}
 struct SortPicker<Option: SortOption>: View {
     @Binding var sort: Option
     let compact: Bool
-    @State private var isOpen = false
-    @State private var isHovered = false
 
     var body: some View {
-        Button {
-            isOpen.toggle()
+        Picker(selection: $sort) {
+            ForEach(Array(Option.allCases), id: \.self) { option in
+                Text(option.rawValue).tag(option)
+            }
         } label: {
-            HStack(spacing: 6) {
-                if !compact {
-                    Text("Sort")
-                        .foregroundColor(Theme.textTertiary)
-                }
-                Text(sort.rawValue)
-                    .fontWeight(.medium)
-                    .foregroundColor(Theme.textPrimary)
-                ChevronIcon(expanded: true)
-                    .foregroundColor(Theme.textTertiary)
-            }
-            .font(Typography.ui(TypeScale.meta))
-            .fixedSize()
-            .padding(.horizontal, 9)
-            .frame(height: 26)
-            .background(
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(isOpen || isHovered ? Theme.hover : Theme.elevated)
-            )
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.elevatedBorder, lineWidth: 1))
-            .contentShape(Rectangle())
+            Text("Sort")
         }
-        .buttonStyle(.plain)
+        .pickerStyle(.menu)
+        .labelsHidden(compact)
+        .fixedSize()
         .cursor(.pointingHand)
-        .onHover { isHovered = $0 }
         .help("Change sort order")
-        .popover(isPresented: $isOpen, arrowEdge: .bottom) {
-            VStack(alignment: .leading, spacing: 1) {
-                ForEach(Array(Option.allCases), id: \.self) { option in
-                    SortOptionRow(title: option.rawValue, isSelected: option == sort) {
-                        sort = option
-                        isOpen = false
-                    }
-                }
-            }
-            .padding(5)
-            .frame(width: 180)
-            .background(Theme.elevated)
-        }
     }
 }
 
-struct SortOptionRow: View {
-    let title: String
-    let isSelected: Bool
-    let action: () -> Void
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                CheckIcon()
-                    .foregroundColor(Theme.accent)
-                    .opacity(isSelected ? 1 : 0)
-                Text(title)
-                    .font(Typography.ui(TypeScale.ui, isSelected ? .medium : .regular))
-                    .foregroundColor(isSelected || isHovered ? Theme.textStrong : Theme.textPrimary)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 8)
-            .frame(height: 28)
-            .background(RoundedRectangle(cornerRadius: 6).fill(isHovered ? Theme.hover : Color.clear))
-            .contentShape(Rectangle())
+private extension View {
+    @ViewBuilder
+    func labelsHidden(_ hidden: Bool) -> some View {
+        if hidden {
+            labelsHidden()
+        } else {
+            self
         }
-        .buttonStyle(.plain)
-        .cursor(.pointingHand)
-        .onHover { isHovered = $0 }
     }
 }
 

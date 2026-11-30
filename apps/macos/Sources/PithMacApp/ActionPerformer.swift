@@ -35,6 +35,15 @@ struct ActionPerformer {
                     showSidebar.wrappedValue.toggle()
                 }
             }
+        case .addTagToSidebar:
+            withAnimation(Motion.drawer) {
+                if sidebarCompact.wrappedValue {
+                    sidebarPeek.wrappedValue = true
+                } else {
+                    showSidebar.wrappedValue = true
+                }
+            }
+            controller.perform(action)
         case .toggleTheme:
             themeMode.wrappedValue = ThemeMode.toggled(currentlyDark: ThemeMode.isDark(NSApp.effectiveAppearance))
         case .importLogseqGraph:

@@ -64,9 +64,22 @@ public enum TaskMarkStyle: String, CaseIterable, Codable, Identifiable {
     }
 }
 
+public enum AppDefaults {
+    public static let snapshotSuite = "app.pith.snapshot"
+
+    public static let store: UserDefaults = {
+        guard ProcessInfo.processInfo.environment["PITH_SNAPSHOT"] != nil,
+              let isolated = UserDefaults(suiteName: snapshotSuite) else {
+            return .standard
+        }
+        isolated.removePersistentDomain(forName: snapshotSuite)
+        return isolated
+    }()
+}
+
 @MainActor
 public final class AppSettings: ObservableObject {
-    public static let shared = AppSettings()
+    public static let shared = AppSettings(defaults: AppDefaults.store)
 
     @Published public var accent: AccentPalette {
         didSet {
@@ -132,5 +145,23 @@ public final class AppSettings: ObservableObject {
         dateFormat = .iso
         showLinkBrackets = true
         taskMarkStyle = .arc
+    }
+}
+
+public enum SidebarPeek {
+    public enum Zone: Equatable {
+        case toggle
+        case sidebar
+    }
+
+    public static func clickPins(compact: Bool) -> Bool {
+        !compact
+    }
+
+    public static func accepts(_ zone: Zone, inside: Bool, sidebarVisible: Bool) -> Bool {
+        switch zone {
+        case .toggle: return true
+        case .sidebar: return !inside || sidebarVisible
+        }
     }
 }
