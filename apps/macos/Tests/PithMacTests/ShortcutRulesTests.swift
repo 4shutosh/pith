@@ -28,7 +28,7 @@ final class ShortcutRulesTests: XCTestCase {
         XCTAssertEqual(store.problem(with: KeyCombo(.character("c"), [.command]), for: .toggleFavorite), .reservedBySystem("Copy"))
         XCTAssertEqual(store.problem(with: KeyCombo(.character("z"), [.command, .shift]), for: .bold), .reservedBySystem("Redo"))
         XCTAssertNil(store.problem(with: KeyCombo(.up, [.option]), for: .moveBlockUp))
-        XCTAssertNil(store.problem(with: KeyCombo(.character("a"), [.command]), for: .selectAllBlocks))
+        XCTAssertNil(store.problem(with: KeyCombo(.character("a"), [.command]), for: .expandSelection))
         XCTAssertNil(store.problem(with: KeyCombo(.character("e"), [.control]), for: .openJournals))
     }
 

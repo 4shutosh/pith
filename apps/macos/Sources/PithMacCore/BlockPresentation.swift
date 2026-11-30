@@ -156,3 +156,26 @@ extension RunStyle {
         }
     }
 }
+
+public struct SelectionBandEdge: Equatable {
+    public let roundsTop: Bool
+    public let roundsBottom: Bool
+
+    public init(roundsTop: Bool, roundsBottom: Bool) {
+        self.roundsTop = roundsTop
+        self.roundsBottom = roundsBottom
+    }
+}
+
+public enum SelectionBands {
+    public static func edges(rowIds: [String], selected: Set<String>) -> [String: SelectionBandEdge] {
+        guard !selected.isEmpty else { return [:] }
+        var out: [String: SelectionBandEdge] = [:]
+        for (index, id) in rowIds.enumerated() where selected.contains(id) {
+            let above = index > 0 && selected.contains(rowIds[index - 1])
+            let below = index + 1 < rowIds.count && selected.contains(rowIds[index + 1])
+            out[id] = SelectionBandEdge(roundsTop: !above, roundsBottom: !below)
+        }
+        return out
+    }
+}

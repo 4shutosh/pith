@@ -85,8 +85,8 @@ struct OutlinerView: View {
                 controller.moveSelectedBlocks(up: true)
             case .moveSelectionDown:
                 controller.moveSelectedBlocks(up: false)
-            case .selectAllBlocks:
-                controller.selectAllBlocks()
+            case .expandSelection:
+                controller.expandSelection()
             default:
                 return false
             }
@@ -176,8 +176,9 @@ struct OutlinerView: View {
                         .buttonStyle(.plain)
                         .onAppear { controller.loadEarlierRows() }
                     }
+                    let bands = selectionBands
                     ForEach(controller.rows, id: \.id) { row in
-                        outlineRow(row)
+                        outlineRow(row, bands: bands)
                     }
                     if controller.hasMoreRows {
                         Button {
@@ -232,8 +233,13 @@ struct OutlinerView: View {
 
     }
 
+    private var selectionBands: [String: SelectionBandEdge] {
+        SelectionBands.edges(rowIds: controller.rows.map(\.id), selected: controller.selectedBlockIds)
+    }
+
     private var journalStream: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
+            let bands = selectionBands
             ForEach(Array(controller.journalSections.enumerated()), id: \.offset) { index, section in
                 if index > 0 {
                     JournalHeading(title: settings.formatJournalTitle(section.title)) {
@@ -244,7 +250,7 @@ struct OutlinerView: View {
                     startWriting
                 }
                 ForEach(controller.rows[section.rowRange], id: \.id) { row in
-                    outlineRow(row)
+                    outlineRow(row, bands: bands)
                 }
             }
             if controller.hasOlderJournals {
@@ -259,12 +265,12 @@ struct OutlinerView: View {
         }
     }
 
-    private func outlineRow(_ row: FfiFlatBlockRow) -> some View {
+    private func outlineRow(_ row: FfiFlatBlockRow, bands: [String: SelectionBandEdge]) -> some View {
         let isFocused = controller.focusedBlockId == row.id
         return OutlineRow(
             row: row,
             isFocused: isFocused,
-            isSelected: controller.selectedBlockIds.contains(row.id),
+            band: bands[row.id],
             cursorOffset: isFocused ? controller.requestedCursorOffset : nil,
             cursorSeq: isFocused ? controller.cursorRequestSeq : 0,
             completion: isFocused ? controller.completion : nil,
@@ -329,7 +335,7 @@ struct OutlinerView: View {
 private struct OutlineRow: View, Equatable {
     let row: FfiFlatBlockRow
     let isFocused: Bool
-    let isSelected: Bool
+    let band: SelectionBandEdge?
     let cursorOffset: Int?
     let cursorSeq: UInt64
     let completion: CompletionState?
@@ -340,7 +346,7 @@ private struct OutlineRow: View, Equatable {
     static func == (lhs: OutlineRow, rhs: OutlineRow) -> Bool {
         lhs.row == rhs.row
             && lhs.isFocused == rhs.isFocused
-            && lhs.isSelected == rhs.isSelected
+            && lhs.band == rhs.band
             && lhs.cursorOffset == rhs.cursorOffset
             && lhs.cursorSeq == rhs.cursorSeq
             && lhs.completion == rhs.completion
@@ -383,14 +389,16 @@ private struct OutlineRow: View, Equatable {
         .padding(.top, topPadding)
         .padding(.bottom, Self.rowPadding)
         .background {
-            if isSelected {
-                RoundedRectangle(cornerRadius: 6)
+            if let band {
+                SelectionBandShape(roundsTop: band.roundsTop, roundsBottom: band.roundsBottom)
                     .fill(Theme.selected)
                     .padding(.horizontal, -6)
+                    .padding(.top, band.roundsTop ? 0 : -0.5)
+                    .padding(.bottom, band.roundsBottom ? 0 : -0.5)
                     .transition(.opacity)
             }
         }
-        .animation(Motion.fast, value: isSelected)
+        .animation(Motion.fast, value: band)
         .background(alignment: .topLeading) { guides }
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
@@ -474,6 +482,7 @@ private struct OutlineRow: View, Equatable {
                         onMoveDown: { controller.moveFocusDown(column: $0) },
                         onExtendSelectionUp: { controller.extendSelection(up: true) },
                         onExtendSelectionDown: { controller.extendSelection(up: false) },
+                        onSelectAllBeyondText: { controller.expandSelection() },
                         onEscape: { controller.selectBlockFromFocus() },
                         completion: completion,
                         onCompletionMove: { controller.moveCompletion($0) },
@@ -757,5 +766,28 @@ private struct JournalTitleButton: View {
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
         .help("Open \(title)")
+    }
+}
+
+struct SelectionBandShape: Shape {
+    let roundsTop: Bool
+    let roundsBottom: Bool
+    var radius: CGFloat = 6
+
+    func path(in rect: CGRect) -> Path {
+        let top = roundsTop ? min(radius, rect.height / 2) : 0
+        let bottom = roundsBottom ? min(radius, rect.height / 2) : 0
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX + top, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX - top, y: rect.minY))
+        path.addArc(tangent1End: CGPoint(x: rect.maxX, y: rect.minY), tangent2End: CGPoint(x: rect.maxX, y: rect.minY + top), radius: top)
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - bottom))
+        path.addArc(tangent1End: CGPoint(x: rect.maxX, y: rect.maxY), tangent2End: CGPoint(x: rect.maxX - bottom, y: rect.maxY), radius: bottom)
+        path.addLine(to: CGPoint(x: rect.minX + bottom, y: rect.maxY))
+        path.addArc(tangent1End: CGPoint(x: rect.minX, y: rect.maxY), tangent2End: CGPoint(x: rect.minX, y: rect.maxY - bottom), radius: bottom)
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + top))
+        path.addArc(tangent1End: CGPoint(x: rect.minX, y: rect.minY), tangent2End: CGPoint(x: rect.minX + top, y: rect.minY), radius: top)
+        path.closeSubpath()
+        return path
     }
 }

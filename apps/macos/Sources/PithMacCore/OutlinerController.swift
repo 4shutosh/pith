@@ -974,7 +974,7 @@ public final class OutlinerController: ObservableObject {
         case .cycleTask, .bold, .italic, .strikethrough, .highlight, .moveBlockUp, .moveBlockDown,
              .toggleBlockCollapse, .copyBlockMarkdown:
             return focusedBlockId != nil
-        case .moveSelectionUp, .moveSelectionDown, .cycleSelectedTasks, .selectAllBlocks:
+        case .moveSelectionUp, .moveSelectionDown, .cycleSelectedTasks, .expandSelection:
             return hasBlockSelection
         }
     }
@@ -1014,7 +1014,7 @@ public final class OutlinerController: ObservableObject {
         case .moveSelectionUp: moveSelectedBlocks(up: true)
         case .moveSelectionDown: moveSelectedBlocks(up: false)
         case .cycleSelectedTasks: cycleSelectedTasks()
-        case .selectAllBlocks: selectAllBlocks()
+        case .expandSelection: expandSelection()
         case .openPalette, .searchShortcuts, .toggleSidebar, .toggleTheme, .cycleTask, .bold, .italic, .strikethrough,
              .highlight, .moveBlockUp, .moveBlockDown, .toggleBlockCollapse, .copyBlockMarkdown,
              .importLogseqGraph, .exportMarkdown:
@@ -1514,16 +1514,39 @@ public final class OutlinerController: ObservableObject {
         focusBlock(target)
     }
 
-    public func selectAllBlocks() {
-        let anchorPage = selectionAnchorId.flatMap { id in rows.first(where: { $0.id == id })?.pageId }
-            ?? focusedBlockId.flatMap { id in rows.first(where: { $0.id == id })?.pageId }
-            ?? rows.first?.pageId
-        let pageRows = rows.filter { $0.pageId == anchorPage }
-        guard !pageRows.isEmpty else { return }
-        leaveBlock()
-        selectedBlockIds = Set(pageRows.map(\.id))
-        selectionAnchorId = pageRows.first?.id
-        selectionFocusId = pageRows.last?.id
+    public func expandSelection() {
+        if let focused = focusedBlockId {
+            guard let pageId = rows.first(where: { $0.id == focused })?.pageId else { return }
+            leaveBlock()
+            selectSubtrees(of: [focused], on: pageId)
+            return
+        }
+        let selected = orderedSelectedBlockIds()
+        guard let first = selected.first,
+              let pageId = rows.first(where: { $0.id == first })?.pageId else { return }
+        let chosen = Set(selected)
+        let tops = rows.filter { row in
+            row.pageId == pageId && chosen.contains(row.id) && !(row.parentId.map(chosen.contains) ?? false)
+        }.map(\.id)
+        run {
+            let next = try graph.expandBlockSelection(pageId: pageId, blockIds: tops)
+            selectSubtrees(of: next, on: pageId)
+        }
+    }
+
+    private func selectSubtrees(of tops: [String], on pageId: String) {
+        var included = Set(tops)
+        var ordered: [String] = []
+        for row in rows where row.pageId == pageId {
+            if included.contains(row.id) || row.parentId.map(included.contains) == true {
+                included.insert(row.id)
+                ordered.append(row.id)
+            }
+        }
+        guard !ordered.isEmpty else { return }
+        selectedBlockIds = Set(ordered)
+        selectionAnchorId = ordered.first
+        selectionFocusId = ordered.last
     }
 
     public func moveSelection(up: Bool) {

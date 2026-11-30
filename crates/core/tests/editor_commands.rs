@@ -818,3 +818,26 @@ fn journal_activity_counts_written_blocks_per_day_in_an_inclusive_range() -> Res
     assert!(f.store.journal_activity(20261116..=20261205)?.is_empty());
     Ok(())
 }
+
+#[test]
+fn each_select_all_widens_the_selection_to_the_parent_then_the_whole_page() -> Result<()> {
+    let mut f = Fixture::new()?;
+    let (project, project_key) = f.block(None, None, "Project")?;
+    let (phase, phase_key) = f.block(Some(project), None, "Phase")?;
+    let (step, step_key) = f.block(Some(phase), None, "Step")?;
+    let (other_step, _) = f.block(Some(phase), Some(&step_key), "Other step")?;
+    let (sibling_phase, _) = f.block(Some(project), Some(&phase_key), "Sibling phase")?;
+    let (second_root, _) = f.block(None, Some(&project_key), "Second root")?;
+    let page = f.page;
+    let widen = |ids: &[Id]| f.store.expand_block_selection(page, ids);
+
+    assert_eq!(widen(&[step])?, vec![phase]);
+    assert_eq!(widen(&[phase])?, vec![project]);
+    assert_eq!(widen(&[step, other_step])?, vec![phase]);
+    assert_eq!(widen(&[step, sibling_phase])?, vec![project]);
+    assert_eq!(widen(&[project])?, vec![project, second_root]);
+    assert_eq!(widen(&[step, second_root])?, vec![project, second_root]);
+    assert_eq!(widen(&[project, second_root])?, vec![project, second_root]);
+    assert_eq!(widen(&[])?, Vec::<Id>::new());
+    Ok(())
+}

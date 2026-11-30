@@ -258,6 +258,33 @@ impl Store {
         }))
     }
 
+    pub fn expand_block_selection(&self, page_id: Id, selected: &[Id]) -> Result<Vec<Id>> {
+        let mut chains = Vec::with_capacity(selected.len());
+        for id in selected {
+            let mut chain = Vec::new();
+            let mut parent = self.live_block(*id)?.parent_id;
+            while let Some(current) = parent {
+                chain.push(current);
+                parent = self.live_block(current)?.parent_id;
+            }
+            chains.push(chain);
+        }
+        let Some((first, rest)) = chains.split_first() else {
+            return Ok(Vec::new());
+        };
+        if let Some(common) = first
+            .iter()
+            .find(|candidate| rest.iter().all(|chain| chain.contains(candidate)))
+        {
+            return Ok(vec![*common]);
+        }
+        Ok(self
+            .list_children(page_id, None)?
+            .into_iter()
+            .map(|block| block.id)
+            .collect())
+    }
+
     pub fn add_task_tag(
         &mut self,
         id: Id,

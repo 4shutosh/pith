@@ -242,7 +242,7 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
     case moveSelectionUp
     case moveSelectionDown
     case cycleSelectedTasks
-    case selectAllBlocks
+    case expandSelection
 
     case toggleSidebar
     case toggleTheme
@@ -291,7 +291,7 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .moveSelectionUp: return "Move Selected Blocks Up"
         case .moveSelectionDown: return "Move Selected Blocks Down"
         case .cycleSelectedTasks: return "Cycle Selected Tasks"
-        case .selectAllBlocks: return "Select All Blocks"
+        case .expandSelection: return "Expand Selection"
         case .toggleSidebar: return "Toggle Sidebar"
         case .toggleTheme: return "Toggle Light / Dark"
         case .openSettings: return "Settings"
@@ -339,7 +339,7 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .moveSelectionUp: return "bulk reorder"
         case .moveSelectionDown: return "bulk reorder"
         case .cycleSelectedTasks: return "bulk todo done"
-        case .selectAllBlocks: return "bulk highlight"
+        case .expandSelection: return "select all parent bulk highlight whole page"
         case .toggleSidebar: return "sidebar drawer panel hide show"
         case .toggleTheme: return "theme appearance dark light"
         case .openSettings: return "settings preferences theme accent color date format"
@@ -358,7 +358,7 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .cycleTask, .bold, .italic, .strikethrough, .highlight,
              .moveBlockUp, .moveBlockDown, .toggleBlockCollapse, .copyBlockMarkdown:
             return .editing
-        case .moveSelectionUp, .moveSelectionDown, .cycleSelectedTasks, .selectAllBlocks:
+        case .moveSelectionUp, .moveSelectionDown, .cycleSelectedTasks, .expandSelection:
             return .selection
         case .toggleSidebar, .toggleTheme, .openSettings:
             return .window
@@ -415,7 +415,7 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .moveSelectionUp: return KeyCombo(.up, [.option])
         case .moveSelectionDown: return KeyCombo(.down, [.option])
         case .cycleSelectedTasks: return KeyCombo(.returnKey, [.command])
-        case .selectAllBlocks: return KeyCombo(.character("a"), [.command])
+        case .expandSelection: return KeyCombo(.character("a"), [.command])
         case .toggleSidebar: return KeyCombo(.character("\\"), [.command])
         case .toggleTheme: return KeyCombo(.character("l"), [.command, .shift])
         case .openSettings: return KeyCombo(.character(","), [.command])

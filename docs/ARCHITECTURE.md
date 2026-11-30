@@ -178,6 +178,7 @@ There is one typed API in `pith-core`. The CLI and MCP are thin wrappers generat
 | `move(id, parent, after?, expected_version)` | Fails on version mismatch; bumps version |
 | `delete(id, expected_version)` | Soft delete (D7) |
 | `history(actor?, since?)` / `undo(txn_id)` | Lets the user review and revert a whole agent session |
+| `expand_block_selection(page, blocks)` | The next selection level: the nearest block containing all given blocks, else the page's top-level blocks |
 | `tags()` / `tasks(tag?, state?)` | Tracked tags with counts per state (one pass with the overall counts); tasks with their tag and breadcrumb, most recently changed page first |
 | `track_tag(tag, tracked)` / `default_tag(tag)` | Page flags; undoable. Tracking a name with no page creates the page in the same transaction (`#name` and `[[name]]` are accepted) |
 | `tag_suggestions(query)` | Untracked tags in use, most used first, filtered by name |

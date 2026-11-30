@@ -15,6 +15,7 @@ final class PithTextView: NSTextView {
     var onToggleCollapse: ((Int) -> Void)?
     var onCopyMarkdown: (() -> Void)?
     var onPaste: ((String, Int, Int) -> Bool)?
+    var onSelectAllBeyondText: (() -> Void)?
     var shortcuts: ShortcutStore?
 
     private var previewTimer: DispatchWorkItem?
@@ -145,6 +146,16 @@ final class PithTextView: NSTextView {
     }
 
     private var hoverTrackingArea: NSTrackingArea?
+
+    override func selectAll(_ sender: Any?) {
+        let length = (string as NSString).length
+        let range = selectedRange()
+        if let onSelectAllBeyondText, length == 0 || (range.location == 0 && range.length == length) {
+            onSelectAllBeyondText()
+            return
+        }
+        super.selectAll(sender)
+    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -413,6 +424,7 @@ struct BlockTextView: NSViewRepresentable {
     let onMoveDown: (Int) -> Void
     var onExtendSelectionUp: () -> Void = {}
     var onExtendSelectionDown: () -> Void = {}
+    var onSelectAllBeyondText: () -> Void = {}
     let onEscape: () -> Void
     var completion: CompletionState? = nil
     var onCompletionMove: (Int) -> Void = { _ in }
@@ -483,6 +495,7 @@ struct BlockTextView: NSViewRepresentable {
         textView.onToggleCollapse = onToggleCollapse
         textView.onCopyMarkdown = onCopyMarkdown
         textView.onPaste = onPaste
+        textView.onSelectAllBeyondText = onSelectAllBeyondText
         textView.shortcuts = shortcuts
 
         let accentChanged = context.coordinator.lastAccent != accent
@@ -524,6 +537,7 @@ struct BlockTextView: NSViewRepresentable {
         } else {
             context.coordinator.closePopover()
             if textView.isEditable {
+                textView.setSelectedRange(NSRange(location: 0, length: 0))
                 textView.isEditable = false
                 textView.isSelectable = false
                 if textView.window?.firstResponder === textView {

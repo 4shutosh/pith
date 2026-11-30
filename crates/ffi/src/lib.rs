@@ -1804,6 +1804,24 @@ impl PithGraph {
         Ok(store.set_default_tag(page_id, &meta.into())?.into())
     }
 
+    pub fn expand_block_selection(
+        &self,
+        page_id: String,
+        block_ids: Vec<String>,
+    ) -> Result<Vec<String>, FfiError> {
+        let page_id = parse_id(&page_id)?;
+        let ids = block_ids
+            .iter()
+            .map(|id| parse_id(id))
+            .collect::<Result<Vec<_>, _>>()?;
+        let store = self.store.lock().map_err(|_| FfiError::LockPoisoned)?;
+        Ok(store
+            .expand_block_selection(page_id, &ids)?
+            .into_iter()
+            .map(|id| id.to_string())
+            .collect())
+    }
+
     pub fn add_task_tag(
         &self,
         block_id: String,

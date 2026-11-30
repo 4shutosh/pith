@@ -61,6 +61,15 @@ enum DesignSnapshot {
             scrollLongestToBottom(in: window)
             await capture(window, directory, "\(mode.rawValue)-8-shortcuts-scrolled")
 
+            controller.openTodayJournal()
+            if let nested = controller.rows.first(where: { $0.depth > 0 }) {
+                controller.focusBlock(nested.id)
+                controller.expandSelection()
+                controller.expandSelection()
+                await capture(window, directory, "\(mode.rawValue)-19-selection")
+                controller.clearSelection()
+            }
+
             controller.beginAddingTag()
             await capture(window, directory, "\(mode.rawValue)-18-add-tag")
             controller.cancelAddingTag()
