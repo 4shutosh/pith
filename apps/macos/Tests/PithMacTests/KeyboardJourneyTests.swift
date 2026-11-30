@@ -169,7 +169,10 @@ final class KeyboardJourneyTests: XCTestCase {
         XCTAssertTrue(harness.press(openAllPages))
         XCTAssertEqual(harness.controller.listScreen, .allPages)
         XCTAssertEqual(harness.keyRouter.registrationCount(in: .screen), 1)
+        XCTAssertEqual(harness.controller.directory.selectedTab, .journals)
 
+        harness.controller.directory.selectedTab = .pages
+        harness.pump()
         XCTAssertTrue(harness.press(.down))
         XCTAssertTrue(harness.press(.character("s")))
         XCTAssertEqual(harness.controller.favoritePages.map(\.title), ["Roadmap"])

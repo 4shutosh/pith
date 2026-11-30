@@ -51,16 +51,6 @@ final class JournalCalendarModelTests: XCTestCase {
         XCTAssertNil(JournalDay(iso: "2026-2-03"))
     }
 
-    func testInkDeepensWithHowMuchWasWritten() {
-        let expected: [(UInt32, JournalInk)] = [
-            (0, .none), (1, .light), (2, .light), (3, .medium), (6, .medium),
-            (7, .strong), (15, .strong), (16, .full), (83, .full),
-        ]
-        for (blocks, ink) in expected {
-            XCTAssertEqual(JournalInk(blockCount: blocks), ink, "\(blocks) blocks")
-        }
-    }
-
     func testHistorySpansFromTheFirstEntryToTodayOrTheSelectedDay() {
         let history = JournalHistory([entry("2026-08-03", blocks: 2), entry("2026-11-02", blocks: 9)])
         let today = day("2026-11-28")
@@ -70,23 +60,8 @@ final class JournalCalendarModelTests: XCTestCase {
             ["2027-01", "2026-12", "2026-11", "2026-10", "2026-09", "2026-08"]
         )
         XCTAssertEqual(JournalHistory.empty.months(today: today, selected: today).map(\.id), ["2026-11"])
-        XCTAssertEqual(history.ink(day("2026-11-02")), .strong)
-        XCTAssertEqual(history.ink(day("2026-11-03")), .none)
-        XCTAssertEqual(history.writtenCount(in: JournalMonth(year: 2026, month: 11)), 1)
-        XCTAssertEqual(history.writtenCount(in: JournalMonth(year: 2026, month: 10)), 0)
-    }
-
-    func testStatsCountStreaksThatMayEndYesterday() {
-        let days = ["2026-09-01", "2026-09-02", "2026-09-03", "2026-09-04", "2026-09-05", "2026-11-25", "2026-11-26", "2026-11-27"]
-        let history = JournalHistory(days.map { entry($0, blocks: 1) })
-        XCTAssertEqual(
-            history.stats(today: day("2026-11-28")),
-            JournalStats(writtenDays: 8, since: day("2026-09-01"), currentStreak: 3, longestStreak: 5)
-        )
-        XCTAssertEqual(history.stats(today: day("2026-11-29")).currentStreak, 0)
-        let withToday = JournalHistory((days + ["2026-11-28"]).map { entry($0, blocks: 1) })
-        XCTAssertEqual(withToday.stats(today: day("2026-11-28")).currentStreak, 4)
-        XCTAssertEqual(JournalHistory.empty.stats(today: day("2026-11-28")), JournalStats(writtenDays: 0, since: nil, currentStreak: 0, longestStreak: 0))
+        XCTAssertTrue(history.isWritten(day("2026-11-02")))
+        XCTAssertFalse(history.isWritten(day("2026-11-03")))
     }
 
     func testRelativeLabels() {

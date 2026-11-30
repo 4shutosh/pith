@@ -2,6 +2,8 @@ import PithMacCore
 import SwiftUI
 
 struct FilterChip: View {
+    static let underline: CGFloat = 1.5
+
     let title: String
     let count: Int?
     let isSelected: Bool
@@ -24,18 +26,13 @@ struct FilterChip: View {
                 }
             }
             .fixedSize()
-            .padding(.horizontal, 9)
             .frame(height: 24)
-            .background {
-                ZStack {
-                    if isHovered && !isSelected {
-                        RoundedRectangle(cornerRadius: 6).fill(Theme.hover)
-                    }
-                    if isSelected {
-                        RoundedRectangle(cornerRadius: 6)
-                            .fill(Theme.selected)
-                            .matchedGeometryEffect(id: selectionId, in: namespace)
-                    }
+            .overlay(alignment: .bottom) {
+                if isSelected {
+                    Capsule()
+                        .fill(Theme.textTertiary)
+                        .frame(height: Self.underline)
+                        .matchedGeometryEffect(id: selectionId, in: namespace)
                 }
             }
             .contentShape(Rectangle())
@@ -52,7 +49,7 @@ struct ChipRow<Content: View>: View {
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
+            HStack(spacing: 18) {
                 content()
             }
         }

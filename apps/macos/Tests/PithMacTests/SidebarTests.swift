@@ -90,6 +90,28 @@ final class SidebarTests: XCTestCase {
         XCTAssertFalse(controller.library.contains { $0.id == second })
     }
 
+    func testAllPagesOpensOnJournalsListedFirst() {
+        XCTAssertEqual(PageDirectoryModel().selectedTab, .journals)
+        XCTAssertEqual(PageDirectoryTab.allCases, [.journals, .pages, .favorites, .all])
+    }
+
+    func testOpeningAllPagesLandsOnTodaysJournalUnlessAlreadyThere() throws {
+        let controller = try OutlinerController(graph: try PithGraph.openInMemory())
+        let earlier = try XCTUnwrap(JournalDay(iso: "2026-11-02"))
+
+        controller.showAllPages()
+        controller.directory.selectedTab = .pages
+        controller.directory.journalCalendar = JournalCalendarState(selected: earlier)
+        controller.showAllPages()
+        XCTAssertEqual(controller.directory.selectedTab, .pages)
+        XCTAssertEqual(controller.directory.journalCalendar, JournalCalendarState(selected: earlier))
+
+        controller.showShortcuts()
+        controller.showAllPages()
+        XCTAssertEqual(controller.directory.selectedTab, .journals)
+        XCTAssertNil(controller.directory.journalCalendar)
+    }
+
     func testPageDirectoryFiltersAndSortsSummaries() {
         func summary(
             _ title: String,
@@ -126,7 +148,6 @@ final class SidebarTests: XCTestCase {
         XCTAssertEqual(PageDirectory.count(in: items, for: .pages), 3)
         XCTAssertEqual(PageDirectory.count(in: items, for: .favorites), 1)
         XCTAssertEqual(PageDirectory.count(in: items, for: .journals), 1)
-        XCTAssertEqual(PageDirectory.count(in: items, for: .empty), 1)
 
         XCTAssertEqual(
             PageDirectory.filter(items, tab: .pages, query: "", sort: .backlinks).map(\.page.title),

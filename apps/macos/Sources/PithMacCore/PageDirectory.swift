@@ -2,10 +2,9 @@ import Foundation
 import PithCore
 
 public enum PageDirectoryTab: String, CaseIterable, Equatable {
+    case journals = "Journals"
     case pages = "Pages"
     case favorites = "Favorites"
-    case journals = "Journals"
-    case empty = "Empty"
     case all = "All"
 
     public func matches(_ summary: FfiPageSummary) -> Bool {
@@ -16,8 +15,6 @@ public enum PageDirectoryTab: String, CaseIterable, Equatable {
             return summary.page.favorite
         case .journals:
             return summary.page.journalDay != nil
-        case .empty:
-            return summary.page.journalDay == nil && summary.blockCount == 0
         case .all:
             return true
         }

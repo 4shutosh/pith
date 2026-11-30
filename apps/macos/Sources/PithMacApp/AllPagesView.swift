@@ -337,7 +337,7 @@ struct PageListView: View {
 
     private var emptyState: some View {
         VStack(spacing: 6) {
-            Text(tab == .empty ? "No empty pages" : "No matching pages")
+            Text("No matching pages")
                 .font(Typography.ui(13, .medium))
                 .foregroundColor(Theme.textSecondary)
             if tab == .favorites {

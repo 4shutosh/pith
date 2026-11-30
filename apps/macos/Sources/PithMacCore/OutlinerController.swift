@@ -848,6 +848,10 @@ public final class OutlinerController: ObservableObject {
     }
 
     public func showAllPages() {
+        if listScreen != .allPages {
+            directory.selectedTab = .journals
+            directory.journalCalendar = nil
+        }
         pushHistoryIfNeeded(for: .allPages)
         clearSelection()
         leaveBlock()

@@ -196,7 +196,8 @@ struct QuickSearchSheet: View {
                 KeyHint(keys: "⇥", label: "Filter")
             }
         }
-        .padding(.horizontal, 10)
+        .padding(.leading, 16)
+        .padding(.trailing, 10)
         .frame(height: 38)
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.divider).frame(height: 1) }
         .animation(Motion.fast, value: activeFilter)

@@ -27,11 +27,10 @@ struct JournalCalendarView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            JournalStatsLine(stats: history.stats(today: today), compact: !layout.showsSidePreview)
             if layout.showsSidePreview {
                 HStack(alignment: .top, spacing: JournalCalendarLayout.paneGap) {
-                    monthColumn
                     dayPreview(compact: false)
+                    monthColumn
                 }
             } else {
                 dayPreview(compact: true)
@@ -92,7 +91,7 @@ struct JournalCalendarView: View {
                                 )
                                 .padding(.bottom, 10)
                             } header: {
-                                JournalMonthHeader(month: month, written: history.writtenCount(in: month))
+                                JournalMonthHeader(month: month)
                             }
                             .id(month.id)
                         }
@@ -111,54 +110,17 @@ struct JournalCalendarView: View {
     }
 }
 
-private struct JournalStatsLine: View {
-    let stats: JournalStats
-    let compact: Bool
-
-    var body: some View {
-        Text(parts.joined(separator: "  ·  "))
-            .font(Typography.ui(TypeScale.meta))
-            .foregroundColor(Theme.textTertiary)
-            .lineLimit(1)
-            .truncationMode(.tail)
-    }
-
-    private var parts: [String] {
-        guard stats.writtenDays > 0 else { return ["No journal entries yet"] }
-        var out = ["\(stats.writtenDays) \(stats.writtenDays == 1 ? "day" : "days") written"]
-        if let since = stats.since, !compact {
-            out.append("since \(since.calendarMonth.title)")
-        }
-        if stats.currentStreak > 1 {
-            out.append("\(stats.currentStreak)-day streak")
-        }
-        if stats.longestStreak > 1 {
-            out.append("longest \(stats.longestStreak)")
-        }
-        return out
-    }
-}
-
 private struct JournalMonthHeader: View {
     let month: JournalMonth
-    let written: Int
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(month.title)
-                .font(Typography.ui(TypeScale.ui, .semibold))
-                .foregroundColor(Theme.textStrong)
-            Spacer(minLength: 8)
-            if written > 0 {
-                Text("\(written) \(written == 1 ? "day" : "days")")
-                    .font(Typography.ui(TypeScale.label))
-                    .foregroundColor(Theme.textTertiary)
-                    .monospacedDigit()
-            }
-        }
-        .padding(.top, 14)
-        .padding(.bottom, 8)
-        .background(Theme.canvas)
+        Text(month.title)
+            .font(Typography.ui(TypeScale.ui, .semibold))
+            .foregroundColor(Theme.textStrong)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 14)
+            .padding(.bottom, 8)
+            .background(Theme.canvas)
     }
 }
 
@@ -180,7 +142,7 @@ private struct JournalMonthGrid: View {
                             JournalDayCell(
                                 day: day,
                                 size: cell,
-                                ink: history.ink(day),
+                                isWritten: history.isWritten(day),
                                 isToday: day == today,
                                 isFuture: day > today,
                                 isSelected: day == selected,
@@ -201,7 +163,7 @@ private struct JournalMonthGrid: View {
 private struct JournalDayCell: View {
     let day: JournalDay
     let size: CGFloat
-    let ink: JournalInk
+    let isWritten: Bool
     let isToday: Bool
     let isFuture: Bool
     let isSelected: Bool
@@ -211,15 +173,11 @@ private struct JournalDayCell: View {
     var body: some View {
         Button(action: onOpen) {
             Text("\(day.day)")
-                .font(Typography.ui(TypeScale.meta, isToday || ink > .none ? .semibold : .regular))
+                .font(Typography.ui(TypeScale.meta, isToday || isWritten ? .semibold : .regular))
                 .monospacedDigit()
                 .foregroundColor(numberColor)
                 .frame(width: size, height: size)
-                .background(RoundedRectangle(cornerRadius: 7).fill(Theme.journalInk(ink)))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 7)
-                        .strokeBorder(isSelected ? Theme.textStrong : Color.clear, lineWidth: 1.5)
-                )
+                .overlay { outline }
                 .overlay(alignment: .bottom) {
                     if isToday {
                         Capsule()
@@ -235,14 +193,27 @@ private struct JournalDayCell: View {
         .onHover { inside in
             if inside { onHover() }
         }
-        .help(ink == .none ? "Start \(day.iso)" : "Open \(day.iso)")
+        .help(isWritten ? "Open \(day.iso)" : "Start \(day.iso)")
+    }
+
+    @ViewBuilder
+    private var outline: some View {
+        if isSelected && isWritten {
+            RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.textStrong, lineWidth: 1.5)
+        } else if isSelected {
+            RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.textStrong, style: JournalDotted.selected)
+        }
     }
 
     private var numberColor: Color {
-        if isToday { return Theme.textStrong }
-        if ink > .none { return Theme.textStrong }
+        if isToday || isWritten { return Theme.textStrong }
         return isFuture ? Theme.bullet : Theme.textTertiary
     }
+}
+
+private enum JournalDotted {
+    static let selected = StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [0.1, 4])
+    static let card = StrokeStyle(lineWidth: 1.25, lineCap: .round, dash: [0.1, 4.5])
 }
 
 private struct JournalDayPreview: View {
@@ -295,10 +266,19 @@ private struct JournalDayPreview: View {
         }
         .padding(compact ? 14 : 20)
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Theme.elevated))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.elevatedBorder, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 8).fill(entry == nil ? Color.clear : Theme.elevated))
+        .overlay { border }
         .contentShape(Rectangle())
         .onTapGesture(count: 2, perform: onOpen)
+    }
+
+    @ViewBuilder
+    private var border: some View {
+        if entry == nil {
+            RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.textTertiary, style: JournalDotted.card)
+        } else {
+            RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.elevatedBorder, lineWidth: 1)
+        }
     }
 
     private var meta: String {

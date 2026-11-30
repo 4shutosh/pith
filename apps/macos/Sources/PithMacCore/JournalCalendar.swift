@@ -125,42 +125,6 @@ public struct JournalMonth: Hashable, Comparable, Identifiable {
     public static let weekdayInitials = ["M", "T", "W", "T", "F", "S", "S"]
 }
 
-public enum JournalInk: Int, Comparable, CaseIterable {
-    case none
-    case light
-    case medium
-    case strong
-    case full
-
-    public init(blockCount: UInt32) {
-        switch blockCount {
-        case 0: self = .none
-        case 1...2: self = .light
-        case 3...6: self = .medium
-        case 7...15: self = .strong
-        default: self = .full
-        }
-    }
-
-    public static func < (lhs: JournalInk, rhs: JournalInk) -> Bool {
-        lhs.rawValue < rhs.rawValue
-    }
-}
-
-public struct JournalStats: Equatable {
-    public let writtenDays: Int
-    public let since: JournalDay?
-    public let currentStreak: Int
-    public let longestStreak: Int
-
-    public init(writtenDays: Int, since: JournalDay?, currentStreak: Int, longestStreak: Int) {
-        self.writtenDays = writtenDays
-        self.since = since
-        self.currentStreak = currentStreak
-        self.longestStreak = longestStreak
-    }
-}
-
 public struct JournalHistory: Equatable {
     public let days: [JournalDay: FfiJournalDay]
     public let earliest: JournalDay?
@@ -178,16 +142,12 @@ public struct JournalHistory: Equatable {
         earliest = days.keys.min()
     }
 
-    public func ink(_ day: JournalDay) -> JournalInk {
-        JournalInk(blockCount: days[day]?.blockCount ?? 0)
+    public func isWritten(_ day: JournalDay) -> Bool {
+        days[day] != nil
     }
 
     public func entry(_ day: JournalDay) -> FfiJournalDay? {
         days[day]
-    }
-
-    public func writtenCount(in month: JournalMonth) -> Int {
-        days.keys.reduce(0) { $0 + ($1.calendarMonth == month ? 1 : 0) }
     }
 
     public func months(today: JournalDay, selected: JournalDay) -> [JournalMonth] {
@@ -208,25 +168,6 @@ public struct JournalHistory: Equatable {
 
     public func writtenDay(after day: JournalDay) -> JournalDay? {
         days.keys.filter { $0 > day }.min()
-    }
-
-    public func stats(today: JournalDay) -> JournalStats {
-        let sorted = days.keys.sorted()
-        var longest = 0
-        var run = 0
-        var previous: JournalDay?
-        for day in sorted {
-            run = previous.map { day.days(since: $0) == 1 } == true ? run + 1 : 1
-            longest = max(longest, run)
-            previous = day
-        }
-        var current = 0
-        var cursor = days[today] == nil ? today.adding(days: -1) : today
-        while days[cursor] != nil {
-            current += 1
-            cursor = cursor.adding(days: -1)
-        }
-        return JournalStats(writtenDays: days.count, since: earliest, currentStreak: current, longestStreak: longest)
     }
 }
 
