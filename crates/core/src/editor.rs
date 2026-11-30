@@ -68,9 +68,33 @@ impl Store {
         after: &str,
         meta: &TxMeta,
     ) -> Result<EditOutcome> {
+        self.split_block_with(id, base_version, before, after, false, meta)
+    }
+
+    pub fn split_block_as_child(
+        &mut self,
+        id: Id,
+        base_version: i64,
+        before: &str,
+        after: &str,
+        meta: &TxMeta,
+    ) -> Result<EditOutcome> {
+        self.split_block_with(id, base_version, before, after, true, meta)
+    }
+
+    fn split_block_with(
+        &mut self,
+        id: Id,
+        base_version: i64,
+        before: &str,
+        after: &str,
+        force_child: bool,
+        meta: &TxMeta,
+    ) -> Result<EditOutcome> {
         let block = self.live_block(id)?;
         let children = self.list_children(block.page_id, Some(id))?;
-        let (parent_id, lower, upper) = if !children.is_empty() && !block.collapsed {
+        let (parent_id, lower, upper) = if force_child || (!children.is_empty() && !block.collapsed)
+        {
             (
                 Some(id),
                 None,

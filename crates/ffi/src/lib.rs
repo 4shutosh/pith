@@ -1363,6 +1363,21 @@ impl PithGraph {
             .into())
     }
 
+    pub fn split_block_as_child(
+        &self,
+        block_id: String,
+        base_version: i64,
+        before: String,
+        after: String,
+        meta: FfiTxMeta,
+    ) -> Result<FfiEditOutcome, FfiError> {
+        let block_id = parse_id(&block_id)?;
+        let mut store = self.store.lock().map_err(|_| FfiError::LockPoisoned)?;
+        Ok(store
+            .split_block_as_child(block_id, base_version, &before, &after, &meta.into())?
+            .into())
+    }
+
     pub fn merge_into_previous(
         &self,
         block_id: String,

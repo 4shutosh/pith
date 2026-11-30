@@ -669,8 +669,9 @@ public final class OutlinerController: ObservableObject {
             update(\.backlinks, to: [])
             return
         }
-        update(\.backlinks, to: try graph.backlinks(targetId: pageId))
-        if unlinked && unlinkedRefsLoaded {
+        let targetId = zoomedBlockId ?? pageId
+        update(\.backlinks, to: try graph.backlinks(targetId: targetId))
+        if zoomedBlockId == nil && unlinked && unlinkedRefsLoaded {
             update(\.unlinkedRefs, to: try graph.unlinkedReferences(pageId: pageId, limit: 50))
         }
     }
@@ -1766,11 +1767,22 @@ public final class OutlinerController: ObservableObject {
         guard let blockId = focusedBlockId else { return }
         cancelPendingSave()
         let (before, after) = TextOffsets.split(draftText, atScalar: cursorOffset)
+        let combinedBefore = BlockPresentation.combine(prefix: editPrefix, body: before)
+        let isZoomedRoot = blockId == zoomedBlockId
         command {
-            try graph.splitBlock(
+            if isZoomedRoot {
+                return try graph.splitBlockAsChild(
+                    blockId: blockId,
+                    baseVersion: draftBaseVersion,
+                    before: combinedBefore,
+                    after: after,
+                    meta: meta("split block")
+                )
+            }
+            return try graph.splitBlock(
                 blockId: blockId,
                 baseVersion: draftBaseVersion,
-                before: BlockPresentation.combine(prefix: editPrefix, body: before),
+                before: combinedBefore,
                 after: after,
                 meta: meta("split block")
             )

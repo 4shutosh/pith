@@ -113,6 +113,28 @@ fn split_of_an_expanded_parent_creates_its_first_child() -> Result<()> {
 }
 
 #[test]
+fn split_as_child_on_a_leaf_creates_its_first_child_and_undoes() -> Result<()> {
+    let mut f = Fixture::new()?;
+    let (a, _) = f.block(None, None, "Focused bullet")?;
+    let before = f.store.live_snapshot()?;
+
+    let v = f.version(a)?;
+    let outcome =
+        f.store
+            .split_block_as_child(a, v, "Focused bullet", "First child", &user_meta("split"))?;
+
+    assert_eq!(f.children_text(None)?, vec!["Focused bullet"]);
+    assert_eq!(f.children_text(Some(a))?, vec!["First child"]);
+    assert_eq!(outcome.cursor, Some(0));
+    f.store.check_invariants()?;
+
+    let txn = outcome.result.txn_id.expect("txn id");
+    f.store.undo(txn, &user_meta("undo"), false)?;
+    assert_eq!(f.store.live_snapshot()?, before);
+    Ok(())
+}
+
+#[test]
 fn split_with_a_stale_version_changes_nothing() -> Result<()> {
     let mut f = Fixture::new()?;
     let (a, _) = f.block(None, None, "Original")?;
