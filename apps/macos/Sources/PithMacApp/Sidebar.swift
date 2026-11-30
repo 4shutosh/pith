@@ -195,7 +195,7 @@ struct Sidebar: View {
             }
             if tags.tags.isEmpty {
                 if !controller.isAddingTag {
-                    SidebarSubtleActionRow(title: "Add a tag to follow its tasks", showPlus: true) {
+                    SidebarSubtleActionRow(title: "Add a tag", showPlus: true) {
                         controller.beginAddingTag()
                     }
                 }
@@ -610,7 +610,7 @@ private struct TagAddField: View {
                 .cursor(.pointingHand)
                 .onHover { if $0 { draft.highlighted = index } }
             }
-            Text(listed.isEmpty ? "↵ adds the tag · esc cancels" : "↵ adds · ↑↓ suggestions · esc cancels")
+            Text("↵ add · esc cancel")
                 .font(Typography.ui(TypeScale.label))
                 .foregroundColor(Theme.textTertiary)
                 .padding(.leading, SidebarMetrics.nestedInset)
