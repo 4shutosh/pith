@@ -88,7 +88,7 @@ public enum AccentPalette: String, CaseIterable, Codable, Identifiable {
 
     var lightAccentHex: UInt32 {
         switch self {
-        case .amber: return 0xA8641C
+        case .amber: return 0x955312
         case .terracotta: return 0xB83E21
         case .sage: return 0x1D7554
         case .cobalt: return 0x3D52C4
@@ -99,7 +99,7 @@ public enum AccentPalette: String, CaseIterable, Codable, Identifiable {
 
     var lightLinkHex: UInt32 {
         switch self {
-        case .amber: return 0xA35F17
+        case .amber: return 0x8E4E0F
         case .terracotta: return 0xB0391D
         case .sage: return 0x196B4C
         case .cobalt: return 0x364AB8
@@ -165,9 +165,9 @@ public enum Theme {
     public static let nsTextStrong = adaptive(dark: 0xF2EFE9, light: 0x1B1916)
     public static let nsTextPrimary = adaptive(dark: 0xDDD9D0, light: 0x2A2723)
     public static let nsTextBody = adaptive(dark: 0xC7C2B8, light: 0x3B3731)
-    public static let nsTextSecondary = adaptive(dark: 0x9A948A, light: 0x6A645B)
-    public static let nsTextTertiary = adaptive(dark: 0x6F6A61, light: 0x8E887E)
-    public static let nsBullet = adaptive(dark: 0x5A554E, light: 0xB3ADA3)
+    public static let nsTextSecondary = adaptive(dark: 0xA6A096, light: 0x57524A)
+    public static let nsTextTertiary = adaptive(dark: 0x878177, light: 0x706A61)
+    public static let nsBullet = adaptive(dark: 0x6B665D, light: 0x8F897F)
 
     public static let nsAccent = NSColor(name: nil) { appearance in
         let palette = Theme.currentAccent
@@ -182,7 +182,7 @@ public enum Theme {
         return NSColor(hex: ThemeMode.isDark(appearance) ? palette.darkTagHex : palette.lightTagHex)
     }
     public static let nsCodeText = adaptive(dark: 0xD6B89A, light: 0x8A5528)
-    public static let nsDone = adaptive(dark: 0x73AD8F, light: 0x3D8562)
+    public static let nsDone = adaptive(dark: 0x73AD8F, light: 0x2E7352)
     public static let nsDanger = adaptive(dark: 0xD96B6B, light: 0xBF4540)
 
     public static let nsBracket = nsBullet

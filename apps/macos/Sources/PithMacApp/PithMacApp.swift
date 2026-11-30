@@ -15,6 +15,7 @@ struct ContentView: View {
     @Binding var themeMode: ThemeMode
     @State private var isPeeking = false
     @State private var trafficLightCenterY: CGFloat = 16
+    @State private var titleBarControlsLeading: CGFloat = 78
     @State private var peekZones: Set<SidebarPeek.Zone> = []
     @StateObject private var keyRouter: KeyRouter
     private let monitorSystemEvents: Bool
@@ -45,9 +46,8 @@ struct ContentView: View {
 
     private static let sidebarWidth = EditorLayout.sidebarWidth
     private static let minimumTopBarHeight: CGFloat = 32
-    private static let titleBarControlsLeading: CGFloat = 78
 
-    private func topBar(compact: Bool, docked: Bool) -> some View {
+    private func topBar(compact: Bool, docked: Bool, sidebarShown: Bool) -> some View {
         HStack(spacing: 2) {
             SidebarToggleButton(label: compact ? "Hover to show sidebar" : (showSidebar ? "Hide sidebar" : "Show sidebar")) {
                 if SidebarPeek.clickPins(compact: compact) {
@@ -58,15 +58,35 @@ struct ContentView: View {
             ThemeToggleButton(mode: $themeMode)
             Spacer(minLength: 0)
         }
-        .padding(.leading, Self.titleBarControlsLeading)
+        .padding(.leading, titleBarControlsLeading)
         .frame(height: topBarHeight)
         .frame(maxWidth: .infinity)
-        .background(WindowChromeArea(trafficLightCenterY: $trafficLightCenterY))
+        .background(
+            WindowChromeArea(
+                trafficLightCenterY: $trafficLightCenterY,
+                controlsLeadingX: $titleBarControlsLeading,
+                onWindow: { window in
+                    keyRouter.targetWindow = window
+                }
+            )
+        )
         .background {
-            Theme.canvas
-                .opacity(docked ? 0 : 1)
+            ZStack(alignment: .leading) {
+                Theme.canvas
+                    .opacity(docked ? 0 : 1)
+                if compact && sidebarShown {
+                    HStack(spacing: 0) {
+                        Theme.sidebar
+                            .frame(width: Self.sidebarWidth)
+                        Theme.divider
+                            .frame(width: 1)
+                    }
+                    .transition(.opacity)
+                }
+            }
         }
         .animation(Motion.drawer, value: docked)
+        .animation(Motion.drawer, value: sidebarShown)
     }
 
     private var topBarHeight: CGFloat {
@@ -93,6 +113,7 @@ struct ContentView: View {
             let compact = !EditorLayout.sidebarDocks(windowWidth: proxy.size.width)
             let docked = showSidebar && !compact
             let sidebarShown = compact ? (isPeeking || sidebarPeek) : showSidebar
+            let hasOverlay = showSearch || controller.tagPickerBlockId != nil || controller.statusMenu != nil
             let layout = EditorLayout.compute(windowWidth: proxy.size.width, sidebarOpen: docked)
 
             ZStack(alignment: .top) {
@@ -154,6 +175,7 @@ struct ContentView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Theme.canvas)
+                .accessibilityHidden(hasOverlay)
 
                 if compact && sidebarPeek {
                     Color.clear
@@ -161,6 +183,7 @@ struct ContentView: View {
                         .onTapGesture {
                             withAnimation(Motion.drawer) { sidebarPeek = false }
                         }
+                        .accessibilityHidden(true)
                 }
 
 
@@ -178,12 +201,14 @@ struct ContentView: View {
                 .shadow(color: compact && sidebarShown ? Theme.shadow.opacity(0.45) : .clear, radius: 12, x: 3)
                 .offset(x: sidebarShown ? 0 : -(Self.sidebarWidth + 1))
                 .allowsHitTesting(sidebarShown)
+                .accessibilityHidden(!sidebarShown || hasOverlay)
 
                 if let blockId = controller.tagPickerBlockId {
                     ZStack(alignment: .top) {
                         Theme.sidebar.opacity(0.55)
                             .ignoresSafeArea()
                             .onTapGesture { controller.closeTagPicker() }
+                            .accessibilityHidden(true)
                             .transition(.opacity)
                         TagPicker(
                             tags: controller.tags.tags,
@@ -194,6 +219,7 @@ struct ContentView: View {
                         .padding(.top, PaletteLayout.top)
                         .transition(.scale(scale: 0.97).combined(with: .opacity))
                     }
+                    .accessibilityAddTraits(.isModal)
                     .zIndex(9)
                 }
 
@@ -202,6 +228,7 @@ struct ContentView: View {
                         Color.clear
                             .contentShape(Rectangle())
                             .onTapGesture { controller.closeStatusMenu() }
+                            .accessibilityHidden(true)
                         let origin = MenuPlacement.origin(anchor: request.anchor, menu: TaskStatusMenu.size, container: proxy.size)
                         TaskStatusMenu(current: request.current, style: settings.taskMarkStyle) { state in
                             controller.pickStatus(state)
@@ -213,6 +240,7 @@ struct ContentView: View {
                         .transition(.scale(scale: 0.97, anchor: .topLeading).combined(with: .opacity))
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .accessibilityAddTraits(.isModal)
                     .zIndex(11)
                 }
 
@@ -221,6 +249,7 @@ struct ContentView: View {
                         Theme.sidebar.opacity(0.55)
                             .ignoresSafeArea()
                             .onTapGesture { dismissPalette(restoreFocus: true) }
+                            .accessibilityHidden(true)
                             .transition(.opacity)
 
                         QuickSearchSheet(
@@ -241,10 +270,12 @@ struct ContentView: View {
                         .padding(.top, PaletteLayout.top)
                         .transition(.scale(scale: 0.97).combined(with: .opacity))
                     }
+                    .accessibilityAddTraits(.isModal)
                     .zIndex(10)
                 }
             }
-            topBar(compact: compact, docked: docked)
+            topBar(compact: compact, docked: docked, sidebarShown: sidebarShown)
+                .accessibilityHidden(hasOverlay)
             }
             .overlay(alignment: .bottomTrailing) {
                 TransferBanner(transfer: controller.transfer) {
@@ -284,6 +315,11 @@ struct ContentView: View {
             }
         }
         .onReceive(timer) { _ in
+            if keyRouter.targetWindow?.occlusionState.contains(.visible) ?? true {
+                controller.pollExternalChanges()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             controller.pollExternalChanges()
         }
         .confirmationDialog(
@@ -327,7 +363,15 @@ struct ContentView: View {
     }
 
     private var performer: ActionPerformer {
-        ActionPerformer(controller: controller, showSidebar: $showSidebar, sidebarCompact: $sidebarCompact, sidebarPeek: $sidebarPeek, themeMode: $themeMode, showSearch: $showSearch)
+        ActionPerformer(
+            controller: controller,
+            showSidebar: $showSidebar,
+            sidebarCompact: $sidebarCompact,
+            sidebarPeek: $sidebarPeek,
+            themeMode: $themeMode,
+            showSearch: $showSearch,
+            onDismissPalette: { dismissPalette(restoreFocus: true) }
+        )
     }
 
     private func handleGlobalKey(_ stroke: KeyStroke) -> Bool {
@@ -355,25 +399,28 @@ struct ContentView: View {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
-        NSApp.activate(ignoringOtherApps: true)
+        if #available(macOS 14.0, *) {
+            NSApp.activate()
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+        }
     }
 }
 
-@main
-struct PithMacApp: App {
-    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @StateObject private var controller: OutlinerController
-    @ObservedObject private var shortcuts = ShortcutStore.shared
-    @State private var showSearch = false
-    @State private var showSidebar = true
-    @State private var sidebarCompact = false
-    @State private var sidebarPeek = false
-    @AppStorage("pith.theme", store: AppDefaults.store) private var themeMode: ThemeMode = .system
+@MainActor
+final class AppBootstrap: ObservableObject {
+    @Published var controller: OutlinerController?
+    @Published var startupError: String?
+    let dbPath: String
 
     init() {
         Typography.registerBundledFonts()
-        let dbPath = ProcessInfo.processInfo.environment["PITH_DB"]
+        self.dbPath = ProcessInfo.processInfo.environment["PITH_DB"]
             ?? (NSHomeDirectory() + "/.pith/pith.db")
+        openGraph()
+    }
+
+    func openGraph() {
         let dir = (dbPath as NSString).deletingLastPathComponent
         try? FileManager.default.createDirectory(
             atPath: dir,
@@ -381,29 +428,91 @@ struct PithMacApp: App {
         )
         do {
             let graph = try PithGraph.open(path: dbPath)
-            let ctrl = try OutlinerController(
+            self.controller = try OutlinerController(
                 graph: graph,
                 shortcuts: ShortcutStore.shared,
                 worker: try GraphWorker(path: dbPath),
                 background: try GraphWorker(path: dbPath, qos: .utility)
             )
-            _controller = StateObject(wrappedValue: ctrl)
+            self.startupError = nil
         } catch {
-            fatalError("Failed to open pith graph: \(error)")
+            self.controller = nil
+            self.startupError = error.localizedDescription
         }
     }
+}
+
+struct StartupErrorView: View {
+    let dbPath: String
+    let message: String
+    let onRetry: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Unable to open Pith database")
+                .font(Typography.ui(TypeScale.sectionTitle, .semibold))
+                .foregroundStyle(Theme.textStrong)
+                .accessibilityAddTraits(.isHeader)
+            Text(message)
+                .font(Typography.ui(TypeScale.listRow))
+                .foregroundStyle(Theme.textBody)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(dbPath)
+                .font(Typography.mono(TypeScale.code))
+                .foregroundStyle(Theme.textSecondary)
+                .textSelection(.enabled)
+            HStack(spacing: 12) {
+                Button("Retry", action: onRetry)
+                    .buttonStyle(.borderedProminent)
+                Button("Reveal in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: dbPath)])
+                }
+                .buttonStyle(.bordered)
+                Button("Quit") {
+                    NSApp.terminate(nil)
+                }
+                .buttonStyle(.bordered)
+            }
+        }
+        .padding(32)
+        .frame(maxWidth: 480, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.canvas)
+    }
+}
+
+@main
+struct PithMacApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @StateObject private var bootstrap = AppBootstrap()
+    @ObservedObject private var shortcuts = ShortcutStore.shared
+    @State private var showSearch = false
+    @AppStorage("pith.showSidebar", store: AppDefaults.store) private var showSidebar = true
+    @State private var sidebarCompact = false
+    @State private var sidebarPeek = false
+    @AppStorage("pith.theme", store: AppDefaults.store) private var themeMode: ThemeMode = .system
 
     var body: some Scene {
-        WindowGroup {
-            ContentView(
-                controller: controller,
-                shortcuts: shortcuts,
-                showSearch: $showSearch,
-                showSidebar: $showSidebar,
-                sidebarCompact: $sidebarCompact,
-                sidebarPeek: $sidebarPeek,
-                themeMode: $themeMode
-            )
+        Window("Pith", id: "main") {
+            Group {
+                if let controller = bootstrap.controller {
+                    ContentView(
+                        controller: controller,
+                        shortcuts: shortcuts,
+                        showSearch: $showSearch,
+                        showSidebar: $showSidebar,
+                        sidebarCompact: $sidebarCompact,
+                        sidebarPeek: $sidebarPeek,
+                        themeMode: $themeMode
+                    )
+                } else {
+                    StartupErrorView(
+                        dbPath: bootstrap.dbPath,
+                        message: bootstrap.startupError ?? "Unknown error",
+                        onRetry: { bootstrap.openGraph() }
+                    )
+                }
+            }
                 .frame(minWidth: EditorLayout.minimumWindowWidth, minHeight: EditorLayout.minimumWindowHeight)
                 .preferredColorScheme(themeMode.colorScheme)
                 .onAppear { NSApp.appearance = themeMode.appearance }
@@ -411,15 +520,17 @@ struct PithMacApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .commands {
-            AppCommands(
-                controller: controller,
-                shortcuts: shortcuts,
-                showSearch: $showSearch,
-                showSidebar: $showSidebar,
-                sidebarCompact: $sidebarCompact,
-                sidebarPeek: $sidebarPeek,
-                themeMode: $themeMode
-            )
+            if let controller = bootstrap.controller {
+                AppCommands(
+                    controller: controller,
+                    shortcuts: shortcuts,
+                    showSearch: $showSearch,
+                    showSidebar: $showSidebar,
+                    sidebarCompact: $sidebarCompact,
+                    sidebarPeek: $sidebarPeek,
+                    themeMode: $themeMode
+                )
+            }
         }
     }
 }
@@ -434,7 +545,14 @@ struct AppCommands: Commands {
     @Binding var themeMode: ThemeMode
 
     private var performer: ActionPerformer {
-        ActionPerformer(controller: controller, showSidebar: $showSidebar, sidebarCompact: $sidebarCompact, sidebarPeek: $sidebarPeek, themeMode: $themeMode, showSearch: $showSearch)
+        ActionPerformer(
+            controller: controller,
+            showSidebar: $showSidebar,
+            sidebarCompact: $sidebarCompact,
+            sidebarPeek: $sidebarPeek,
+            themeMode: $themeMode,
+            showSearch: $showSearch
+        )
     }
 
     var body: some Commands {

@@ -17,19 +17,27 @@ public enum JournalDateFormat: String, CaseIterable, Codable, Identifiable {
         }
     }
 
-    public func format(_ isoDate: String) -> String {
-        guard self != .iso else { return isoDate }
-        guard let date = Self.parseISO(isoDate) else { return isoDate }
+    private static let mediumFormatter: DateFormatter = makeFormatter("MMM d, yyyy")
+    private static let weekdayFormatter: DateFormatter = makeFormatter("EEE, MMM d, yyyy")
+    private static let dayFirstFormatter: DateFormatter = makeFormatter("d MMM yyyy")
+
+    private static func makeFormatter(_ format: String) -> DateFormatter {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = .gmt
+        formatter.dateFormat = format
+        return formatter
+    }
+
+    public func format(_ isoDate: String) -> String {
+        guard self != .iso else { return isoDate }
+        guard let date = Self.parseISO(isoDate) else { return isoDate }
         switch self {
         case .iso: return isoDate
-        case .medium: formatter.dateFormat = "MMM d, yyyy"
-        case .weekday: formatter.dateFormat = "EEE, MMM d, yyyy"
-        case .dayFirst: formatter.dateFormat = "d MMM yyyy"
+        case .medium: return Self.mediumFormatter.string(from: date)
+        case .weekday: return Self.weekdayFormatter.string(from: date)
+        case .dayFirst: return Self.dayFirstFormatter.string(from: date)
         }
-        return formatter.string(from: date)
     }
 
     private static func parseISO(_ raw: String) -> Date? {

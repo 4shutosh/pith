@@ -37,11 +37,8 @@ struct Sidebar: View {
         max(0, controller.favoritePages.count - visibleFavorites.count)
     }
 
-    private var recentPages: [FfiPage] {
-        sidebarStore.recentPages(in: controller.library)
-    }
-
     var body: some View {
+        let recentPages = sidebarStore.recentPages(in: controller.library)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 SearchFieldButton(shortcut: shortcuts.displayString(for: .openPalette)) {
@@ -107,7 +104,7 @@ struct Sidebar: View {
                     }
 
                     if sidebarStore.showRecent && !recentPages.isEmpty {
-                        recentSection
+                        recentSection(recentPages)
                     }
                 }
                 .padding(.bottom, 12)
@@ -352,7 +349,7 @@ struct Sidebar: View {
     }
 
     @ViewBuilder
-    private var recentSection: some View {
+    private func recentSection(_ recentPages: [FfiPage]) -> some View {
         CollapsibleSectionHeader(
             title: "Recent",
             count: recentPages.count,
@@ -421,6 +418,7 @@ struct Sidebar: View {
     private func pageItem(_ page: FfiPage, section: SidebarSection?) -> some View {
         SidebarPageItem(
             page: page,
+            dateFormat: settings.dateFormat,
             section: section,
             allSections: sidebarStore.sections,
             sidebarStore: sidebarStore,
@@ -459,12 +457,12 @@ private struct SearchFieldButton: View {
                     .foregroundColor(Theme.textTertiary)
                     .frame(width: SidebarMetrics.iconWidth)
                 Text("Search")
-                    .font(Typography.ui(13))
+                    .font(Typography.ui(TypeScale.ui))
                     .foregroundColor(Theme.textTertiary)
                 Spacer(minLength: 0)
                 if let shortcut {
                     Text(shortcut)
-                        .font(Typography.ui(11))
+                        .font(Typography.ui(TypeScale.label))
                         .foregroundColor(Theme.textTertiary)
                 }
             }
@@ -481,7 +479,7 @@ private struct SearchFieldButton: View {
         .cursor(.pointingHand)
         .animation(Motion.hover, value: isHovered)
         .onHover { isHovered = $0 }
-        .help("Search or create page (⌘K)")
+        .help(shortcut.map { "Search or create page (\($0))" } ?? "Search or create page")
         .accessibilityLabel("Search")
     }
 }
@@ -566,8 +564,9 @@ private struct TagAddField: View {
                     .frame(width: SidebarMetrics.iconWidth)
                 TextField("Tag name", text: $draft.text)
                     .textFieldStyle(.plain)
-                    .font(Typography.ui(13))
+                    .font(Typography.ui(TypeScale.ui))
                     .foregroundColor(Theme.textPrimary)
+                    .accessibilityLabel("Tag name")
                     .focused($focused)
                     .onAppear {
                         listed = suggestions("")
@@ -609,6 +608,8 @@ private struct TagAddField: View {
                 .buttonStyle(.plain)
                 .cursor(.pointingHand)
                 .onHover { if $0 { draft.highlighted = index } }
+                .accessibilityLabel("#\(suggestion.page.title), \(suggestion.uses) uses")
+                .accessibilityAddTraits(draft.highlighted == index ? .isSelected : [])
             }
             Text("↵ add · esc cancel")
                 .font(Typography.ui(TypeScale.label))
@@ -642,6 +643,7 @@ private struct SectionTitleField: View {
     var isFocused: FocusState<Bool>.Binding
     let onCommit: () -> Void
     let onCancel: () -> Void
+    @State private var didCancel = false
 
     var body: some View {
         HStack(spacing: SidebarMetrics.iconGap) {
@@ -651,12 +653,21 @@ private struct SectionTitleField: View {
                 .font(Typography.ui(TypeScale.label, .medium))
                 .tracking(0.3)
                 .foregroundColor(Theme.textPrimary)
+                .accessibilityLabel(placeholder)
                 .focused(isFocused)
-                .onAppear { isFocused.wrappedValue = true }
-                .onSubmit(onCommit)
-                .onExitCommand(perform: onCancel)
+                .onAppear {
+                    didCancel = false
+                    DispatchQueue.main.async { isFocused.wrappedValue = true }
+                }
+                .onSubmit {
+                    if !didCancel { onCommit() }
+                }
+                .onExitCommand {
+                    didCancel = true
+                    onCancel()
+                }
                 .onChange(of: isFocused.wrappedValue) { focused in
-                    if !focused { onCommit() }
+                    if !focused && !didCancel { onCommit() }
                 }
         }
         .padding(.horizontal, SidebarMetrics.rowInset)
@@ -677,54 +688,60 @@ private struct CollapsibleSectionHeader<Icon: View>: View {
     @State private var isHovered = false
 
     var body: some View {
-        Button(action: onToggle) {
-            HStack(spacing: SidebarMetrics.iconGap) {
-                ZStack {
-                    if isHovered || isCollapsed {
-                        ChevronIcon(expanded: !isCollapsed)
-                            .foregroundColor(isHovered ? Theme.textSecondary : Theme.textTertiary)
-                    } else {
-                        icon()
-                            .scaleEffect(0.86)
-                            .foregroundColor(Theme.textTertiary)
+        HStack(spacing: 0) {
+            Button(action: onToggle) {
+                HStack(spacing: SidebarMetrics.iconGap) {
+                    ZStack {
+                        if isHovered || isCollapsed {
+                            ChevronIcon(expanded: !isCollapsed)
+                                .foregroundColor(isHovered ? Theme.textSecondary : Theme.textTertiary)
+                        } else {
+                            icon()
+                                .scaleEffect(0.86)
+                                .foregroundColor(Theme.textTertiary)
+                        }
                     }
-                }
-                .frame(width: SidebarMetrics.iconWidth)
+                    .frame(width: SidebarMetrics.iconWidth)
 
-                HStack(spacing: 5) {
-                    Text(title)
-                        .font(Typography.ui(TypeScale.label, .medium))
-                        .tracking(0.3)
-                        .foregroundColor(isHovered ? Theme.textSecondary : Theme.textTertiary)
-                        .lineLimit(1)
-                    if count > 0 {
-                        Text("\(count)")
-                            .font(Typography.ui(TypeScale.label))
-                            .foregroundColor(Theme.textTertiary.opacity(0.75))
-                            .monospacedDigit()
+                    HStack(spacing: 5) {
+                        Text(title)
+                            .font(Typography.ui(TypeScale.label, .medium))
+                            .tracking(0.3)
+                            .foregroundColor(isHovered ? Theme.textSecondary : Theme.textTertiary)
+                            .lineLimit(1)
+                        if count > 0 {
+                            Text("\(count)")
+                                .font(Typography.ui(TypeScale.label))
+                                .foregroundColor(Theme.textTertiary)
+                                .monospacedDigit()
+                        }
                     }
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
-                if let onAdd {
-                    Button(action: onAdd) {
-                        PlusIcon()
-                            .foregroundColor(Theme.textSecondary)
-                            .frame(width: 18, height: 18)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(PressButtonStyle(scale: 0.9))
-                    .cursor(.pointingHand)
-                    .help(addHelp)
-                    .opacity(isHovered ? 1 : 0)
-                }
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, SidebarMetrics.rowInset)
-            .padding(.top, 16)
-            .padding(.bottom, 5)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .cursor(.pointingHand)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityValue(isCollapsed ? "Collapsed" : "Expanded")
+
+            if let onAdd {
+                Button(action: onAdd) {
+                    PlusIcon()
+                        .foregroundColor(Theme.textSecondary)
+                        .frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PressButtonStyle(scale: 0.9))
+                .cursor(.pointingHand)
+                .help(addHelp)
+                .accessibilityLabel(addHelp.isEmpty ? "Add to \(title)" : addHelp)
+                .opacity(isHovered ? 1 : 0)
+            }
         }
-        .buttonStyle(.plain)
-        .cursor(.pointingHand)
+        .padding(.horizontal, SidebarMetrics.rowInset)
+        .padding(.top, 16)
+        .padding(.bottom, 5)
         .animation(Motion.hover, value: isHovered)
         .onHover { isHovered = $0 }
     }
@@ -784,13 +801,13 @@ private struct SidebarNavItem<Icon: View>: View {
                     .foregroundColor(isSelected ? Theme.textStrong : Theme.textTertiary)
                     .frame(width: SidebarMetrics.iconWidth)
                 Text(title)
-                    .font(Typography.ui(13, .medium))
+                    .font(Typography.ui(TypeScale.ui, .medium))
                     .foregroundColor(isSelected || isHovered ? Theme.textStrong : Theme.textSecondary)
                     .lineLimit(1)
                 Spacer(minLength: 0)
                 if let shortcut, isHovered {
                     Text(shortcut)
-                        .font(Typography.ui(11))
+                        .font(Typography.ui(TypeScale.label))
                         .foregroundColor(Theme.textTertiary)
                         .transition(.opacity)
                 } else if count > 0 {
@@ -806,11 +823,13 @@ private struct SidebarNavItem<Icon: View>: View {
         .cursor(.pointingHand)
         .animation(Motion.hover, value: isHovered)
         .onHover { isHovered = $0 }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
 private struct SidebarPageItem: View {
     let page: FfiPage
+    let dateFormat: JournalDateFormat
     let section: SidebarSection?
     let allSections: [SidebarSection]
     let sidebarStore: SidebarStore
@@ -821,14 +840,13 @@ private struct SidebarPageItem: View {
     let onTrackTag: (() -> Void)?
     let onNewSectionWithPage: () -> Void
     let onDelete: (() -> Void)?
-    @ObservedObject private var settings = AppSettings.shared
     @State private var isHovered = false
 
     var body: some View {
         Button(action: onOpen) {
             HStack(spacing: 0) {
-                Text(PageDirectory.displayTitle(page, format: settings.dateFormat))
-                    .font(Typography.ui(13, isSelected ? .medium : .regular))
+                Text(PageDirectory.displayTitle(page, format: dateFormat))
+                    .font(Typography.ui(TypeScale.ui, isSelected ? .medium : .regular))
                     .foregroundColor(isSelected || isHovered ? Theme.textStrong : Theme.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -844,6 +862,7 @@ private struct SidebarPageItem: View {
         .cursor(.pointingHand)
         .animation(Motion.hover, value: isHovered)
         .onHover { isHovered = $0 }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .contextMenu {
             Button(page.favorite ? "Remove from Favorites" : "Add to Favorites", action: onToggleFavorite)
             if let onTrackTag {
@@ -919,7 +938,7 @@ private struct SidebarTagItem: View {
                     .foregroundColor(tag.counts.doing > 0 ? Theme.inProgress : (status == .done ? Theme.done : Theme.textTertiary))
                     .frame(width: SidebarMetrics.iconWidth)
                 Text(tag.page.title)
-                    .font(Typography.ui(13, isSelected ? .medium : .regular))
+                    .font(Typography.ui(TypeScale.ui, isSelected ? .medium : .regular))
                     .foregroundColor(isSelected || isHovered ? Theme.textStrong : Theme.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -944,7 +963,8 @@ private struct SidebarTagItem: View {
         .cursor(.pointingHand)
         .animation(Motion.hover, value: isHovered)
         .onHover { isHovered = $0 }
-        .accessibilityLabel("\(tag.page.title), \(open) open, \(tag.counts.doing) in progress")
+        .accessibilityLabel("\(tag.page.title)\(tag.page.defaultTag ? ", default" : ""), \(open) open, \(tag.counts.doing) in progress")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .contextMenu {
             Button("Open Tag Page", action: onOpenPage)
             if !tag.page.defaultTag {
@@ -996,6 +1016,7 @@ struct SidebarToggleButton: View {
         .buttonStyle(PressButtonStyle())
         .cursor(.pointingHand)
         .animation(Motion.hover, value: isHovered)
+        .help(label)
         .accessibilityLabel(label)
         .onHover { isHovered = $0 }
     }

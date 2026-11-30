@@ -462,6 +462,7 @@ struct TagPicker: View {
     let onDismiss: () -> Void
 
     @State private var highlighted = 0
+    @State private var keyboardTarget: Int?
 
     private func mark(_ tag: FfiTrackedTag) -> TagPickerMark {
         current.map { TagPickerMark(tag.page.id, in: $0) } ?? .none
@@ -476,51 +477,64 @@ struct TagPicker: View {
                 .padding(.horizontal, 12)
                 .padding(.top, 12)
                 .padding(.bottom, 8)
-            ForEach(Array(tags.enumerated()), id: \.element.page.id) { index, tag in
-                let mark = mark(tag)
-                Button {
-                    onToggle(tag.page.id)
-                } label: {
-                    HStack(spacing: 10) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 4)
-                                .strokeBorder(mark.isOn ? Color.clear : Theme.bullet, lineWidth: 1.2)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(tags.enumerated()), id: \.element.page.id) { index, tag in
+                            let mark = mark(tag)
+                            Button {
+                                onToggle(tag.page.id)
+                            } label: {
+                                HStack(spacing: 10) {
+                                    ZStack {
+                                        RoundedRectangle(cornerRadius: 4)
+                                            .strokeBorder(mark.isOn ? Color.clear : Theme.bullet, lineWidth: 1.2)
+                                            .background(
+                                                RoundedRectangle(cornerRadius: 4)
+                                                    .fill(mark == .own ? Theme.tag : mark.isOn ? Theme.guide : Color.clear)
+                                            )
+                                        if mark.isOn {
+                                            CheckIcon()
+                                                .foregroundColor(mark == .own ? Theme.canvas : Theme.textSecondary)
+                                        }
+                                    }
+                                    .frame(width: 16, height: 16)
+                                    Text("#" + tag.page.title)
+                                        .font(Typography.ui(TypeScale.listRow))
+                                        .foregroundColor(
+                                            !mark.canToggle ? Theme.textSecondary
+                                                : index == highlighted ? Theme.textStrong : Theme.textPrimary
+                                        )
+                                    Spacer(minLength: 0)
+                                    if let note = note(mark) {
+                                        Text(note)
+                                            .font(Typography.ui(TypeScale.meta))
+                                            .foregroundColor(Theme.textTertiary)
+                                    }
+                                }
+                                .padding(.horizontal, 12)
+                                .frame(height: 32)
                                 .background(
-                                    RoundedRectangle(cornerRadius: 4)
-                                        .fill(mark == .own ? Theme.tag : mark.isOn ? Theme.guide : Color.clear)
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .fill(index == highlighted ? Theme.hover : Color.clear)
                                 )
-                            if mark.isOn {
-                                CheckIcon()
-                                    .foregroundColor(mark == .own ? Theme.canvas : Theme.textSecondary)
+                                .contentShape(Rectangle())
                             }
-                        }
-                        .frame(width: 16, height: 16)
-                        Text("#" + tag.page.title)
-                            .font(Typography.ui(TypeScale.listRow))
-                            .foregroundColor(
-                                !mark.canToggle ? Theme.textSecondary
-                                    : index == highlighted ? Theme.textStrong : Theme.textPrimary
-                            )
-                        Spacer(minLength: 0)
-                        if let note = note(mark) {
-                            Text(note)
-                                .font(Typography.ui(TypeScale.meta))
-                                .foregroundColor(Theme.textTertiary)
+                            .buttonStyle(.plain)
+                            .disabled(!mark.canToggle)
+                            .cursor(mark.canToggle ? .pointingHand : .arrow)
+                            .onHover { if $0 { highlighted = index } }
+                            .help(mark == .inherited ? "Comes from a parent block or the page" : "")
+                            .accessibilityAddTraits(mark.isOn ? .isSelected : [])
+                            .id(index)
                         }
                     }
-                    .padding(.horizontal, 12)
-                    .frame(height: 32)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6)
-                            .fill(index == highlighted ? Theme.hover : Color.clear)
-                    )
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .disabled(!mark.canToggle)
-                .cursor(mark.canToggle ? .pointingHand : .arrow)
-                .onHover { if $0 { highlighted = index } }
-                .help(mark == .inherited ? "Comes from a parent block or the page" : "")
+                .frame(maxHeight: 280)
+                .onChange(of: keyboardTarget) { target in
+                    guard let target else { return }
+                    proxy.scrollTo(target)
+                }
             }
             HStack(spacing: 12) {
                 KeyHint(keys: "↵", label: "Add / remove")
@@ -529,7 +543,7 @@ struct TagPicker: View {
             .padding(12)
         }
         .padding(.horizontal, 4)
-        .frame(width: 320)
+        .frame(maxWidth: 320)
         .background(Theme.elevated)
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.elevatedBorder, lineWidth: 1))
@@ -549,8 +563,10 @@ struct TagPicker: View {
         switch (stroke.key, stroke.modifiers) {
         case (.up, []):
             highlighted = max(0, highlighted - 1)
+            keyboardTarget = highlighted
         case (.down, []):
             highlighted = min(tags.count - 1, highlighted + 1)
+            keyboardTarget = highlighted
         case (.returnKey, []), (.character(" "), []):
             if tags.indices.contains(highlighted), mark(tags[highlighted]).canToggle {
                 onToggle(tags[highlighted].page.id)

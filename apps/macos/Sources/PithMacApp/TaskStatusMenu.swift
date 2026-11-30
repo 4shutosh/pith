@@ -7,6 +7,36 @@ enum RootSpace {
     static let name = "pithRoot"
 }
 
+private final class AnchorBox: @unchecked Sendable {
+    weak var view: NSView?
+
+    func rootFrame() -> CGRect {
+        guard let view, let window = view.window else { return .zero }
+        let inWindow = view.convert(view.bounds, to: nil)
+        let rootHeight = window.contentView?.bounds.height ?? window.frame.height
+        return CGRect(
+            x: inWindow.minX,
+            y: rootHeight - inWindow.maxY,
+            width: inWindow.width,
+            height: inWindow.height
+        )
+    }
+}
+
+private struct AnchorView: NSViewRepresentable {
+    let box: AnchorBox
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        box.view = view
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        box.view = nsView
+    }
+}
+
 struct TaskStatusButton: View {
     let status: TaskStatus
     let progress: Double
@@ -14,14 +44,14 @@ struct TaskStatusButton: View {
     let height: CGFloat
     let onOpenMenu: (CGRect) -> Void
     let onToggleDone: () -> Void
-    @State private var frame: CGRect = .zero
+    @State private var anchor = AnchorBox()
 
     var body: some View {
         Button {
             if NSEvent.modifierFlags.contains(.option) {
                 onToggleDone()
             } else {
-                onOpenMenu(frame)
+                onOpenMenu(anchor.rootFrame())
             }
         } label: {
             StatusIcon(status: status, progress: progress, style: style)
@@ -31,13 +61,8 @@ struct TaskStatusButton: View {
         .buttonStyle(PressButtonStyle(scale: 0.88))
         .cursor(.pointingHand)
         .help("Set status · ⌥-click marks done")
-        .background(
-            GeometryReader { proxy in
-                Color.clear
-                    .onAppear { frame = proxy.frame(in: .named(RootSpace.name)) }
-                    .onChange(of: proxy.frame(in: .named(RootSpace.name))) { frame = $0 }
-            }
-        )
+        .accessibilityHint("Option-click to mark done")
+        .background(AnchorView(box: anchor).allowsHitTesting(false))
     }
 }
 
@@ -128,6 +153,7 @@ struct TaskStatusMenu: View {
         .buttonStyle(.plain)
         .cursor(.pointingHand)
         .onHover { if $0 { highlighted = index } }
+        .accessibilityAddTraits(isCurrent ? .isSelected : [])
     }
 
     private func handleKey(_ stroke: KeyStroke) -> Bool {

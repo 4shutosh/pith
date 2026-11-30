@@ -40,7 +40,8 @@ struct ScreenTitle: View {
             .tracking(-0.4)
             .foregroundColor(Theme.textStrong)
             .lineLimit(1)
-            .fixedSize()
+            .truncationMode(.tail)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -99,8 +100,10 @@ struct SearchField: View {
                 .buttonStyle(.plain)
                 .cursor(.pointingHand)
                 .help("Clear (esc)")
+                .accessibilityLabel("Clear")
             } else if let shortcutHint, !isFocused.wrappedValue {
                 Keycap(shortcutHint, size: .small)
+                    .accessibilityHidden(true)
             }
         }
         .padding(.horizontal, 9)
@@ -166,6 +169,7 @@ struct SectionLabel: View {
             .font(Typography.ui(TypeScale.label, .medium))
             .tracking(0.3)
             .foregroundColor(Theme.textTertiary)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -183,6 +187,7 @@ struct Card<Content: View>: View {
                         .font(Typography.ui(TypeScale.ui, .semibold))
                         .foregroundColor(Theme.textStrong)
                         .lineLimit(1)
+                        .accessibilityAddTraits(.isHeader)
                     if let count {
                         Text("\(count)")
                             .font(Typography.ui(TypeScale.label, .medium))
@@ -266,9 +271,10 @@ struct KeyHint: View {
         HStack(spacing: 6) {
             Keycap(keys, size: .small)
             Text(label)
-                .font(Typography.ui(12))
+                .font(Typography.ui(TypeScale.meta))
                 .foregroundColor(Theme.textTertiary)
         }
+        .accessibilityElement(children: .combine)
     }
 }
 

@@ -121,6 +121,7 @@ private struct JournalMonthHeader: View {
             .padding(.top, 14)
             .padding(.bottom, 8)
             .background(Theme.canvas)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -194,6 +195,15 @@ private struct JournalDayCell: View {
             if inside { onHover() }
         }
         .help(isWritten ? "Open \(day.iso)" : "Start \(day.iso)")
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private var accessibilityLabel: String {
+        var parts = [day.iso]
+        if isToday { parts.append("today") }
+        parts.append(isWritten ? "has notes" : "empty")
+        return parts.joined(separator: ", ")
     }
 
     @ViewBuilder

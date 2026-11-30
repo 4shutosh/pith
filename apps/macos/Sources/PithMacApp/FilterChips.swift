@@ -11,18 +11,19 @@ struct FilterChip: View {
     let selectionId: String
     let action: () -> Void
     @State private var isHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 5) {
                 Text(title)
-                    .font(Typography.ui(12, isSelected ? .medium : .regular))
+                    .font(Typography.ui(TypeScale.meta, isSelected ? .medium : .regular))
                     .foregroundColor(isSelected || isHovered ? Theme.textStrong : Theme.textSecondary)
                 if let count {
                     Text("\(count)")
-                        .font(Typography.ui(11).monospacedDigit())
+                        .font(Typography.ui(TypeScale.label).monospacedDigit())
                         .foregroundColor(Theme.textTertiary)
-                        .contentTransition(.numericText())
+                        .contentTransition(reduceMotion ? .identity : .numericText())
                 }
             }
             .fixedSize()
@@ -41,6 +42,7 @@ struct FilterChip: View {
         .cursor(.pointingHand)
         .animation(Motion.hover, value: isHovered)
         .onHover { isHovered = $0 }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 

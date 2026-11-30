@@ -23,6 +23,7 @@ struct DividerBlockView: View {
         .cursor(.pointingHand)
         .animation(Motion.hover, value: isHovered)
         .onHover { isHovered = $0 }
+        .accessibilityLabel("Edit divider")
     }
 }
 
@@ -32,6 +33,7 @@ struct CodeBlockCard: View {
     let onEdit: () -> Void
     @State private var isHovered = false
     @State private var copied = false
+    @State private var copyResetTask: Task<Void, Never>?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -44,7 +46,10 @@ struct CodeBlockCard: View {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(code, forType: .string)
                     copied = true
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                    copyResetTask?.cancel()
+                    copyResetTask = Task {
+                        try? await Task.sleep(nanoseconds: 1_200_000_000)
+                        guard !Task.isCancelled else { return }
                         copied = false
                     }
                 } label: {
@@ -60,6 +65,7 @@ struct CodeBlockCard: View {
                 .opacity(isHovered || copied ? 1 : 0)
                 .animation(Motion.fast, value: isHovered)
                 .animation(Motion.fast, value: copied)
+                .accessibilityLabel(copied ? "Copied code" : "Copy code")
             }
             .padding(.horizontal, 12)
             .padding(.top, 8)
@@ -77,12 +83,14 @@ struct CodeBlockCard: View {
             }
             .buttonStyle(.plain)
             .cursor(.iBeam)
+            .accessibilityLabel("Edit code block")
         }
         .background(Theme.codeBg)
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.divider, lineWidth: 1))
         .padding(.vertical, 2)
         .onHover { isHovered = $0 }
+        .onDisappear { copyResetTask?.cancel() }
     }
 }
 
@@ -105,22 +113,24 @@ private struct PropertyChip: View {
     @State private var isHovered = false
 
     var body: some View {
-        HStack(spacing: 4) {
-            Text(prop.key)
-                .font(Typography.ui(TypeScale.meta, .medium))
-                .foregroundColor(Theme.textTertiary)
-            Text(InlineFormatter.format(prop.valueSpans))
-                .font(Typography.ui(TypeScale.meta))
-                .foregroundColor(Theme.textSecondary)
+        Button(action: onEdit) {
+            HStack(spacing: 4) {
+                Text(prop.key)
+                    .font(Typography.ui(TypeScale.meta, .medium))
+                    .foregroundColor(Theme.textTertiary)
+                Text(InlineFormatter.format(prop.valueSpans))
+                    .font(Typography.ui(TypeScale.meta))
+                    .foregroundColor(Theme.textSecondary)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(isHovered ? Theme.selected : Theme.hover)
+            )
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3)
-        .background(
-            RoundedRectangle(cornerRadius: 6)
-                .fill(isHovered ? Theme.selected : Theme.hover)
-        )
-        .contentShape(Rectangle())
-        .onTapGesture { onEdit() }
+        .buttonStyle(.plain)
         .cursor(.pointingHand)
         .animation(Motion.hover, value: isHovered)
         .onHover { isHovered = $0 }

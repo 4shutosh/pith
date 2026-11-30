@@ -17,12 +17,12 @@ struct CompletionList: View {
                             .frame(width: 14)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(item.label)
-                                .font(Typography.ui(13, item.isNew ? .regular : .medium))
+                                .font(Typography.ui(TypeScale.ui, item.isNew ? .regular : .medium))
                                 .foregroundColor(index == state.selected ? Theme.textStrong : Theme.textPrimary)
                                 .lineLimit(1)
                             if let detail = item.detail {
                                 Text(detail)
-                                    .font(Typography.ui(11))
+                                    .font(Typography.ui(TypeScale.label))
                                     .foregroundColor(Theme.textTertiary)
                                     .lineLimit(1)
                             }
@@ -62,13 +62,13 @@ struct CompletionList: View {
                 Circle().fill(color).frame(width: 4.5, height: 4.5)
             case .tag:
                 Text("#")
-                    .font(Typography.ui(12, .medium))
+                    .font(Typography.ui(TypeScale.meta, .medium))
                     .foregroundColor(selected ? Theme.tag : Theme.textTertiary)
             case .block:
                 Circle().stroke(color, lineWidth: 1.2).frame(width: 5.5, height: 5.5)
             case .slash:
                 Text("/")
-                    .font(Typography.ui(12, .medium))
+                    .font(Typography.ui(TypeScale.meta, .medium))
                     .foregroundColor(color)
             }
         }

@@ -53,9 +53,13 @@ struct QuickSearchSheet: View {
         )
     }
 
-    private var selectedRow: PaletteRow? {
-        let rows = results.rows
+    private func selectedRow(in built: PaletteResults) -> PaletteRow? {
+        let rows = built.rows
         return rows.first { $0.id == selectedId } ?? rows.first
+    }
+
+    private var selectedRow: PaletteRow? {
+        selectedRow(in: results)
     }
 
     private var shortcutSections: [(category: ShortcutCategory, actions: [AppAction])] {
@@ -74,37 +78,43 @@ struct QuickSearchSheet: View {
         }
     }
 
-    private var selectedCommand: AppAction? {
+    private func selectedCommand(in built: PaletteResults) -> AppAction? {
         switch scope {
         case .everything:
-            if case let .command(item)? = selectedRow?.kind { return item.action }
+            if case let .command(item)? = selectedRow(in: built)?.kind { return item.action }
             return nil
         case .shortcuts:
             return shortcutActions.indices.contains(shortcutIndex) ? shortcutActions[shortcutIndex] : nil
         }
     }
 
-    private var canCreate: Bool {
-        results.rows.contains { $0.id == "create" }
+    private var selectedCommand: AppAction? {
+        selectedCommand(in: results)
+    }
+
+    private func canCreate(in built: PaletteResults) -> Bool {
+        built.rows.contains { $0.id == "create" }
     }
 
     var body: some View {
+        let built = results
+        let activeRow = selectedRow(in: built)
         VStack(alignment: .leading, spacing: 0) {
             searchField
             if scope == .everything {
-                filterRow
+                filterRow(built)
             }
             HStack(spacing: 0) {
-                list
+                list(built, activeRow: activeRow)
                     .frame(width: layout.showsSidePreview && scope == .everything ? PaletteLayout.listWidth : nil)
                 if layout.showsSidePreview && scope == .everything {
                     Rectangle().fill(Theme.divider).frame(width: 1)
-                    PreviewPane(row: selectedRow, preview: currentPreview, dateFormat: settings.dateFormat, shortcuts: shortcuts)
+                    PreviewPane(row: activeRow, preview: currentPreview(for: activeRow), dateFormat: settings.dateFormat, shortcuts: shortcuts)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
             }
             .frame(maxHeight: .infinity)
-            footer
+            footer(built, activeRow: activeRow)
         }
         .frame(width: layout.width, height: layout.height)
         .background(Theme.elevated)
@@ -123,19 +133,19 @@ struct QuickSearchSheet: View {
         .onChange(of: filter) { _ in
             selectedId = nil
         }
-        .task(id: selectedRow?.id) {
-            await loadPreview()
+        .task(id: activeRow?.id) {
+            await loadPreview(for: activeRow)
         }
         .keyScope(.overlay, whileEditingText: true, isActive: isPresented) { handleKey($0) }
     }
 
-    private var currentPreview: PalettePreview? {
-        guard let preview, preview.rowId == selectedRow?.id else { return nil }
+    private func currentPreview(for row: PaletteRow?) -> PalettePreview? {
+        guard let preview, preview.rowId == row?.id else { return nil }
         return preview.value
     }
 
-    private func loadPreview() async {
-        guard let row = selectedRow else {
+    private func loadPreview(for row: PaletteRow?) async {
+        guard let row else {
             preview = nil
             return
         }
@@ -177,13 +187,13 @@ struct QuickSearchSheet: View {
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.divider).frame(height: 1) }
     }
 
-    private var filterRow: some View {
+    private func filterRow(_ built: PaletteResults) -> some View {
         HStack(spacing: 0) {
             ChipRow {
                 ForEach(PaletteFilter.allCases, id: \.self) { option in
                     FilterChip(
                         title: option.title,
-                        count: results.count(option),
+                        count: built.count(option),
                         isSelected: activeFilter == option,
                         namespace: chips,
                         selectionId: "palette-filter",
@@ -203,15 +213,15 @@ struct QuickSearchSheet: View {
         .animation(Motion.fast, value: activeFilter)
     }
 
-    private var list: some View {
+    private func list(_ built: PaletteResults, activeRow: PaletteRow?) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
                 switch scope {
-                case .everything: resultList
+                case .everything: resultList(built, activeRow: activeRow)
                 case .shortcuts: shortcutsList
                 }
             }
-            .onChange(of: selectedRow?.id) { id in
+            .onChange(of: activeRow?.id) { id in
                 guard let id else { return }
                 proxy.scrollTo(id)
             }
@@ -220,9 +230,9 @@ struct QuickSearchSheet: View {
     }
 
     @ViewBuilder
-    private var resultList: some View {
-        let rows = results.rows
-        let selected = selectedRow?.id
+    private func resultList(_ built: PaletteResults, activeRow: PaletteRow?) -> some View {
+        let rows = built.rows
+        let selected = activeRow?.id
         if rows.isEmpty {
             EmptyResults(query: parsed.text, filter: activeFilter)
         } else {
@@ -238,7 +248,7 @@ struct QuickSearchSheet: View {
                         row: row,
                         dateFormat: settings.dateFormat,
                         isSelected: row.id == selected,
-                        inlinePreview: !layout.showsSidePreview && row.id == selected ? currentPreview : nil,
+                        inlinePreview: !layout.showsSidePreview && row.id == selected ? currentPreview(for: activeRow) : nil,
                         keycaps: keycaps(for: row),
                         isCustomized: isCustomized(row),
                         isRecording: isRecording(row)
@@ -271,29 +281,41 @@ struct QuickSearchSheet: View {
         return recording == item.action
     }
 
+    private var indexedShortcutSections: [(category: ShortcutCategory, items: [(position: Int, action: AppAction)])] {
+        var offset = 0
+        return shortcutSections.map { section in
+            let items = section.actions.map { action -> (Int, AppAction) in
+                defer { offset += 1 }
+                return (offset, action)
+            }
+            return (section.category, items)
+        }
+    }
+
     private var shortcutsList: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            ForEach(shortcutSections, id: \.category) { section in
+        let sections = indexedShortcutSections
+        let builtIns = builtInGroups
+        return LazyVStack(alignment: .leading, spacing: 2) {
+            ForEach(sections, id: \.category) { section in
                 SectionLabel(title: section.category.title)
                     .padding(.horizontal, 10)
                     .padding(.top, 14)
                     .padding(.bottom, 4)
-                ForEach(section.actions) { action in
-                    let position = shortcutActions.firstIndex(of: action) ?? 0
+                ForEach(section.items, id: \.action.id) { item in
                     CommandRow(
-                        title: action.title,
-                        keycaps: shortcuts.keycaps(for: action),
-                        isCustomized: shortcuts.isCustomized(action),
-                        isSelected: shortcutIndex == position,
-                        isRecording: recording == action
+                        title: item.action.title,
+                        keycaps: shortcuts.keycaps(for: item.action),
+                        isCustomized: shortcuts.isCustomized(item.action),
+                        isSelected: shortcutIndex == item.position,
+                        isRecording: recording == item.action
                     ) {
-                        shortcutIndex = position
-                        startRecording(action)
+                        shortcutIndex = item.position
+                        startRecording(item.action)
                     }
-                    .id(position)
+                    .id(item.position)
                 }
             }
-            ForEach(builtInGroups, id: \.context) { group in
+            ForEach(builtIns, id: \.context) { group in
                 SectionLabel(title: "Built-in · \(group.context.title)")
                     .padding(.horizontal, 10)
                     .padding(.top, 14)
@@ -302,7 +324,7 @@ struct QuickSearchSheet: View {
                     CommandRow(title: key.title, keycaps: key.keycaps, isCustomized: false, isSelected: false, isRecording: false, action: nil)
                 }
             }
-            if shortcutSections.isEmpty && builtInGroups.isEmpty {
+            if sections.isEmpty && builtIns.isEmpty {
                 Text("No shortcuts match “\(parsed.text)”")
                     .font(Typography.ui(TypeScale.ui))
                     .foregroundColor(Theme.textTertiary)
@@ -312,7 +334,7 @@ struct QuickSearchSheet: View {
         .padding(6)
     }
 
-    private var footer: some View {
+    private func footer(_ built: PaletteResults, activeRow: PaletteRow?) -> some View {
         HStack(spacing: 16) {
             if let conflict, let recording {
                 Text("\(conflict.combo.displayString) is used by \(conflict.actions.map(\.title).joined(separator: ", ")).")
@@ -336,12 +358,12 @@ struct QuickSearchSheet: View {
                 }
                 switch scope {
                 case .everything:
-                    if let label = primaryLabel {
+                    if let label = primaryLabel(for: activeRow) {
                         KeyHint(keys: "↵", label: label)
                     }
-                    if selectedCommand != nil {
+                    if selectedCommand(in: built) != nil {
                         KeyHint(keys: "⌘↵", label: "Change shortcut")
-                    } else if canCreate {
+                    } else if canCreate(in: built) {
                         KeyHint(keys: "⌘↵", label: "Create page")
                     }
                 case .shortcuts:
@@ -357,8 +379,8 @@ struct QuickSearchSheet: View {
         .overlay(alignment: .top) { Rectangle().fill(Theme.divider).frame(height: 1) }
     }
 
-    private var primaryLabel: String? {
-        switch selectedRow?.kind {
+    private func primaryLabel(for row: PaletteRow?) -> String? {
+        switch row?.kind {
         case .page, .block: return "Open"
         case .command: return "Run"
         case .more: return "Show all"
@@ -389,7 +411,7 @@ struct QuickSearchSheet: View {
         case (.returnKey, [.command]):
             if let action = selectedCommand {
                 startRecording(action)
-            } else if canCreate {
+            } else if canCreate(in: results) {
                 createPage()
             }
         case (.tab, []) where scope == .everything && !parsed.forcesCommands:

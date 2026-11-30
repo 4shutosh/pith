@@ -29,7 +29,7 @@ struct TransferBanner: View {
                     progressBar(done: done, total: total)
                 }
             }
-            .frame(width: 320)
+            .frame(maxWidth: 320)
             .shadow(color: Theme.shadow, radius: 16, y: 6)
             .transition(.opacity.combined(with: .move(edge: .bottom)))
         case let .finished(summary):
@@ -71,7 +71,7 @@ struct TransferBanner: View {
                     }
                 }
             }
-            .frame(width: transfer.showReportDetails ? 420 : 360)
+            .frame(maxWidth: transfer.showReportDetails ? 420 : 360)
             .shadow(color: Theme.shadow, radius: 16, y: 6)
             .transition(.opacity.combined(with: .move(edge: .bottom)))
         case let .cancelled(kind):
@@ -86,7 +86,7 @@ struct TransferBanner: View {
                     }
                 }
             }
-            .frame(width: 300)
+            .frame(maxWidth: 300)
             .shadow(color: Theme.shadow, radius: 16, y: 6)
             .transition(.opacity.combined(with: .move(edge: .bottom)))
         case let .failed(kind, message):
@@ -107,7 +107,7 @@ struct TransferBanner: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .frame(width: 360)
+            .frame(maxWidth: 360)
             .shadow(color: Theme.shadow, radius: 16, y: 6)
             .transition(.opacity.combined(with: .move(edge: .bottom)))
         }
@@ -120,18 +120,30 @@ struct TransferBanner: View {
         return "Preparing…"
     }
 
+    @ViewBuilder
     private func progressBar(done: Int, total: Int) -> some View {
-        GeometryReader { geo in
-            let fraction: CGFloat = total > 0 ? min(1, max(0, CGFloat(done) / CGFloat(total))) : 0.15
-            ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 4)
-                    .fill(Theme.hover)
-                RoundedRectangle(cornerRadius: 4)
-                    .fill(Theme.accent)
-                    .frame(width: geo.size.width * fraction)
-                    .animation(Motion.fast, value: fraction)
+        if total > 0 {
+            let fraction: CGFloat = min(1, max(0, CGFloat(done) / CGFloat(total)))
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 4)
+                        .fill(Theme.hover)
+                    RoundedRectangle(cornerRadius: 4)
+                        .fill(Theme.accent)
+                        .frame(width: geo.size.width * fraction)
+                        .animation(Motion.fast, value: fraction)
+                }
             }
+            .frame(height: 4)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Transfer progress")
+            .accessibilityValue("\(Int((fraction * 100).rounded())) percent")
+        } else {
+            ProgressView()
+                .progressViewStyle(.linear)
+                .tint(Theme.accent)
+                .controlSize(.small)
+                .accessibilityLabel("Preparing transfer")
         }
-        .frame(height: 4)
     }
 }

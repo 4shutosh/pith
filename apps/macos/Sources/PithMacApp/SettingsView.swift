@@ -20,6 +20,7 @@ struct SettingsView: View {
         themeMode != .system
             || settings.accent != .amber
             || settings.surface != .warm
+            || settings.taskMarkStyle != .arc
             || settings.dateFormat != .iso
             || !settings.showLinkBrackets
             || !sidebarStore.showRecent
@@ -139,6 +140,7 @@ struct SettingsView: View {
                             }
                             StatusIcon(status: .done, style: settings.taskMarkStyle)
                         }
+                        .accessibilityHidden(true)
                         SegmentedGroup {
                             ForEach(TaskMarkStyle.allCases) { style in
                                 SegmentedPill(
@@ -195,6 +197,7 @@ struct SettingsView: View {
                         palette: settings.accent,
                         showBrackets: settings.showLinkBrackets
                     )
+                    .accessibilityHidden(true)
                 }
             }
         }
@@ -213,12 +216,12 @@ struct SettingsView: View {
                             .foregroundColor(Theme.textTertiary)
                     }
                 } control: {
-                    Toggle("", isOn: $sidebarStore.showRecent)
+                    Toggle("Show Recent section", isOn: $sidebarStore.showRecent)
                         .labelsHidden()
                         .toggleStyle(.switch)
                         .tint(Theme.accent)
                         .cursor(.pointingHand)
-                                }
+                }
 
                 if sidebarStore.showRecent {
                     Rectangle().fill(Theme.divider).frame(height: 1)
@@ -338,12 +341,12 @@ struct SettingsView: View {
                     .font(Typography.ui(TypeScale.meta))
                 }
             } control: {
-                Toggle("", isOn: $settings.showLinkBrackets)
+                Toggle("Show [[ ]] brackets around page links", isOn: $settings.showLinkBrackets)
                     .labelsHidden()
                     .toggleStyle(.switch)
                     .tint(Theme.accent)
                     .cursor(.pointingHand)
-                        }
+            }
         }
     }
 }
@@ -379,6 +382,7 @@ private struct SegmentedPill: View {
         .cursor(.pointingHand)
         .animation(Motion.hover, value: isHovered)
         .onHover { isHovered = $0 }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
@@ -388,6 +392,7 @@ private struct AccentDotButton: View {
     let namespace: Namespace.ID
     let action: () -> Void
     @State private var isHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var swatch: Color {
         Theme.accent(for: palette)
@@ -412,12 +417,12 @@ private struct AccentDotButton: View {
                         Circle().stroke(Theme.elevatedBorder, lineWidth: 1)
                     }
                     .frame(width: 14, height: 14)
-                    .scaleEffect(isHovered ? 1.14 : 1)
+                    .scaleEffect(isHovered && !reduceMotion ? 1.14 : 1)
                 } else {
                     Circle()
                         .fill(swatch)
                         .frame(width: 14, height: 14)
-                        .scaleEffect(isHovered ? 1.14 : 1)
+                        .scaleEffect(isHovered && !reduceMotion ? 1.14 : 1)
                 }
             }
             .frame(width: 26, height: 26)
@@ -429,6 +434,7 @@ private struct AccentDotButton: View {
         .onHover { isHovered = $0 }
         .help(palette.label)
         .accessibilityLabel(palette.label)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 

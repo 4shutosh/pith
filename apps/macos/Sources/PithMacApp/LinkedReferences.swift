@@ -12,7 +12,7 @@ struct LinkedReferences: View {
             SectionToggle(count: controller.backlinks.count, isCollapsed: $isCollapsed)
                 .padding(.top, 16)
             if !isCollapsed {
-                VStack(alignment: .leading, spacing: 16) {
+                LazyVStack(alignment: .leading, spacing: 16) {
                     ForEach(BacklinkGroups.group(controller.backlinks), id: \.pageId) { group in
                         VStack(alignment: .leading, spacing: 2) {
                             SourcePageLabel(title: group.pageTitle) {
@@ -145,7 +145,7 @@ struct UnlinkedReferences: View {
                         .foregroundColor(Theme.textTertiary)
                         .padding(.top, 10)
                 } else {
-                    VStack(alignment: .leading, spacing: 16) {
+                    LazyVStack(alignment: .leading, spacing: 16) {
                         ForEach(BacklinkGroups.groupUnlinked(controller.unlinkedRefs), id: \.pageId) { group in
                             VStack(alignment: .leading, spacing: 2) {
                                 SourcePageLabel(title: group.pageTitle) {
@@ -180,6 +180,7 @@ private struct UnlinkedSectionToggle: View {
     @Binding var isExpanded: Bool
     let action: () -> Void
     @State private var isHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button(action: action) {
@@ -191,7 +192,7 @@ private struct UnlinkedSectionToggle: View {
                     Text("\(count)")
                         .font(Typography.ui(TypeScale.meta))
                         .foregroundColor(Theme.textTertiary)
-                        .contentTransition(.numericText())
+                        .contentTransition(reduceMotion ? .identity : .numericText())
                 }
                 ChevronIcon(expanded: isExpanded)
                     .foregroundColor(Theme.textTertiary)

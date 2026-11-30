@@ -5,6 +5,7 @@ struct FindBar: View {
     let controller: OutlinerController
     @ObservedObject var find: FindState
     @FocusState private var isFieldFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 8) {
@@ -19,7 +20,7 @@ struct FindBar: View {
             .font(Typography.ui(TypeScale.ui))
             .foregroundColor(Theme.textPrimary)
             .focused($isFieldFocused)
-            .frame(width: 180)
+            .frame(minWidth: 100, idealWidth: 180, maxWidth: 180)
             .onAppear { isFieldFocused = true }
 
             if !find.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -27,7 +28,7 @@ struct FindBar: View {
                     .font(Typography.ui(TypeScale.meta))
                     .foregroundColor(find.matches.isEmpty ? Theme.danger : Theme.textTertiary)
                     .monospacedDigit()
-                    .contentTransition(.numericText())
+                    .contentTransition(reduceMotion ? .identity : .numericText())
                     .animation(Motion.fast, value: find.activeIndex)
             }
 
@@ -100,6 +101,7 @@ private struct FindNavButton: View {
         .animation(Motion.hover, value: isHovered)
         .onHover { isHovered = $0 }
         .help(direction == .up ? "Previous match (⇧↵)" : "Next match (↵)")
+        .accessibilityLabel(direction == .up ? "Previous match" : "Next match")
     }
 }
 
@@ -128,5 +130,6 @@ private struct FindCloseButton: View {
         .animation(Motion.hover, value: isHovered)
         .onHover { isHovered = $0 }
         .help("Close find (Esc)")
+        .accessibilityLabel("Close find")
     }
 }

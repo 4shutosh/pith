@@ -537,6 +537,8 @@ private struct ShortcutRow: View {
         .cursor(.pointingHand)
         .animation(Motion.hover, value: isHovered)
         .onHover { isHovered = $0 }
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint("Activate to record a new shortcut")
     }
 }
 
@@ -548,11 +550,32 @@ private struct ConflictBanner: View {
     let onCancel: () -> Void
 
     var body: some View {
-        HStack(spacing: 12) {
-            Text("\(combo.displayString) is already assigned to \(conflicts.map(\.title).joined(separator: ", ")).")
-                .font(Typography.ui(TypeScale.ui))
-                .foregroundColor(Theme.textPrimary)
-            Spacer(minLength: 0)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                message
+                Spacer(minLength: 0)
+                actions
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                message
+                actions
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(Theme.elevated)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.accent.opacity(0.6), lineWidth: 1))
+    }
+
+    private var message: some View {
+        Text("\(combo.displayString) is already assigned to \(conflicts.map(\.title).joined(separator: ", ")).")
+            .font(Typography.ui(TypeScale.ui))
+            .foregroundColor(Theme.textPrimary)
+    }
+
+    private var actions: some View {
+        HStack(spacing: 8) {
             Button("Cancel", action: onCancel)
                 .buttonStyle(.plain)
                 .font(Typography.ui(TypeScale.meta, .medium))
@@ -571,11 +594,6 @@ private struct ConflictBanner: View {
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.accent, lineWidth: 1))
                 .cursor(.pointingHand)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(Theme.elevated)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.accent.opacity(0.6), lineWidth: 1))
     }
 }
 

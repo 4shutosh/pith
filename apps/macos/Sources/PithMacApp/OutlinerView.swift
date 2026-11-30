@@ -142,7 +142,7 @@ struct OutlinerView: View {
                 EmptyView()
             } else if let subtitle {
                 Text(subtitle)
-                    .font(Typography.ui(13))
+                    .font(Typography.ui(TypeScale.ui))
                     .foregroundColor(Theme.textTertiary)
                     .padding(.top, 6)
                     .padding(.bottom, 28)
@@ -151,10 +151,25 @@ struct OutlinerView: View {
             }
 
             if let error = controller.errorMessage {
-                Text(error)
-                    .font(Typography.ui(12))
-                    .foregroundColor(Theme.danger)
-                    .padding(.bottom, 10)
+                HStack(spacing: 8) {
+                    Text(error)
+                        .font(Typography.ui(TypeScale.meta))
+                        .foregroundColor(Theme.danger)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button {
+                        controller.errorMessage = nil
+                    } label: {
+                        ClearIcon()
+                            .foregroundColor(Theme.danger)
+                            .frame(width: 18, height: 18)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .cursor(.pointingHand)
+                    .help("Dismiss error")
+                    .accessibilityLabel("Dismiss error")
+                }
+                .padding(.bottom, 10)
             }
 
             if controller.isJournalStream {
@@ -168,7 +183,7 @@ struct OutlinerView: View {
                             controller.loadEarlierRows()
                         } label: {
                             Text("Load earlier (\(controller.rowsAbove) above)")
-                                .font(Typography.ui(12, .medium))
+                                .font(Typography.ui(TypeScale.meta, .medium))
                                 .foregroundColor(Theme.textTertiary)
                                 .padding(.vertical, 12)
                                 .padding(.leading, 40)
@@ -185,7 +200,7 @@ struct OutlinerView: View {
                             controller.loadMoreRows()
                         } label: {
                             Text("Load more (\(controller.rowsBelow) remaining)")
-                                .font(Typography.ui(12, .medium))
+                                .font(Typography.ui(TypeScale.meta, .medium))
                                 .foregroundColor(Theme.textTertiary)
                                 .padding(.vertical, 12)
                                 .padding(.leading, 40)
@@ -222,7 +237,7 @@ struct OutlinerView: View {
             HStack(spacing: OutlineRow.textGap) {
                 Circle().fill(Theme.bullet).frame(width: 5, height: 5).frame(width: OutlineRow.markerWidth)
                 Text("Start writing…")
-                    .font(Typography.ui(15))
+                    .font(Typography.ui(TypeScale.block))
                     .foregroundColor(Theme.textTertiary)
                 Spacer()
             }
@@ -234,7 +249,8 @@ struct OutlinerView: View {
     }
 
     private var selectionBands: [String: SelectionBandEdge] {
-        SelectionBands.edges(rowIds: controller.rows.map(\.id), selected: controller.selectedBlockIds)
+        guard !controller.selectedBlockIds.isEmpty else { return [:] }
+        return SelectionBands.edges(rowIds: controller.rows.map(\.id), selected: controller.selectedBlockIds)
     }
 
     private var journalStream: some View {
@@ -255,7 +271,7 @@ struct OutlinerView: View {
             }
             if controller.hasOlderJournals {
                 Text("Loading earlier days…")
-                    .font(Typography.ui(12))
+                    .font(Typography.ui(TypeScale.meta))
                     .foregroundColor(Theme.textTertiary)
                     .padding(.top, 40)
                     .padding(.leading, 40)
@@ -276,6 +292,10 @@ struct OutlinerView: View {
             completion: isFocused ? controller.completion : nil,
             findMatches: find.matches(in: row.id),
             activeFindOrdinal: find.activeOrdinal(in: row.id),
+            accent: settings.accent,
+            showLinkBrackets: settings.showLinkBrackets,
+            taskMarkStyle: settings.taskMarkStyle,
+            compactIndent: contentWidth < 460,
             controller: controller
         )
         .equatable()
@@ -310,6 +330,8 @@ struct OutlinerView: View {
                     .font(Typography.ui(28, .semibold))
                     .tracking(-0.4)
                     .foregroundColor(Theme.textStrong)
+                    .accessibilityAddTraits(.isHeader)
+                    .help(controller.isShowingJournal ? "" : "Double-click to rename")
                     .onTapGesture(count: 2) {
                         controller.beginTitleEdit()
                     }
@@ -341,6 +363,10 @@ private struct OutlineRow: View, Equatable {
     let completion: CompletionState?
     let findMatches: [FfiPageMatch]
     let activeFindOrdinal: Int?
+    let accent: AccentPalette
+    let showLinkBrackets: Bool
+    let taskMarkStyle: TaskMarkStyle
+    let compactIndent: Bool
     let controller: OutlinerController
 
     static func == (lhs: OutlineRow, rhs: OutlineRow) -> Bool {
@@ -352,12 +378,17 @@ private struct OutlineRow: View, Equatable {
             && lhs.completion == rhs.completion
             && lhs.findMatches == rhs.findMatches
             && lhs.activeFindOrdinal == rhs.activeFindOrdinal
+            && lhs.accent == rhs.accent
+            && lhs.showLinkBrackets == rhs.showLinkBrackets
+            && lhs.taskMarkStyle == rhs.taskMarkStyle
+            && lhs.compactIndent == rhs.compactIndent
             && lhs.controller === rhs.controller
     }
-    @ObservedObject private var settings = AppSettings.shared
     @State private var isHovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static let indent: CGFloat = 24
+    static let compactIndentStep: CGFloat = 16
     static let disclosureWidth: CGFloat = 14
     static let markerWidth: CGFloat = 18
     static let textGap: CGFloat = 8
@@ -365,8 +396,16 @@ private struct OutlineRow: View, Equatable {
     private static let guideX: CGFloat = 22.5
     private static let rowPadding: CGFloat = 4
 
+    private var effectiveIndent: CGFloat {
+        compactIndent ? Self.compactIndentStep : Self.indent
+    }
+
+    private var visualDepth: UInt32 {
+        compactIndent ? min(row.depth, 5) : row.depth
+    }
+
     var body: some View {
-        let presentation = BlockPresentation.runs(row.display, showLinkBrackets: settings.showLinkBrackets)
+        let presentation = BlockPresentation.runs(row.display, showLinkBrackets: showLinkBrackets)
 
         HStack(alignment: .top, spacing: 0) {
             disclosure
@@ -385,7 +424,7 @@ private struct OutlineRow: View, Equatable {
                     .padding(.leading, 8)
             }
         }
-        .padding(.leading, CGFloat(row.depth) * Self.indent)
+        .padding(.leading, CGFloat(visualDepth) * effectiveIndent)
         .padding(.top, topPadding)
         .padding(.bottom, Self.rowPadding)
         .background {
@@ -402,6 +441,27 @@ private struct OutlineRow: View, Equatable {
         .background(alignment: .topLeading) { guides }
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
+        .contextMenu {
+            Button("Zoom In") { controller.zoom(into: row.id) }
+            if row.hasChildren {
+                Button(row.collapsed ? "Expand Children" : "Collapse Children") {
+                    controller.toggleCollapse(row.id)
+                }
+            }
+            Divider()
+            if presentation.status != nil {
+                Button("Toggle Done") { controller.toggleTaskDone(row.id) }
+                Button("Task Tags…") { controller.openTagPicker(for: row.id) }
+            }
+            Button("Copy Block Reference") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString("((\(row.id)))", forType: .string)
+            }
+            Button("Copy Text") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(presentation.runs.map(\.source).joined(), forType: .string)
+            }
+        }
     }
 
     private var markerHeight: CGFloat {
@@ -444,7 +504,7 @@ private struct OutlineRow: View, Equatable {
                     let editor = BlockTextView(
                         blockId: row.id,
                         isEditing: isFocused,
-                        accent: settings.accent,
+                        accent: accent,
                         display: BlockStyle.display(
                             presentation.runs,
                             closed: presentation.status?.isClosed ?? false,
@@ -528,7 +588,7 @@ private struct OutlineRow: View, Equatable {
                     .fill(Theme.guide)
                     .frame(width: 1)
                     .frame(maxHeight: .infinity)
-                    .offset(x: CGFloat(level) * Self.indent + Self.guideX)
+                    .offset(x: CGFloat(level) * effectiveIndent + Self.guideX)
             }
             if row.hasChildren && !row.collapsed {
                 Rectangle()
@@ -536,7 +596,7 @@ private struct OutlineRow: View, Equatable {
                     .frame(width: 1)
                     .frame(maxHeight: .infinity)
                     .padding(.top, Self.rowPadding + BlockStyle.lineHeight / 2 + 7)
-                    .offset(x: CGFloat(row.depth) * Self.indent + Self.guideX)
+                    .offset(x: CGFloat(visualDepth) * effectiveIndent + Self.guideX)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -569,7 +629,7 @@ private struct OutlineRow: View, Equatable {
             TaskStatusButton(
                 status: status,
                 progress: TaskProgress.fraction(status, rollup: row.taskRollup),
-                style: settings.taskMarkStyle,
+                style: taskMarkStyle,
                 height: BlockStyle.lineHeight,
                 onOpenMenu: { controller.openStatusMenu(StatusMenuRequest(blockId: row.id, current: status, anchor: $0)) },
                 onToggleDone: { controller.toggleTaskDone(row.id) }
@@ -582,7 +642,7 @@ private struct OutlineRow: View, Equatable {
                     Circle()
                         .fill(Theme.bullet.opacity(row.hasChildren && row.collapsed ? 0.35 : (isHovered ? 0.18 : 0)))
                         .frame(width: 14, height: 14)
-                        .scaleEffect((row.hasChildren && row.collapsed) || isHovered ? 1 : 0.4)
+                        .scaleEffect(reduceMotion || (row.hasChildren && row.collapsed) || isHovered ? 1 : 0.4)
                     Circle()
                         .fill(isHovered ? Theme.textSecondary : Theme.bullet)
                         .frame(width: 5, height: 5)
@@ -603,11 +663,12 @@ struct StatusIcon: View {
     let status: TaskStatus
     var progress: Double = 0
     var style: TaskMarkStyle = .arc
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         TaskMark(status: status, progress: progress, style: style)
             .foregroundColor(Self.color(status))
-            .scaleEffect(status == .done ? 1.04 : 1.0)
+            .scaleEffect(!reduceMotion && status == .done ? 1.04 : 1.0)
             .animation(Motion.pop, value: status)
             .accessibilityLabel(label)
     }
@@ -673,6 +734,7 @@ private struct ZoomTrailView: View {
                     ChevronIcon(expanded: false)
                         .foregroundColor(Theme.bullet)
                         .frame(width: 14)
+                        .accessibilityHidden(true)
                 }
                 switch item {
                 case let .crumb(crumb):
@@ -689,10 +751,11 @@ private struct ZoomTrailView: View {
                     .menuIndicator(.hidden)
                     .fixedSize()
                     .foregroundColor(Theme.textTertiary)
+                    .accessibilityLabel("More parent blocks")
                 }
             }
         }
-        .font(Typography.ui(13))
+        .font(Typography.ui(TypeScale.ui))
         .padding(.leading, -6)
     }
 }
@@ -708,7 +771,6 @@ private struct TrailButton: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: 180, alignment: .leading)
-                .fixedSize(horizontal: true, vertical: false)
                 .foregroundColor(isHovered ? Theme.textPrimary : Theme.textTertiary)
                 .padding(.horizontal, 6)
                 .frame(height: 24)
@@ -735,7 +797,7 @@ private struct JournalHeading: View {
                 .padding(.bottom, 40)
             Button(action: action) {
                 Text(title)
-                    .font(Typography.ui(22, .semibold))
+                    .font(Typography.ui(TypeScale.sectionTitle, .semibold))
                     .tracking(-0.3)
                     .foregroundColor(isHovered ? Theme.textStrong : Theme.textPrimary)
                     .contentShape(Rectangle())
@@ -744,6 +806,7 @@ private struct JournalHeading: View {
             .cursor(.pointingHand)
             .onHover { isHovered = $0 }
             .help("Open \(title)")
+            .accessibilityAddTraits(.isHeader)
             .padding(.bottom, 16)
         }
         .padding(.top, 40)

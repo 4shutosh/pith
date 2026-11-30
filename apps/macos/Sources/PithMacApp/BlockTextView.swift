@@ -247,6 +247,7 @@ final class PithTextView: NSTextView {
             let popover = NSPopover()
             popover.behavior = .transient
             popover.animates = false
+            popover.appearance = self.effectiveAppearance
             popover.contentViewController = NSHostingController(rootView: HoverPreviewView(preview: preview))
             popover.show(relativeTo: anchorRect, of: self, preferredEdge: .maxY)
             self.previewPopover = popover
@@ -395,6 +396,51 @@ final class PithTextView: NSTextView {
         let index = layout.characterIndexForGlyph(at: glyph)
         guard index < storage.length else { return nil }
         return storage.attribute(key, at: index, effectiveRange: nil)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        insertionPointColor = Theme.nsCaret
+        previewPopover?.appearance = effectiveAppearance
+        needsDisplay = true
+    }
+
+    override func accessibilityRole() -> NSAccessibility.Role? {
+        isEditable ? .textArea : .staticText
+    }
+
+    override func accessibilityValue() -> String? {
+        string
+    }
+
+    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+        var actions: [NSAccessibilityCustomAction] = []
+        if !isEditable {
+            actions.append(NSAccessibilityCustomAction(name: "Edit block") { [weak self] in
+                guard let self else { return false }
+                self.onActivate?(TextOffsets.length(self.string))
+                return true
+            })
+        }
+        if let storage = textStorage, storage.length > 0 {
+            let full = NSRange(location: 0, length: storage.length)
+            storage.enumerateAttribute(.pithPageId, in: full) { value, range, _ in
+                guard let pageId = value as? String else { return }
+                let label = (storage.string as NSString).substring(with: range)
+                actions.append(NSAccessibilityCustomAction(name: "Open page \(label)") { [weak self] in
+                    self?.onOpenPage?(pageId)
+                    return true
+                })
+            }
+            storage.enumerateAttribute(.pithExternalURL, in: full) { value, _, _ in
+                guard let raw = value as? String, let url = URL(string: raw) else { return }
+                actions.append(NSAccessibilityCustomAction(name: "Open link \(raw)") {
+                    NSWorkspace.shared.open(url)
+                    return true
+                })
+            }
+        }
+        return actions.isEmpty ? nil : actions
     }
 }
 

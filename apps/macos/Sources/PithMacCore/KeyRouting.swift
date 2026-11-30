@@ -110,6 +110,7 @@ public final class KeyRouter: ObservableObject {
 
     private var entries: [Entry] = []
     private var monitor: Any?
+    public weak var targetWindow: NSWindow?
 
     public init() {}
 
@@ -161,6 +162,9 @@ public final class KeyRouter: ObservableObject {
         guard monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, event.isAimedAtMainContent else { return event }
+            if let targetWindow, event.window !== targetWindow {
+                return event
+            }
             let textView = event.window?.firstResponder as? NSTextView
             let stroke = KeyStroke(
                 event: event,

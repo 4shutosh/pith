@@ -64,12 +64,12 @@ final class AppearanceTests: XCTestCase {
         let storage = NSTextStorage(string: "Read [[Pith]] #core")
         BlockStyle.applyHighlights(to: storage, highlights: highlight(text: storage.string))
         let color = { (index: Int) in storage.attribute(.foregroundColor, at: index, effectiveRange: nil) as? NSColor }
-        XCTAssertEqual(hex(color(5), in: .darkAqua), 0x5A554E)
+        XCTAssertEqual(hex(color(5), in: .darkAqua), 0x6B665D)
         XCTAssertEqual(hex(color(7), in: .darkAqua), 0xE0A463)
         XCTAssertEqual(hex(color(0), in: .darkAqua), 0xDDD9D0)
         XCTAssertEqual(hex(color(14), in: .darkAqua), 0x84B59F)
-        XCTAssertEqual(hex(color(5), in: .aqua), 0xB3ADA3)
-        XCTAssertEqual(hex(color(7), in: .aqua), 0xA35F17)
+        XCTAssertEqual(hex(color(5), in: .aqua), 0x8F897F)
+        XCTAssertEqual(hex(color(7), in: .aqua), 0x8E4E0F)
         XCTAssertEqual(hex(color(0), in: .aqua), 0x2A2723)
         XCTAssertEqual(hex(color(14), in: .aqua), 0x3C7A5E)
     }
@@ -79,7 +79,7 @@ final class AppearanceTests: XCTestCase {
         XCTAssertEqual(hex(Theme.nsCanvas, in: .aqua), 0xFBFAF7)
         XCTAssertEqual(hex(Theme.nsTextStrong, in: .darkAqua), 0xF2EFE9)
         XCTAssertEqual(hex(Theme.nsTextStrong, in: .aqua), 0x1B1916)
-        XCTAssertEqual(hex(Theme.nsCaret, in: .aqua), 0xA8641C)
+        XCTAssertEqual(hex(Theme.nsCaret, in: .aqua), 0x955312)
     }
 
     func testThemeModesMapToAppearancesAndToggleFromTheCurrentLook() {

@@ -11,6 +11,7 @@ struct ActionPerformer {
     let sidebarPeek: Binding<Bool>
     let themeMode: Binding<ThemeMode>
     let showSearch: Binding<Bool>
+    var onDismissPalette: (() -> Void)? = nil
 
     func perform(_ action: AppAction) {
         switch action {
@@ -65,7 +66,7 @@ struct ActionPerformer {
         if let sqliteType = UTType(filenameExtension: "sqlite") {
             panel.allowedContentTypes = [sqliteType]
         }
-        if panel.runModal() == .OK, let url = panel.url {
+        present(panel) { url in
             controller.startLogseqImport(sourcePath: url.path)
         }
     }
@@ -78,14 +79,29 @@ struct ActionPerformer {
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
-        if panel.runModal() == .OK, let url = panel.url {
+        present(panel) { url in
             controller.startMarkdownExport(outDir: url.path)
+        }
+    }
+
+    private func present(_ panel: NSOpenPanel, onSelect: @escaping (URL) -> Void) {
+        if let window = NSApp.keyWindow ?? NSApp.mainWindow {
+            panel.beginSheetModal(for: window) { response in
+                guard response == .OK, let url = panel.url else { return }
+                Task { @MainActor in onSelect(url) }
+            }
+        } else if panel.runModal() == .OK, let url = panel.url {
+            onSelect(url)
         }
     }
 
     private func openPalette(_ scope: PaletteScope) {
         if showSearch.wrappedValue && controller.search.scope == scope {
-            withAnimation(Motion.fast) { showSearch.wrappedValue = false }
+            if let onDismissPalette {
+                onDismissPalette()
+            } else {
+                withAnimation(Motion.fast) { showSearch.wrappedValue = false }
+            }
             return
         }
         controller.search.scope = scope

@@ -38,7 +38,7 @@ struct PageListView: View {
         directory.selectedTab
     }
 
-    private let relative: RelativeDateTimeFormatter = {
+    private static let relative: RelativeDateTimeFormatter = {
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .abbreviated
         return formatter
@@ -149,6 +149,7 @@ struct PageListView: View {
                                     let isRenaming = renamingPageId == summary.page.id
                                     PageDirectoryRow(
                                         summary: summary,
+                                        dateFormat: settings.dateFormat,
                                         updated: updatedLabel(summary.page),
                                         layout: layout,
                                         isHighlighted: index == highlightedIndex && !isRenaming,
@@ -337,16 +338,16 @@ struct PageListView: View {
 
     private var emptyState: some View {
         VStack(spacing: 6) {
-            Text("No matching pages")
-                .font(Typography.ui(13, .medium))
+            Text(tab == .favorites && trimmedQuery.isEmpty ? "No favorites yet" : "No matching pages")
+                .font(Typography.ui(TypeScale.ui, .medium))
                 .foregroundColor(Theme.textSecondary)
-            if tab == .favorites {
-                Text("Star a page to pin it to your favorites.")
-                    .font(Typography.ui(12))
+            if tab == .favorites && trimmedQuery.isEmpty {
+                Text("Star a page or press s on a highlighted row to pin it here.")
+                    .font(Typography.ui(TypeScale.meta))
                     .foregroundColor(Theme.textTertiary)
             } else if !trimmedQuery.isEmpty {
                 Text("Press Return to create “\(trimmedQuery)”.")
-                    .font(Typography.ui(12))
+                    .font(Typography.ui(TypeScale.meta))
                     .foregroundColor(Theme.textTertiary)
             }
         }
@@ -356,7 +357,7 @@ struct PageListView: View {
 
     private func updatedLabel(_ page: FfiPage) -> String {
         let date = Date(timeIntervalSince1970: TimeInterval(page.updatedAt) / 1000)
-        return relative.localizedString(for: date, relativeTo: Date())
+        return Self.relative.localizedString(for: date, relativeTo: Date())
     }
 
     private func openHighlightedOrCreate() {
@@ -430,6 +431,7 @@ struct PageListView: View {
 
 private struct PageDirectoryRow: View {
     let summary: FfiPageSummary
+    let dateFormat: JournalDateFormat
     let updated: String
     let layout: PageDirectoryLayout
     let isHighlighted: Bool
@@ -442,7 +444,6 @@ private struct PageDirectoryRow: View {
     let onCancelRename: () -> Void
     let onDelete: (() -> Void)?
     let onHover: (Bool) -> Void
-    @ObservedObject private var settings = AppSettings.shared
     @FocusState private var renameFocused: Bool
 
     private var page: FfiPage { summary.page }
@@ -469,7 +470,7 @@ private struct PageDirectoryRow: View {
                                 .foregroundColor(Theme.textTertiary)
                         }
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(PageDirectory.displayTitle(page, format: settings.dateFormat))
+                            Text(PageDirectory.displayTitle(page, format: dateFormat))
                                 .font(Typography.ui(TypeScale.listRow, isHighlighted ? .medium : .regular))
                                 .foregroundColor(
                                     summary.blockCount == 0
@@ -503,19 +504,21 @@ private struct PageDirectoryRow: View {
 
             if layout.showsCounts {
                 Text(summary.backlinkCount == 0 ? "–" : "\(summary.backlinkCount)")
-                    .font(Typography.ui(12).monospacedDigit())
-                    .foregroundColor(summary.backlinkCount > 0 ? Theme.accent : Theme.textTertiary.opacity(0.6))
+                    .font(Typography.ui(TypeScale.meta).monospacedDigit())
+                    .foregroundColor(summary.backlinkCount > 0 ? Theme.accent : Theme.textTertiary)
                     .frame(width: 54, alignment: .trailing)
+                    .accessibilityLabel("\(summary.backlinkCount) links")
 
                 Text(summary.blockCount == 0 ? "–" : "\(summary.blockCount)")
-                    .font(Typography.ui(12).monospacedDigit())
-                    .foregroundColor(summary.blockCount > 0 ? Theme.textSecondary : Theme.textTertiary.opacity(0.6))
+                    .font(Typography.ui(TypeScale.meta).monospacedDigit())
+                    .foregroundColor(summary.blockCount > 0 ? Theme.textSecondary : Theme.textTertiary)
                     .frame(width: 58, alignment: .trailing)
+                    .accessibilityLabel("\(summary.blockCount) blocks")
             }
 
             if layout.updatedInColumn {
                 Text(updated)
-                    .font(Typography.ui(12).monospacedDigit())
+                    .font(Typography.ui(TypeScale.meta).monospacedDigit())
                     .foregroundColor(Theme.textTertiary)
                     .frame(width: 72, alignment: .trailing)
             }
@@ -531,6 +534,7 @@ private struct PageDirectoryRow: View {
                 .cursor(.pointingHand)
                 .opacity(page.favorite || isHighlighted ? 1 : 0)
                 .help(page.favorite ? "Remove from Favorites" : "Add to Favorites")
+                .accessibilityLabel(page.favorite ? "Remove from Favorites" : "Add to Favorites")
 
             }
             .frame(width: 28, alignment: .trailing)
@@ -567,11 +571,11 @@ private struct CreateInlineRow: View {
                 PlusIcon()
                     .foregroundColor(Theme.accent)
                 Text("Create page “\(title)”")
-                    .font(Typography.ui(13, .medium))
+                    .font(Typography.ui(TypeScale.ui, .medium))
                     .foregroundColor(Theme.textStrong)
                 Spacer()
                 Text("↵")
-                    .font(Typography.ui(11))
+                    .font(Typography.ui(TypeScale.label))
                     .foregroundColor(Theme.textTertiary)
             }
             .padding(.horizontal, 10)

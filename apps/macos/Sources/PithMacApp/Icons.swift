@@ -130,12 +130,16 @@ struct TaskMark: View {
                 PauseBars()
                     .stroke(style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
             case .done:
-                Circle()
-                    .inset(by: 0.6)
-                    .fill()
-                CheckStroke()
-                    .trim(from: 0, to: checkDrawn)
-                    .stroke(Theme.canvas, style: StrokeStyle(lineWidth: 1.75, lineCap: .round, lineJoin: .round))
+                ZStack {
+                    Circle()
+                        .inset(by: 0.6)
+                        .fill()
+                    CheckStroke()
+                        .trim(from: 0, to: checkDrawn)
+                        .stroke(style: StrokeStyle(lineWidth: 1.75, lineCap: .round, lineJoin: .round))
+                        .blendMode(.destinationOut)
+                }
+                .compositingGroup()
             case .canceled:
                 Circle()
                     .inset(by: Self.ringInset)
@@ -467,7 +471,9 @@ struct SettingsIcon: View {
                 line.addLine(to: CGPoint(x: size.width - 1.5, y: y))
                 context.stroke(line, with: .foreground, style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
                 let knob = CGRect(x: knobX - 1.6, y: y - 1.6, width: 3.2, height: 3.2)
-                context.fill(Path(ellipseIn: knob), with: .color(Theme.sidebar))
+                context.blendMode = .destinationOut
+                context.fill(Path(ellipseIn: knob), with: .foreground)
+                context.blendMode = .normal
                 context.stroke(Path(ellipseIn: knob), with: .foreground, lineWidth: 1.2)
             }
         }
