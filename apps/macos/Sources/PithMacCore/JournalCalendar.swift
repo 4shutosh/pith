@@ -30,6 +30,12 @@ public struct JournalDay: Hashable, Comparable, Identifiable {
         self.init(year: year, month: month, day: day)
     }
 
+    fileprivate init(validYear year: Int, month: Int, day: Int) {
+        self.year = year
+        self.month = month
+        self.day = day
+    }
+
     fileprivate init(date: Date) {
         let parts = gregorian.dateComponents([.year, .month, .day], from: date)
         year = parts.year ?? 1970
@@ -64,6 +70,15 @@ public struct JournalDay: Hashable, Comparable, Identifiable {
         JournalDay(date: gregorian.date(byAdding: .month, value: months, to: date) ?? date)
     }
 
+    public var weekStart: JournalDay {
+        adding(days: -weekdayFromMonday)
+    }
+
+    public var week: [JournalDay] {
+        let start = weekStart
+        return (0..<7).map { start.adding(days: $0) }
+    }
+
     public func days(since other: JournalDay) -> Int {
         gregorian.dateComponents([.day], from: other.date, to: date).day ?? 0
     }
@@ -96,12 +111,23 @@ public struct JournalMonth: Hashable, Comparable, Identifiable {
     }
 
     public var first: JournalDay {
-        JournalDay(date: gregorian.date(from: DateComponents(year: year, month: month, day: 1)) ?? Date(timeIntervalSince1970: 0))
+        JournalDay(validYear: year, month: month, day: 1)
+    }
+
+    public var dayCount: Int {
+        switch month {
+        case 2: return isLeapYear ? 29 : 28
+        case 4, 6, 9, 11: return 30
+        default: return 31
+        }
+    }
+
+    private var isLeapYear: Bool {
+        (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
     }
 
     public var days: [JournalDay] {
-        let count = first.adding(months: 1).days(since: first)
-        return (0..<count).map { first.adding(days: $0) }
+        (1...dayCount).map { JournalDay(validYear: year, month: month, day: $0) }
     }
 
     public var leadingBlanks: Int {
@@ -118,6 +144,20 @@ public struct JournalMonth: Hashable, Comparable, Identifiable {
         JournalMonth(year: year, month: month + months)
     }
 
+    public func day(at point: CGPoint, column: CGFloat, row: CGFloat, gap: CGFloat) -> JournalDay? {
+        guard point.x >= 0, point.y >= 0, column > 0, row > 0 else { return nil }
+        let columnStride = column + gap
+        let rowStride = row + gap
+        let columnIndex = Int(point.x / columnStride)
+        let rowIndex = Int(point.y / rowStride)
+        guard columnIndex < 7,
+              point.x - CGFloat(columnIndex) * columnStride < column,
+              point.y - CGFloat(rowIndex) * rowStride < row else { return nil }
+        let number = rowIndex * 7 + columnIndex - leadingBlanks + 1
+        guard (1...dayCount).contains(number) else { return nil }
+        return JournalDay(validYear: year, month: month, day: number)
+    }
+
     public static func < (lhs: JournalMonth, rhs: JournalMonth) -> Bool {
         (lhs.year, lhs.month) < (rhs.year, rhs.month)
     }
@@ -128,6 +168,7 @@ public struct JournalMonth: Hashable, Comparable, Identifiable {
 public struct JournalHistory: Equatable {
     public let days: [JournalDay: FfiJournalDay]
     public let earliest: JournalDay?
+    private let writtenByMonth: [JournalMonth: Set<Int>]
 
     public static let empty = JournalHistory([])
 
@@ -140,6 +181,11 @@ public struct JournalHistory: Equatable {
         }
         self.days = days
         earliest = days.keys.min()
+        writtenByMonth = Dictionary(grouping: days.keys, by: \.calendarMonth).mapValues { Set($0.map(\.day)) }
+    }
+
+    public func writtenDays(in month: JournalMonth) -> Set<Int> {
+        writtenByMonth[month] ?? []
     }
 
     public func isWritten(_ day: JournalDay) -> Bool {
@@ -168,6 +214,18 @@ public struct JournalHistory: Equatable {
 
     public func writtenDay(after day: JournalDay) -> JournalDay? {
         days.keys.filter { $0 > day }.min()
+    }
+
+    public func hasWrittenWeek(before day: JournalDay) -> Bool {
+        earliest.map { $0 < day.weekStart } ?? false
+    }
+
+    public func writtenWeek(from day: JournalDay, forward: Bool) -> JournalDay {
+        let start = day.weekStart
+        if forward {
+            return writtenDay(after: start.adding(days: 6)) ?? day.adding(days: 7)
+        }
+        return writtenDay(before: start) ?? day
     }
 }
 
@@ -219,21 +277,23 @@ public enum JournalRelative {
 
 public struct JournalCalendarLayout: Equatable {
     public static let sideCell: CGFloat = 34
-    public static let maximumCell: CGFloat = 48
+    public static let maximumCell: CGFloat = 36
     public static let gap: CGFloat = 4
     public static let previewMinimumWidth: CGFloat = 300
     public static let paneGap: CGFloat = 32
 
     public let showsSidePreview: Bool
+    public let column: CGFloat
     public let cell: CGFloat
 
     public init(width: CGFloat) {
         let sideGrid = Self.sideCell * 7 + Self.gap * 6
         showsSidePreview = width >= sideGrid + Self.paneGap + Self.previewMinimumWidth
-        cell = showsSidePreview ? Self.sideCell : max(0, min(Self.maximumCell, ((width - Self.gap * 6) / 7).rounded(.down)))
+        column = showsSidePreview ? Self.sideCell : max(0, ((width - Self.gap * 6) / 7).rounded(.down))
+        cell = min(column, Self.maximumCell)
     }
 
     public var gridWidth: CGFloat {
-        cell * 7 + Self.gap * 6
+        column * 7 + Self.gap * 6
     }
 }

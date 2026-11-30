@@ -14,6 +14,7 @@ struct PageListView: View {
     @State private var sort: PageDirectorySort = .updated
     @State private var query: String = ""
     @State private var highlightedIndex: Int?
+    @State private var keyboardScrollTarget: String?
     @State private var renamingPageId: String?
     @State private var renameDraft: String = ""
     @State private var journalHistory: JournalHistory = .empty
@@ -127,20 +128,42 @@ struct PageListView: View {
     }
 
     private var listBody: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            listHeader
+                .frame(width: contentWidth, alignment: .leading)
+                .padding(.leading, contentLeading)
+                .padding(.top, EditorLayout.contentTop)
+            listRows
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private var listHeader: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            toolbar
+                .padding(.top, 16)
+                .padding(.bottom, 12)
+            if layout.stacksHeader {
+                HStack(spacing: 8) {
+                    filterField
+                        .frame(maxWidth: .infinity)
+                    SortPicker(sort: $sort, compact: true)
+                }
+                .padding(.bottom, 12)
+            }
+            columnHeader
+            Rectangle()
+                .fill(Theme.divider)
+                .frame(height: 1)
+        }
+    }
+
+    private var listRows: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 HStack(spacing: 0) {
                     VStack(alignment: .leading, spacing: 0) {
-                        header
-                        toolbar
-                            .padding(.top, 16)
-                            .padding(.bottom, 12)
-
-                        columnHeader
-                        Rectangle()
-                            .fill(Theme.divider)
-                            .frame(height: 1)
-
                         if summaries.isEmpty && !offersCreate && directory.isLoaded {
                             emptyState
                         } else {
@@ -170,13 +193,10 @@ struct PageListView: View {
                                             ? { controller.requestDelete(summary.page.id) }
                                             : nil,
                                         onHover: { inside in
-                                            if inside {
-                                                highlightedIndex = index
-                                            } else if highlightedIndex == index {
-                                                highlightedIndex = nil
-                                            }
+                                            hoverChanged(pageId: summary.page.id, inside: inside)
                                         }
                                     )
+                                    .equatable()
                                     .id(summary.page.id)
                                 }
 
@@ -192,15 +212,14 @@ struct PageListView: View {
                     }
                     .frame(width: contentWidth, alignment: .leading)
                     .padding(.leading, contentLeading)
-                    .padding(.top, EditorLayout.contentTop)
                     .padding(.bottom, 100)
                     Spacer(minLength: 0)
                 }
             }
-            .onChange(of: highlightedIndex) { idx in
-                if let idx, summaries.indices.contains(idx) {
-                    proxy.scrollTo(summaries[idx].page.id)
-                }
+            .onChange(of: keyboardScrollTarget) { id in
+                guard let id else { return }
+                proxy.scrollTo(id)
+                keyboardScrollTarget = nil
             }
         }
     }
@@ -235,20 +254,11 @@ struct PageListView: View {
 
     @ViewBuilder
     private var header: some View {
-        if tab == .journals {
+        if tab == .journals || layout.stacksHeader {
             HStack(alignment: .center, spacing: 12) {
                 pageTitle
                 Spacer()
                 newButton
-            }
-        } else if layout.stacksHeader {
-            VStack(alignment: .leading, spacing: 14) {
-                pageTitle
-                HStack(spacing: 8) {
-                    filterField
-                        .frame(maxWidth: .infinity)
-                    newButton
-                }
             }
         } else {
             HStack(alignment: .center, spacing: 12) {
@@ -308,7 +318,7 @@ struct PageListView: View {
                     }
                 }
             }
-            if tab != .journals {
+            if tab != .journals && !layout.stacksHeader {
                 SortPicker(sort: $sort, compact: layout.compactSort)
             }
         }
@@ -399,15 +409,29 @@ struct PageListView: View {
         case (.escape, []) where highlightedIndex != nil:
             highlightedIndex = nil
         case (.up, []) where !list.isEmpty:
-            highlightedIndex = max(0, (highlightedIndex ?? list.count) - 1)
+            highlightByKeyboard(max(0, (highlightedIndex ?? list.count) - 1), in: list)
         case (.down, []) where !list.isEmpty:
-            highlightedIndex = min(list.count - 1, (highlightedIndex ?? -1) + 1)
+            highlightByKeyboard(min(list.count - 1, (highlightedIndex ?? -1) + 1), in: list)
         case (.returnKey, []) where !filterFocused:
             openHighlightedOrCreate()
         default:
             return handleRowKey(stroke, in: list)
         }
         return true
+    }
+
+    private func highlightByKeyboard(_ index: Int, in list: [FfiPageSummary]) {
+        highlightedIndex = index
+        keyboardScrollTarget = list[index].page.id
+    }
+
+    private func hoverChanged(pageId: String, inside: Bool) {
+        guard let index = summaries.firstIndex(where: { $0.page.id == pageId }) else { return }
+        if inside {
+            if highlightedIndex != index { highlightedIndex = index }
+        } else if highlightedIndex == index {
+            highlightedIndex = nil
+        }
     }
 
     private func handleRowKey(_ stroke: KeyStroke, in list: [FfiPageSummary]) -> Bool {
@@ -429,7 +453,7 @@ struct PageListView: View {
     }
 }
 
-private struct PageDirectoryRow: View {
+private struct PageDirectoryRow: View, Equatable {
     let summary: FfiPageSummary
     let dateFormat: JournalDateFormat
     let updated: String
@@ -445,6 +469,15 @@ private struct PageDirectoryRow: View {
     let onDelete: (() -> Void)?
     let onHover: (Bool) -> Void
     @FocusState private var renameFocused: Bool
+
+    static func == (lhs: PageDirectoryRow, rhs: PageDirectoryRow) -> Bool {
+        lhs.summary == rhs.summary
+            && lhs.dateFormat == rhs.dateFormat
+            && lhs.updated == rhs.updated
+            && lhs.layout == rhs.layout
+            && lhs.isHighlighted == rhs.isHighlighted
+            && lhs.isRenaming == rhs.isRenaming
+    }
 
     private var page: FfiPage { summary.page }
 

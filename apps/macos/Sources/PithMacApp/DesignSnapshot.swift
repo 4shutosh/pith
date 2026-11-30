@@ -44,6 +44,8 @@ enum DesignSnapshot {
             controller.showAllPages()
             controller.directory.selectedTab = .pages
             await capture(window, directory, "\(mode.rawValue)-5-all-pages")
+            scrollLongestToBottom(in: window)
+            await capture(window, directory, "\(mode.rawValue)-5-all-pages-scrolled")
 
             controller.directory.selectedTab = .journals
             for width in [1280, 520, 380] {
@@ -52,6 +54,9 @@ enum DesignSnapshot {
                 await capture(window, directory, "\(mode.rawValue)-12-calendar-\(width)")
                 controller.directory.journalCalendar = JournalDay(iso: "2026-11-26").map(JournalCalendarState.init(selected:))
                 await capture(window, directory, "\(mode.rawValue)-12-calendar-\(width)-written")
+                controller.directory.selectedTab = .pages
+                await capture(window, directory, "\(mode.rawValue)-12-calendar-\(width)-pages-tab")
+                controller.directory.selectedTab = .journals
             }
             controller.directory.journalCalendar = nil
             window.setContentSize(NSSize(width: 1280, height: 820))
