@@ -1,5 +1,5 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::io::Write;
+use std::io::{Read, Write};
 
 use chrono::{DateTime, Datelike};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
@@ -15,11 +15,12 @@ use crate::order;
 use crate::parser;
 use crate::store::{
     AppliedOp, ApplyMode, Store, apply_single_op_with_mode, ensure_not_ancestor, fetch_block,
-    fetch_page, verify_touched_invariants,
+    fetch_page, verify_invariants_conn, verify_touched_invariants,
 };
 use crate::types::{Origin, TxMeta};
 
 pub const SYNC_ENTRY_FORMAT: u32 = 1;
+pub const SNAPSHOT_FORMAT: u32 = 1;
 const CANONICAL_STATE_VERSION: u8 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1998,7 +1999,339 @@ fn write_bytes<W: Write>(writer: &mut W, bytes: &[u8]) -> Result<()> {
         .map_err(|e| Error::InvariantViolation(format!("canonical write failed: {e}")))
 }
 
+#[derive(Serialize, Deserialize)]
+struct SnapshotPage {
+    id: Id,
+    title: String,
+    journal_day: Option<i32>,
+    document_mode: bool,
+    favorite: bool,
+    tracked: bool,
+    default_tag: bool,
+    created_at: i64,
+    updated_at: i64,
+    created_by: String,
+    updated_by: String,
+    deleted_at: Option<i64>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SnapshotBlock {
+    id: Id,
+    page_id: Id,
+    parent_id: Option<Id>,
+    order_key: String,
+    content: String,
+    collapsed: bool,
+    created_at: i64,
+    updated_at: i64,
+    created_by: String,
+    updated_by: String,
+    deleted_at: Option<i64>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Snapshot {
+    format: u32,
+    graph_id: Id,
+    pulled_seq: i64,
+    head_hash: [u8; 32],
+    pages: Vec<SnapshotPage>,
+    blocks: Vec<SnapshotBlock>,
+}
+
+struct ReadTxGuard<'a> {
+    conn: &'a Connection,
+    active: bool,
+}
+
+impl<'a> ReadTxGuard<'a> {
+    fn begin(conn: &'a Connection) -> Result<Self> {
+        conn.execute_batch("BEGIN DEFERRED")?;
+        Ok(Self { conn, active: true })
+    }
+
+    fn finish(mut self) -> Result<()> {
+        self.active = false;
+        self.conn.execute_batch("COMMIT")?;
+        Ok(())
+    }
+}
+
+impl Drop for ReadTxGuard<'_> {
+    fn drop(&mut self) {
+        if self.active {
+            let _ = self.conn.execute_batch("ROLLBACK");
+        }
+    }
+}
+
 impl Store {
+    pub fn set_snapshot_seq(&mut self, seq: i64) -> Result<()> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if read_sync_state(&tx)?.is_none() {
+            return Err(Error::SyncNotEnabled);
+        }
+        tx.execute(
+            "UPDATE sync_state SET snapshot_seq = MAX(snapshot_seq, ?1)",
+            params![seq],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn write_snapshot<W: Write>(&self, writer: &mut W) -> Result<()> {
+        let guard = ReadTxGuard::begin(&self.conn)?;
+        let state = read_sync_state(&self.conn)?.ok_or(Error::SyncNotEnabled)?;
+        if has_pending_in_conn(&self.conn, &state)? {
+            return Err(Error::SyncPendingEntries);
+        }
+
+        let mut pages = Vec::new();
+        {
+            let mut stmt = self.conn.prepare(
+                "SELECT id, title, journal_day, document_mode, favorite, tracked, default_tag,
+                        created_at, updated_at, created_by, updated_by, deleted_at
+                 FROM pages
+                 ORDER BY id ASC",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, Vec<u8>>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<i32>>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, i64>(4)?,
+                    r.get::<_, i64>(5)?,
+                    r.get::<_, i64>(6)?,
+                    r.get::<_, i64>(7)?,
+                    r.get::<_, i64>(8)?,
+                    r.get::<_, String>(9)?,
+                    r.get::<_, String>(10)?,
+                    r.get::<_, Option<i64>>(11)?,
+                ))
+            })?;
+            for row in rows {
+                let (
+                    id_b,
+                    title,
+                    journal_day,
+                    doc_mode,
+                    favorite,
+                    tracked,
+                    default_tag,
+                    created_at,
+                    updated_at,
+                    created_by,
+                    updated_by,
+                    deleted_at,
+                ) = row?;
+                let id = Id::from_slice(&id_b)
+                    .ok_or_else(|| Error::InvariantViolation("invalid page id".to_string()))?;
+                pages.push(SnapshotPage {
+                    id,
+                    title,
+                    journal_day,
+                    document_mode: doc_mode != 0,
+                    favorite: favorite != 0,
+                    tracked: tracked != 0,
+                    default_tag: default_tag != 0,
+                    created_at,
+                    updated_at,
+                    created_by,
+                    updated_by,
+                    deleted_at,
+                });
+            }
+        }
+
+        let mut blocks = Vec::new();
+        {
+            let mut stmt = self.conn.prepare(
+                "SELECT id, page_id, parent_id, order_key, content, collapsed,
+                        created_at, updated_at, created_by, updated_by, deleted_at
+                 FROM blocks
+                 ORDER BY id ASC",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, Vec<u8>>(0)?,
+                    r.get::<_, Vec<u8>>(1)?,
+                    r.get::<_, Option<Vec<u8>>>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, i64>(5)?,
+                    r.get::<_, i64>(6)?,
+                    r.get::<_, i64>(7)?,
+                    r.get::<_, String>(8)?,
+                    r.get::<_, String>(9)?,
+                    r.get::<_, Option<i64>>(10)?,
+                ))
+            })?;
+            for row in rows {
+                let (
+                    id_b,
+                    page_b,
+                    parent_b,
+                    order_key,
+                    content,
+                    collapsed,
+                    created_at,
+                    updated_at,
+                    created_by,
+                    updated_by,
+                    deleted_at,
+                ) = row?;
+                let id = Id::from_slice(&id_b)
+                    .ok_or_else(|| Error::InvariantViolation("invalid block id".to_string()))?;
+                let page_id = Id::from_slice(&page_b)
+                    .ok_or_else(|| Error::InvariantViolation("invalid page id".to_string()))?;
+                let parent_id = parent_b
+                    .map(|b| {
+                        Id::from_slice(&b).ok_or_else(|| {
+                            Error::InvariantViolation("invalid parent id".to_string())
+                        })
+                    })
+                    .transpose()?;
+                blocks.push(SnapshotBlock {
+                    id,
+                    page_id,
+                    parent_id,
+                    order_key,
+                    content,
+                    collapsed: collapsed != 0,
+                    created_at,
+                    updated_at,
+                    created_by,
+                    updated_by,
+                    deleted_at,
+                });
+            }
+        }
+
+        guard.finish()?;
+
+        let snapshot = Snapshot {
+            format: SNAPSHOT_FORMAT,
+            graph_id: state.graph_id,
+            pulled_seq: state.pulled_seq,
+            head_hash: state.head_hash,
+            pages,
+            blocks,
+        };
+        serde_json::to_writer(writer, &snapshot)?;
+        Ok(())
+    }
+
+    pub fn load_snapshot<R: Read>(&mut self, reader: R, device_id: Id) -> Result<SyncState> {
+        let value: Value = serde_json::from_reader(reader)?;
+        let format = value
+            .get("format")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| Error::InvariantViolation("snapshot missing format".to_string()))?;
+        let format_u32 = u32::try_from(format).unwrap_or(u32::MAX);
+        if format_u32 > SNAPSHOT_FORMAT {
+            return Err(Error::SyncFormatTooNew(format_u32));
+        }
+        let snapshot: Snapshot = serde_json::from_value(value)?;
+
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for table in ["pages", "blocks", "txns", "view_log", "sync_state"] {
+            let count: i64 =
+                tx.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))?;
+            if count != 0 {
+                return Err(Error::SyncStoreNotEmpty);
+            }
+        }
+
+        {
+            let mut stmt = tx.prepare(
+                "INSERT INTO pages (
+                    id, id_rev, title, title_lower, journal_day, document_mode,
+                    created_at, updated_at, created_by, updated_by, deleted_at, version,
+                    favorite, tracked, default_tag
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 1, ?12, ?13, ?14)",
+            )?;
+            for page in &snapshot.pages {
+                stmt.execute(params![
+                    page.id.as_bytes().as_slice(),
+                    page.id.reversed_hex(),
+                    page.title,
+                    page.title.to_lowercase(),
+                    page.journal_day,
+                    i64::from(page.document_mode),
+                    page.created_at,
+                    page.updated_at,
+                    page.created_by,
+                    page.updated_by,
+                    page.deleted_at,
+                    i64::from(page.favorite),
+                    i64::from(page.tracked),
+                    i64::from(page.default_tag),
+                ])?;
+            }
+        }
+
+        {
+            let mut stmt = tx.prepare(
+                "INSERT INTO blocks (
+                    id, id_rev, page_id, parent_id, order_key, content, collapsed,
+                    created_at, updated_at, created_by, updated_by, deleted_at, version
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 1)",
+            )?;
+            for block in &snapshot.blocks {
+                stmt.execute(params![
+                    block.id.as_bytes().as_slice(),
+                    block.id.reversed_hex(),
+                    block.page_id.as_bytes().as_slice(),
+                    block.parent_id.map(|p| p.as_bytes().to_vec()),
+                    block.order_key,
+                    block.content,
+                    i64::from(block.collapsed),
+                    block.created_at,
+                    block.updated_at,
+                    block.created_by,
+                    block.updated_by,
+                    block.deleted_at,
+                ])?;
+            }
+        }
+
+        tx.execute(
+            "INSERT INTO sync_state (
+                graph_id, device_id, pulled_seq, head_hash, snapshot_seq,
+                txn_floor, view_floor, rebase_epoch
+             ) VALUES (?1, ?2, ?3, ?4, ?5, 0, 0, 0)",
+            params![
+                snapshot.graph_id.as_bytes().as_slice(),
+                device_id.as_bytes().as_slice(),
+                snapshot.pulled_seq,
+                snapshot.head_hash.as_slice(),
+                snapshot.pulled_seq,
+            ],
+        )?;
+
+        derive::rebuild_all_in_tx(&tx)?;
+        verify_invariants_conn(&tx)?;
+        derive::verify_derived_invariants(&tx)?;
+        tx.commit()?;
+
+        Ok(SyncState {
+            graph_id: snapshot.graph_id,
+            device_id,
+            pulled_seq: snapshot.pulled_seq,
+            head_hash: snapshot.head_hash,
+            snapshot_seq: snapshot.pulled_seq,
+            txn_floor: 0,
+            view_floor: 0,
+            rebase_epoch: 0,
+        })
+    }
+
     pub fn sync_state(&self) -> Result<Option<SyncState>> {
         read_sync_state(&self.conn)
     }

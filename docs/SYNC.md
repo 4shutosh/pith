@@ -344,7 +344,7 @@ cycle(store, transport, key):
 - [x] **T4 — Canonical state and simulation.** `write_canonical_state`; a seeded simulation in `crates/core/tests` with 3 replicas and an in-test log: random ops from every kind including view ops, random partitions, random interleaving of pull and push, typing bursts on one block.
   *Done when:* 1,000 seeds pass with all replicas' canonical bytes equal after a final full sync, `check_invariants` clean on each, and no `apply_remote` call returning an error; a failing seed prints itself for replay; deliberately breaking one rebase rule makes the simulation fail.
 
-- [ ] **T5 — Snapshot.** `write_snapshot`, `load_snapshot`.
+- [x] **T5 — Snapshot.** `write_snapshot`, `load_snapshot`.
   *Done when:* a fixture graph with tombstones, refs, tasks and flags is snapshotted and loaded into an empty store, and search, backlinks and task lists return hand-written expected results; canonical bytes match the source; `write_snapshot` with a pending txn returns a typed error; loading into a non-empty store returns a typed error; a `restore_block` entry for a block tombstoned before the snapshot applies after loading.
 
 ### Transport and server

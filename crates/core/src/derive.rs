@@ -435,6 +435,12 @@ fn sync_single_block(
 
 pub fn rebuild_all(conn: &mut Connection) -> Result<()> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    rebuild_all_in_tx(&tx)?;
+    tx.commit()?;
+    Ok(())
+}
+
+pub(crate) fn rebuild_all_in_tx(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(
         "DELETE FROM refs; DELETE FROM props; DELETE FROM tasks;
          DELETE FROM blocks_fts; DELETE FROM pages_fts;",
@@ -483,10 +489,9 @@ pub fn rebuild_all(conn: &mut Connection) -> Result<()> {
     };
 
     for (seq, block_id, content) in blocks {
-        write_derived(&tx, seq, block_id, &content, &mut title_cache)?;
+        write_derived(tx, seq, block_id, &content, &mut title_cache)?;
     }
 
-    tx.commit()?;
     Ok(())
 }
 
