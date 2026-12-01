@@ -32,7 +32,10 @@ pub use error::{Error, Result};
 pub use id::Id;
 pub use ops::Op;
 pub use store::{LiveBlockState, LivePageState, LiveSnapshot, Store};
-pub use sync::{SyncConflict, SyncState};
+pub use sync::{
+    ApplyRemoteOutcome, SYNC_ENTRY_FORMAT, SyncConflict, SyncEntry, SyncState, SyncTxnEntry,
+    SyncViewEntry, decode_entry, encode_entry,
+};
 pub use tasks::{
     TagSuggestion, TaskCounts, TaskFilter, TaskItem, TaskOverview, TaskRollup, TaskState, TaskTags,
     TrackedTag,

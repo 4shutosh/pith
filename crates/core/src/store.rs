@@ -55,10 +55,16 @@ pub struct LiveSnapshot {
     pub blocks: BTreeMap<Id, LiveBlockState>,
 }
 
-struct AppliedOp {
-    forward: Op,
-    inverse: Vec<Op>,
-    touched: Vec<Id>,
+pub(crate) struct AppliedOp {
+    pub(crate) forward: Op,
+    pub(crate) inverse: Vec<Op>,
+    pub(crate) touched: Vec<Id>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ApplyMode {
+    Local,
+    Remote,
 }
 
 impl Store {
@@ -1969,6 +1975,16 @@ fn record_view_change(tx: &Transaction<'_>, op: &Op, meta: &TxMeta, now: i64) ->
 }
 
 fn apply_single_op(tx: &Transaction<'_>, op: &Op, meta: &TxMeta, now: i64) -> Result<AppliedOp> {
+    apply_single_op_with_mode(tx, op, meta, now, ApplyMode::Local)
+}
+
+pub(crate) fn apply_single_op_with_mode(
+    tx: &Transaction<'_>,
+    op: &Op,
+    meta: &TxMeta,
+    now: i64,
+    mode: ApplyMode,
+) -> Result<AppliedOp> {
     match op {
         Op::CreatePage {
             id,
@@ -2335,7 +2351,14 @@ fn apply_single_op(tx: &Transaction<'_>, op: &Op, meta: &TxMeta, now: i64) -> Re
         }
 
         Op::SetCollapsed { id, collapsed } => {
-            require_live_block(tx, *id)?;
+            match mode {
+                ApplyMode::Local => {
+                    require_live_block(tx, *id)?;
+                }
+                ApplyMode::Remote => {
+                    fetch_block(tx, *id)?.ok_or(Error::NotFound(*id))?;
+                }
+            }
             tx.execute(
                 "UPDATE blocks SET collapsed = ?1 WHERE id = ?2",
                 params![i64::from(*collapsed), id.as_bytes().as_slice()],
@@ -2433,7 +2456,14 @@ fn apply_single_op(tx: &Transaction<'_>, op: &Op, meta: &TxMeta, now: i64) -> Re
         }
 
         Op::SetPageFavorite { id, favorite } => {
-            require_live_page(tx, *id)?;
+            match mode {
+                ApplyMode::Local => {
+                    require_live_page(tx, *id)?;
+                }
+                ApplyMode::Remote => {
+                    fetch_page(tx, *id)?.ok_or(Error::NotFound(*id))?;
+                }
+            }
             tx.execute(
                 "UPDATE pages SET favorite = ?1 WHERE id = ?2",
                 params![i64::from(*favorite), id.as_bytes().as_slice()],
@@ -2448,7 +2478,10 @@ fn apply_single_op(tx: &Transaction<'_>, op: &Op, meta: &TxMeta, now: i64) -> Re
     }
 }
 
-fn verify_touched_invariants(tx: &Transaction<'_>, touched: &BTreeSet<Id>) -> Result<()> {
+pub(crate) fn verify_touched_invariants(
+    tx: &Transaction<'_>,
+    touched: &BTreeSet<Id>,
+) -> Result<()> {
     verify_tag_flags(tx)?;
     for &entity_id in touched {
         if let Some(block) = fetch_block(tx, entity_id)? {
