@@ -309,7 +309,12 @@ fn a_version_3_database_gains_the_view_log_on_open() -> Result<()> {
         {
             let conn = rusqlite::Connection::open(&path)?;
             conn.execute_batch(
-                "DROP TABLE view_log;
+                "DROP INDEX idx_txns_server_seq;
+                 ALTER TABLE txns DROP COLUMN device_id;
+                 ALTER TABLE txns DROP COLUMN server_seq;
+                 DROP TABLE view_log;
+                 DROP TABLE sync_state;
+                 DROP TABLE sync_conflicts;
                  DROP INDEX idx_blocks_page_live;
                  CREATE INDEX idx_blocks_page ON blocks(page_id);
                  DROP INDEX idx_refs_target_src;

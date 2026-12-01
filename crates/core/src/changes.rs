@@ -14,6 +14,7 @@ pub const MAX_DIFFED_CHANGES: usize = 2000;
 pub struct ChangeCursor {
     pub txn_seq: i64,
     pub view_seq: i64,
+    pub rebase_epoch: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -51,6 +52,7 @@ pub fn change_cursor(conn: &Connection) -> Result<ChangeCursor> {
         view_seq: conn.query_row("SELECT COALESCE(MAX(seq), 0) FROM view_log", [], |r| {
             r.get(0)
         })?,
+        rebase_epoch: crate::sync::current_rebase_epoch(conn)?,
     })
 }
 
@@ -62,7 +64,10 @@ pub fn changes_after(conn: &Connection, after: ChangeCursor) -> Result<GraphChan
             ..GraphChanges::default()
         });
     }
-    if latest.txn_seq < after.txn_seq || latest.view_seq < after.view_seq {
+    if latest.rebase_epoch != after.rebase_epoch
+        || latest.txn_seq < after.txn_seq
+        || latest.view_seq < after.view_seq
+    {
         return Ok(reload_all(latest));
     }
     let content = content_ops_after(conn, after.txn_seq)?;

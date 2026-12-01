@@ -14,6 +14,7 @@ pub mod ranking;
 pub mod schema;
 pub mod snippet;
 pub mod store;
+pub mod sync;
 pub mod tasks;
 pub mod types;
 
@@ -31,6 +32,7 @@ pub use error::{Error, Result};
 pub use id::Id;
 pub use ops::Op;
 pub use store::{LiveBlockState, LivePageState, LiveSnapshot, Store};
+pub use sync::{SyncConflict, SyncState};
 pub use tasks::{
     TagSuggestion, TaskCounts, TaskFilter, TaskItem, TaskOverview, TaskRollup, TaskState, TaskTags,
     TrackedTag,

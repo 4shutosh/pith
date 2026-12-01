@@ -2,7 +2,7 @@ use rusqlite::{Connection, TransactionBehavior};
 
 use crate::error::Result;
 
-const CURRENT_SCHEMA_VERSION: i64 = 7;
+const CURRENT_SCHEMA_VERSION: i64 = 8;
 
 const MIGRATION_V1: &str = "
 CREATE TABLE pages (
@@ -159,6 +159,38 @@ CREATE UNIQUE INDEX idx_pages_one_default_tag ON pages(default_tag)
     WHERE default_tag = 1 AND deleted_at IS NULL;
 ";
 
+const MIGRATION_V8: &str = "
+ALTER TABLE txns ADD COLUMN device_id BLOB;
+ALTER TABLE txns ADD COLUMN server_seq INTEGER;
+CREATE UNIQUE INDEX idx_txns_server_seq ON txns(server_seq) WHERE server_seq IS NOT NULL;
+
+ALTER TABLE view_log ADD COLUMN id BLOB;
+ALTER TABLE view_log ADD COLUMN device_id BLOB;
+ALTER TABLE view_log ADD COLUMN server_seq INTEGER;
+CREATE UNIQUE INDEX idx_view_log_id ON view_log(id) WHERE id IS NOT NULL;
+CREATE UNIQUE INDEX idx_view_log_server_seq ON view_log(server_seq) WHERE server_seq IS NOT NULL;
+
+CREATE TABLE sync_state (
+    graph_id BLOB NOT NULL,
+    device_id BLOB NOT NULL,
+    pulled_seq INTEGER NOT NULL,
+    head_hash BLOB NOT NULL,
+    snapshot_seq INTEGER NOT NULL,
+    txn_floor INTEGER NOT NULL,
+    view_floor INTEGER NOT NULL,
+    rebase_epoch INTEGER NOT NULL
+);
+
+CREATE TABLE sync_conflicts (
+    seq INTEGER PRIMARY KEY,
+    ts INTEGER NOT NULL,
+    txn_id BLOB NOT NULL,
+    kind TEXT NOT NULL,
+    entity_id BLOB NOT NULL,
+    copy_id BLOB
+);
+";
+
 pub fn configure_and_migrate(conn: &mut Connection) -> Result<()> {
     conn.execute_batch(
         "PRAGMA journal_mode = WAL;
@@ -196,6 +228,22 @@ pub fn configure_and_migrate(conn: &mut Connection) -> Result<()> {
         if version < 7 {
             tx.execute_batch(MIGRATION_V7)?;
             tx.pragma_update(None, "user_version", 7)?;
+        }
+        if version < 8 {
+            tx.execute_batch(MIGRATION_V8)?;
+            loop {
+                let updated = tx.execute(
+                    "UPDATE blocks
+                     SET page_id = (SELECT p.page_id FROM blocks p WHERE p.id = blocks.parent_id)
+                     WHERE parent_id IS NOT NULL
+                       AND page_id != (SELECT p.page_id FROM blocks p WHERE p.id = blocks.parent_id)",
+                    [],
+                )?;
+                if updated == 0 {
+                    break;
+                }
+            }
+            tx.pragma_update(None, "user_version", 8)?;
         }
         tx.commit()?;
     }

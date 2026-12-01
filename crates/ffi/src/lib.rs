@@ -1053,6 +1053,7 @@ pub struct FfiChangeFeed {
 pub struct FfiChangeCursor {
     pub txn_seq: i64,
     pub view_seq: i64,
+    pub rebase_epoch: i64,
 }
 
 impl From<ChangeCursor> for FfiChangeCursor {
@@ -1060,6 +1061,7 @@ impl From<ChangeCursor> for FfiChangeCursor {
         Self {
             txn_seq: cursor.txn_seq,
             view_seq: cursor.view_seq,
+            rebase_epoch: cursor.rebase_epoch,
         }
     }
 }
@@ -1069,6 +1071,7 @@ impl From<FfiChangeCursor> for ChangeCursor {
         Self {
             txn_seq: cursor.txn_seq,
             view_seq: cursor.view_seq,
+            rebase_epoch: cursor.rebase_epoch,
         }
     }
 }

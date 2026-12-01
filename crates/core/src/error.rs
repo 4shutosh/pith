@@ -61,6 +61,11 @@ pub enum Error {
     NotATask(Id),
     JournalCannotBeTag(Id),
     JournalCannotBeDocument(Id),
+    SyncNotEnabled,
+    SyncAlreadyEnabled,
+    SyncFormatTooNew(u32),
+    SyncPendingEntries,
+    SyncStoreNotEmpty,
 }
 
 impl Error {
@@ -140,6 +145,15 @@ impl Error {
             Self::JournalCannotBeDocument(id) => {
                 format!("a journal page cannot be a document: {}", show_id(*id))
             }
+            Self::SyncNotEnabled => "sync is not enabled on this graph".to_string(),
+            Self::SyncAlreadyEnabled => "sync is already enabled on this graph".to_string(),
+            Self::SyncFormatTooNew(version) => {
+                format!("sync entry format {version} is newer than this client supports")
+            }
+            Self::SyncPendingEntries => {
+                "cannot snapshot while local sync entries are pending".to_string()
+            }
+            Self::SyncStoreNotEmpty => "cannot load snapshot into a non-empty database".to_string(),
         }
     }
 
@@ -171,6 +185,11 @@ impl Error {
             Self::NotATask(_) => "not_a_task",
             Self::JournalCannotBeTag(_) => "journal_cannot_be_tag",
             Self::JournalCannotBeDocument(_) => "journal_cannot_be_document",
+            Self::SyncNotEnabled => "sync_not_enabled",
+            Self::SyncAlreadyEnabled => "sync_already_enabled",
+            Self::SyncFormatTooNew(_) => "sync_format_too_new",
+            Self::SyncPendingEntries => "sync_pending_entries",
+            Self::SyncStoreNotEmpty => "sync_store_not_empty",
         }
     }
 

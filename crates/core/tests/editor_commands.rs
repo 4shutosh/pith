@@ -313,12 +313,17 @@ fn a_version_1_database_migrates_and_supports_undo_groups() -> Result<()> {
         let raw = rusqlite::Connection::open(&path)?;
         raw.execute_batch(
             "DROP INDEX idx_txns_actor_undo_group;
+             DROP INDEX idx_txns_server_seq;
              ALTER TABLE txns DROP COLUMN undo_group;
+             ALTER TABLE txns DROP COLUMN device_id;
+             ALTER TABLE txns DROP COLUMN server_seq;
              ALTER TABLE pages DROP COLUMN favorite;
              DROP INDEX idx_pages_one_default_tag;
              ALTER TABLE pages DROP COLUMN tracked;
              ALTER TABLE pages DROP COLUMN default_tag;
              DROP TABLE view_log;
+             DROP TABLE sync_state;
+             DROP TABLE sync_conflicts;
              DROP INDEX idx_blocks_page_live;
              CREATE INDEX idx_blocks_page ON blocks(page_id);
              DROP INDEX idx_refs_target_src;

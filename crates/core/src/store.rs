@@ -27,7 +27,7 @@ pub(crate) struct VisibleBlock {
 }
 
 pub struct Store {
-    conn: Connection,
+    pub(crate) conn: Connection,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1351,10 +1351,11 @@ impl Store {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let Some(newest) = latest_undoable_edit(&tx, &meta.actor)? else {
+        let local_device = crate::sync::local_device_id(&tx)?;
+        let Some(newest) = latest_undoable_edit(&tx, &meta.actor, local_device)? else {
             return Ok(None);
         };
-        let targets = undo_step_members(&tx, newest, &meta.actor)?;
+        let targets = undo_step_members(&tx, newest, &meta.actor, local_device)?;
         let result = undo_step_in_tx(&tx, &targets, meta, force)?;
         tx.commit()?;
         Ok(Some(result))
@@ -1364,10 +1365,11 @@ impl Store {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let Some(newest) = latest_redoable_undo(&tx, &meta.actor)? else {
+        let local_device = crate::sync::local_device_id(&tx)?;
+        let Some(newest) = latest_redoable_undo(&tx, &meta.actor, local_device)? else {
             return Ok(None);
         };
-        let targets = undo_step_members(&tx, newest, &meta.actor)?;
+        let targets = undo_step_members(&tx, newest, &meta.actor, local_device)?;
         let result = undo_step_in_tx(&tx, &targets, meta, force)?;
         tx.commit()?;
         Ok(Some(result))
@@ -1549,9 +1551,10 @@ fn apply_in_tx(
 
     let txn_id = Id::new();
     let txn_id_rev = txn_id.reversed_hex();
+    let local_device = crate::sync::local_device_id(tx)?;
     tx.execute(
-        "INSERT INTO txns (id, id_rev, ts, origin, actor, session, summary, undoes, undo_group)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        "INSERT INTO txns (id, id_rev, ts, origin, actor, session, summary, undoes, undo_group, device_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![
             txn_id.as_bytes().as_slice(),
             txn_id_rev,
@@ -1562,6 +1565,7 @@ fn apply_in_tx(
             meta.summary,
             undoes.map(|id| id.as_bytes().to_vec()),
             meta.undo_group,
+            local_device.map(|id| id.as_bytes().to_vec()),
         ],
     )?;
 
@@ -1602,12 +1606,20 @@ fn apply_in_tx(
 }
 
 fn undo_in_tx(tx: &Transaction<'_>, txn_id: Id, meta: &TxMeta, force: bool) -> Result<ApplyResult> {
-    let (target_seq, target_txn) = fetch_txn_with_seq(tx, txn_id)?;
+    let (target_seq, target_txn, target_device) = fetch_txn_with_seq_and_device(tx, txn_id)?;
     if txn_is_undone(tx, txn_id)? {
         return Err(Error::AlreadyUndone(txn_id));
     }
     if !force {
-        ensure_no_later_foreign_edits(tx, txn_id, target_seq, &target_txn.actor)?;
+        let local_device = crate::sync::local_device_id(tx)?;
+        ensure_no_later_foreign_edits(
+            tx,
+            txn_id,
+            target_seq,
+            &target_txn.actor,
+            target_device,
+            local_device,
+        )?;
     }
 
     let inverse_ops: Vec<Op> = fetch_txn_ops(tx, txn_id)?
@@ -1632,18 +1644,43 @@ fn undo_in_tx(tx: &Transaction<'_>, txn_id: Id, meta: &TxMeta, force: bool) -> R
         .map_err(|err| as_undo_conflict(txn_id, err))
 }
 
-fn undo_step_members(conn: &Connection, newest: Id, actor: &str) -> Result<Vec<Id>> {
+fn undo_step_members(
+    conn: &Connection,
+    newest: Id,
+    actor: &str,
+    local_device: Option<Id>,
+) -> Result<Vec<Id>> {
     let group: Option<String> = conn
         .prepare_cached("SELECT undo_group FROM txns WHERE id = ?1")?
         .query_row(params![newest.as_bytes().as_slice()], |r| r.get(0))?;
     let Some(group) = group else {
         return Ok(vec![newest]);
     };
-    let mut stmt = conn.prepare_cached(
-        "SELECT id FROM txns WHERE actor = ?1 AND undo_group = ?2 ORDER BY seq DESC",
-    )?;
+    let ids = match local_device {
+        Some(dev) => {
+            let mut stmt = conn.prepare_cached(
+                "SELECT id FROM txns
+                 WHERE actor = ?1 AND undo_group = ?2
+                   AND (device_id IS NULL OR device_id = ?3)
+                 ORDER BY seq DESC",
+            )?;
+            collect_ids(
+                stmt.query_map(params![actor, group, dev.as_bytes().as_slice()], |r| {
+                    r.get::<_, Vec<u8>>(0)
+                })?,
+            )?
+        }
+        None => {
+            let mut stmt = conn.prepare_cached(
+                "SELECT id FROM txns
+                 WHERE actor = ?1 AND undo_group = ?2 AND device_id IS NULL
+                 ORDER BY seq DESC",
+            )?;
+            collect_ids(stmt.query_map(params![actor, group], |r| r.get::<_, Vec<u8>>(0))?)?
+        }
+    };
     let mut members = Vec::new();
-    for id in collect_ids(stmt.query_map(params![actor, group], |r| r.get::<_, Vec<u8>>(0))?)? {
+    for id in ids {
         if !txn_is_undone(conn, id)? {
             members.push(id);
         }
@@ -1675,13 +1712,35 @@ fn undo_step_in_tx(
     Ok(combined)
 }
 
-fn latest_undoable_edit(conn: &Connection, actor: &str) -> Result<Option<Id>> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT id FROM txns
-         WHERE actor = ?1 AND origin != 'undo'
-         ORDER BY seq DESC",
-    )?;
-    for id in collect_ids(stmt.query_map(params![actor], |r| r.get::<_, Vec<u8>>(0))?)? {
+fn latest_undoable_edit(
+    conn: &Connection,
+    actor: &str,
+    local_device: Option<Id>,
+) -> Result<Option<Id>> {
+    let ids = match local_device {
+        Some(dev) => {
+            let mut stmt = conn.prepare_cached(
+                "SELECT id FROM txns
+                 WHERE actor = ?1 AND origin != 'undo'
+                   AND (device_id IS NULL OR device_id = ?2)
+                 ORDER BY seq DESC",
+            )?;
+            collect_ids(
+                stmt.query_map(params![actor, dev.as_bytes().as_slice()], |r| {
+                    r.get::<_, Vec<u8>>(0)
+                })?,
+            )?
+        }
+        None => {
+            let mut stmt = conn.prepare_cached(
+                "SELECT id FROM txns
+                 WHERE actor = ?1 AND origin != 'undo' AND device_id IS NULL
+                 ORDER BY seq DESC",
+            )?;
+            collect_ids(stmt.query_map(params![actor], |r| r.get::<_, Vec<u8>>(0))?)?
+        }
+    };
+    for id in ids {
         if !txn_is_undone(conn, id)? {
             return Ok(Some(id));
         }
@@ -1689,24 +1748,58 @@ fn latest_undoable_edit(conn: &Connection, actor: &str) -> Result<Option<Id>> {
     Ok(None)
 }
 
-fn latest_redoable_undo(conn: &Connection, actor: &str) -> Result<Option<Id>> {
-    let last_edit_seq: i64 = conn.query_row(
-        "SELECT COALESCE(MAX(seq), 0) FROM txns WHERE actor = ?1 AND origin != 'undo'",
-        params![actor],
-        |r| r.get(0),
-    )?;
-    let mut stmt = conn.prepare_cached(
-        "SELECT u.id FROM txns u
-         JOIN txns target ON target.id = u.undoes
-         WHERE u.actor = ?1
-           AND u.origin = 'undo'
-           AND target.origin != 'undo'
-           AND u.seq > ?2
-         ORDER BY u.seq DESC",
-    )?;
-    for id in
-        collect_ids(stmt.query_map(params![actor, last_edit_seq], |r| r.get::<_, Vec<u8>>(0))?)?
-    {
+fn latest_redoable_undo(
+    conn: &Connection,
+    actor: &str,
+    local_device: Option<Id>,
+) -> Result<Option<Id>> {
+    let last_edit_seq: i64 = match local_device {
+        Some(dev) => conn.query_row(
+            "SELECT COALESCE(MAX(seq), 0) FROM txns
+             WHERE actor = ?1 AND origin != 'undo'
+               AND (device_id IS NULL OR device_id = ?2)",
+            params![actor, dev.as_bytes().as_slice()],
+            |r| r.get(0),
+        )?,
+        None => conn.query_row(
+            "SELECT COALESCE(MAX(seq), 0) FROM txns
+             WHERE actor = ?1 AND origin != 'undo' AND device_id IS NULL",
+            params![actor],
+            |r| r.get(0),
+        )?,
+    };
+    let ids = match local_device {
+        Some(dev) => {
+            let mut stmt = conn.prepare_cached(
+                "SELECT u.id FROM txns u
+                 JOIN txns target ON target.id = u.undoes
+                 WHERE u.actor = ?1
+                   AND u.origin = 'undo'
+                   AND target.origin != 'undo'
+                   AND u.seq > ?2
+                   AND (u.device_id IS NULL OR u.device_id = ?3)
+                 ORDER BY u.seq DESC",
+            )?;
+            collect_ids(stmt.query_map(
+                params![actor, last_edit_seq, dev.as_bytes().as_slice()],
+                |r| r.get::<_, Vec<u8>>(0),
+            )?)?
+        }
+        None => {
+            let mut stmt = conn.prepare_cached(
+                "SELECT u.id FROM txns u
+                 JOIN txns target ON target.id = u.undoes
+                 WHERE u.actor = ?1
+                   AND u.origin = 'undo'
+                   AND target.origin != 'undo'
+                   AND u.seq > ?2
+                   AND u.device_id IS NULL
+                 ORDER BY u.seq DESC",
+            )?;
+            collect_ids(stmt.query_map(params![actor, last_edit_seq], |r| r.get::<_, Vec<u8>>(0))?)?
+        }
+    };
+    for id in ids {
         if !txn_is_undone(conn, id)? {
             return Ok(Some(id));
         }
@@ -1730,19 +1823,32 @@ fn as_undo_conflict(txn_id: Id, err: Error) -> Error {
     }
 }
 
-fn fetch_txn_with_seq(conn: &Connection, txn_id: Id) -> Result<(i64, TxnRecord)> {
-    conn.query_row(
-        "SELECT seq, id, ts, origin, actor, session, summary, undoes
-         FROM txns WHERE id = ?1",
-        params![txn_id.as_bytes().as_slice()],
-        |row| {
-            let seq: i64 = row.get(0)?;
-            let txn = row_to_txn_offset(row, 1)?;
-            Ok((seq, txn))
-        },
-    )
-    .optional()?
-    .ok_or(Error::TxnNotFound(txn_id))
+fn fetch_txn_with_seq_and_device(
+    conn: &Connection,
+    txn_id: Id,
+) -> Result<(i64, TxnRecord, Option<Id>)> {
+    let row = conn
+        .query_row(
+            "SELECT seq, id, ts, origin, actor, session, summary, undoes, device_id
+             FROM txns WHERE id = ?1",
+            params![txn_id.as_bytes().as_slice()],
+            |row| {
+                let seq: i64 = row.get(0)?;
+                let txn = row_to_txn_offset(row, 1)?;
+                let dev_bytes: Option<Vec<u8>> = row.get(8)?;
+                Ok((seq, txn, dev_bytes))
+            },
+        )
+        .optional()?
+        .ok_or(Error::TxnNotFound(txn_id))?;
+    let device_id = row
+        .2
+        .map(|b| {
+            Id::from_slice(&b)
+                .ok_or_else(|| Error::InvariantViolation("invalid device_id in txns".to_string()))
+        })
+        .transpose()?;
+    Ok((row.0, row.1, device_id))
 }
 
 fn fetch_txn_ops(conn: &Connection, txn_id: Id) -> Result<Vec<OpRecord>> {
@@ -1793,41 +1899,72 @@ fn ensure_no_later_foreign_edits(
     txn_id: Id,
     target_seq: i64,
     original_actor: &str,
+    original_device: Option<Id>,
+    local_device: Option<Id>,
 ) -> Result<()> {
-    let conflict: Option<(Vec<u8>, String)> = conn
-        .query_row(
-            "SELECT tb_later.block_id, t_later.actor
-             FROM txn_blocks tb_orig
-             JOIN txn_blocks tb_later ON tb_orig.block_id = tb_later.block_id
-             JOIN txns t_later ON tb_later.txn_id = t_later.id
-             WHERE tb_orig.txn_id = ?1
-               AND t_later.seq > ?2
-               AND t_later.actor != ?3
-             ORDER BY t_later.seq ASC
-             LIMIT 1",
-            params![txn_id.as_bytes().as_slice(), target_seq, original_actor],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
+    let orig_effective_device = original_device.or(local_device);
+    let mut stmt = conn.prepare(
+        "SELECT tb_later.block_id, t_later.actor, t_later.device_id
+         FROM txn_blocks tb_orig
+         JOIN txn_blocks tb_later ON tb_orig.block_id = tb_later.block_id
+         JOIN txns t_later ON tb_later.txn_id = t_later.id
+         WHERE tb_orig.txn_id = ?1
+           AND t_later.seq > ?2
+         ORDER BY t_later.seq ASC",
+    )?;
+    let rows = stmt.query_map(params![txn_id.as_bytes().as_slice(), target_seq], |row| {
+        Ok((
+            row.get::<_, Vec<u8>>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, Option<Vec<u8>>>(2)?,
+        ))
+    })?;
 
-    match conflict {
-        Some((entity_bytes, other_actor)) => {
+    for row in rows {
+        let (entity_bytes, other_actor, other_dev_bytes) = row?;
+        let other_device = other_dev_bytes
+            .map(|b| {
+                Id::from_slice(&b).ok_or_else(|| {
+                    Error::InvariantViolation("invalid device_id in txns".to_string())
+                })
+            })
+            .transpose()?;
+        let later_effective_device = other_device.or(local_device);
+        let actor_differs = other_actor != original_actor;
+        let device_differs = later_effective_device != orig_effective_device;
+        if actor_differs || device_differs {
             let entity_id = Id::from_slice(&entity_bytes).ok_or_else(|| {
                 Error::InvariantViolation("invalid entity id in txn_blocks".to_string())
             })?;
-            Err(Error::UndoConflict {
+            let reason = if device_differs && !actor_differs {
+                format!("modified later on another device by actor {other_actor}")
+            } else {
+                format!("modified later by actor {other_actor}")
+            };
+            return Err(Error::UndoConflict {
                 txn_id,
                 entity_id,
-                reason: format!("modified later by actor {other_actor}"),
-            })
+                reason,
+            });
         }
-        None => Ok(()),
     }
+
+    Ok(())
 }
 
 fn record_view_change(tx: &Transaction<'_>, op: &Op, meta: &TxMeta, now: i64) -> Result<()> {
-    tx.prepare_cached("INSERT INTO view_log (ts, actor, op) VALUES (?1, ?2, ?3)")?
-        .execute(params![now, meta.actor, serde_json::to_string(op)?])?;
+    let view_id = Id::new();
+    let local_device = crate::sync::local_device_id(tx)?;
+    tx.prepare_cached(
+        "INSERT INTO view_log (ts, actor, op, id, device_id) VALUES (?1, ?2, ?3, ?4, ?5)",
+    )?
+    .execute(params![
+        now,
+        meta.actor,
+        serde_json::to_string(op)?,
+        view_id.as_bytes().as_slice(),
+        local_device.map(|id| id.as_bytes().to_vec()),
+    ])?;
     Ok(())
 }
 
@@ -2106,7 +2243,7 @@ fn apply_single_op(tx: &Transaction<'_>, op: &Op, meta: &TxMeta, now: i64) -> Re
 
             let mut touched = vec![*id];
             if *page_id != block.page_id {
-                let descendants = collect_live_descendants(tx, *id)?;
+                let descendants = collect_all_descendants(tx, *id)?;
                 for desc_id in descendants {
                     tx.execute(
                         "UPDATE blocks
@@ -2359,6 +2496,15 @@ fn verify_touched_invariants(tx: &Transaction<'_>, touched: &BTreeSet<Id>) -> Re
                     cur = fetch_block(tx, cid)?.and_then(|b| b.parent_id);
                 }
             } else {
+                if let Some(pid) = block.parent_id
+                    && let Some(parent) = fetch_block(tx, pid)?
+                    && parent.page_id != block.page_id
+                {
+                    return Err(Error::InvariantViolation(format!(
+                        "deleted block {} page {} differs from parent {pid} page {}",
+                        block.id, block.page_id, parent.page_id
+                    )));
+                }
                 let has_live_child: Option<i64> = tx
                     .query_row(
                         "SELECT 1 FROM blocks WHERE parent_id = ?1 AND deleted_at IS NULL LIMIT 1",
@@ -2485,6 +2631,40 @@ fn verify_invariants_conn(conn: &Connection) -> Result<()> {
                 )));
             }
             cur = live_blocks.get(&cid).and_then(|&(_, p)| p);
+        }
+    }
+
+    let mut all_blocks_stmt = conn.prepare("SELECT id, page_id, parent_id FROM blocks")?;
+    let mut all_blocks: HashMap<Id, (Id, Option<Id>)> = HashMap::new();
+    for row in all_blocks_stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, Vec<u8>>(0)?,
+            row.get::<_, Vec<u8>>(1)?,
+            row.get::<_, Option<Vec<u8>>>(2)?,
+        ))
+    })? {
+        let (id_b, page_b, parent_b) = row?;
+        let id = Id::from_slice(&id_b)
+            .ok_or_else(|| Error::InvariantViolation("invalid block id bytes".to_string()))?;
+        let page_id = Id::from_slice(&page_b)
+            .ok_or_else(|| Error::InvariantViolation("invalid block page_id bytes".to_string()))?;
+        let parent_id = match parent_b {
+            Some(pb) => Some(Id::from_slice(&pb).ok_or_else(|| {
+                Error::InvariantViolation("invalid block parent_id bytes".to_string())
+            })?),
+            None => None,
+        };
+        all_blocks.insert(id, (page_id, parent_id));
+    }
+
+    for (&block_id, &(page_id, parent_id)) in &all_blocks {
+        if let Some(pid) = parent_id
+            && let Some(&(parent_page_id, _)) = all_blocks.get(&pid)
+            && parent_page_id != page_id
+        {
+            return Err(Error::InvariantViolation(format!(
+                "block {block_id} page {page_id} differs from parent {pid} page {parent_page_id}"
+            )));
         }
     }
 
@@ -2661,6 +2841,34 @@ fn collect_live_descendants(tx: &Transaction<'_>, root_id: Id) -> Result<Vec<Id>
                 .ok_or_else(|| Error::InvariantViolation("invalid child id bytes".to_string()))?;
             result.push(child_id);
             queue.push_back(child_id);
+        }
+    }
+
+    Ok(result)
+}
+
+fn collect_all_descendants(tx: &Transaction<'_>, root_id: Id) -> Result<Vec<Id>> {
+    let mut result = Vec::new();
+    let mut visited = HashSet::new();
+    visited.insert(root_id);
+    let mut queue = VecDeque::new();
+    queue.push_back(root_id);
+
+    let mut stmt =
+        tx.prepare("SELECT id FROM blocks WHERE parent_id = ?1 ORDER BY order_key, id")?;
+
+    while let Some(current) = queue.pop_front() {
+        let rows = stmt.query_map(params![current.as_bytes().as_slice()], |row| {
+            row.get::<_, Vec<u8>>(0)
+        })?;
+        for row in rows {
+            let bytes = row?;
+            let child_id = Id::from_slice(&bytes)
+                .ok_or_else(|| Error::InvariantViolation("invalid child id bytes".to_string()))?;
+            if visited.insert(child_id) {
+                result.push(child_id);
+                queue.push_back(child_id);
+            }
         }
     }
 
