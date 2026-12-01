@@ -26,6 +26,38 @@ pith example          # more commands
 
 Act as an agent with `--actor agent:claude --origin agent`. Add `--output json` for machine-readable output.
 
+## Try sync locally
+
+Start the blind sync server in one terminal:
+
+```sh
+cargo run -p pith-server -- --bind 127.0.0.1:8787 --db /tmp/pith-server.db --token dev-token
+```
+
+Initialize sync on database A and join from an empty database B:
+
+```sh
+export PITH_SYNC_SERVER=http://127.0.0.1:8787
+export PITH_SYNC_TOKEN=dev-token
+
+pith --db /tmp/pith-a.db journal "Kickoff on A"
+pith --db /tmp/pith-a.db sync init --key-file /tmp/pith.key --output json
+# copy graph_id from the output above:
+pith --db /tmp/pith-b.db sync join --graph <GRAPH_ID> --key-file /tmp/pith.key
+
+pith --db /tmp/pith-a.db journal "Offline edit on A"
+pith --db /tmp/pith-b.db journal "Offline edit on B"
+
+pith --db /tmp/pith-a.db sync
+pith --db /tmp/pith-b.db sync
+pith --db /tmp/pith-a.db sync
+
+pith --db /tmp/pith-a.db sync status
+pith --db /tmp/pith-b.db sync status
+```
+
+Use `pith --db /tmp/pith-a.db sync --watch` to keep a replica continuously synced via long-poll.
+
 ## macOS app
 
 ```sh

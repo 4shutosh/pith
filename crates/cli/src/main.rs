@@ -1,3 +1,5 @@
+mod sync_cmd;
+
 use std::env;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -194,6 +196,7 @@ enum Command {
     Example {
         cmd: Option<String>,
     },
+    Sync(sync_cmd::SyncArgs),
 }
 
 #[derive(Debug, Subcommand)]
@@ -295,6 +298,15 @@ fn run(cli: Cli) -> Result<(), Failure> {
     let mut store = Store::open(&db_path)?;
 
     match cli.command {
+        Command::Sync(sync_args) => {
+            let is_json = matches!(cli.output, OutputFormat::Json);
+            sync_cmd::run_sync(&mut store, sync_args, is_json).map_err(|e| Failure {
+                error: e.code,
+                message: e.message,
+                hint: None,
+            })?;
+            return Ok(());
+        }
         Command::Import {
             source: ImportSource::Logseq { path, dry_run },
         } => {
@@ -613,7 +625,10 @@ fn dispatch(api: &mut Api<'_>, cli: Cli) -> Result<(), Error> {
                 }
             }
         }
-        Command::Import { .. } | Command::Export { .. } | Command::Example { .. } => {}
+        Command::Import { .. }
+        | Command::Export { .. }
+        | Command::Example { .. }
+        | Command::Sync(_) => {}
     }
 
     Ok(())

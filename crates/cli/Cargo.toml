@@ -12,8 +12,14 @@ path = "src/main.rs"
 clap.workspace = true
 pith-core = { path = "../core" }
 pith-md = { path = "../md" }
+pith-sync = { path = "../sync" }
 serde.workspace = true
 serde_json.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 anyhow.workspace = true
+axum.workspace = true
+pith-server = { path = "../server" }
+rusqlite.workspace = true
+tokio.workspace = true

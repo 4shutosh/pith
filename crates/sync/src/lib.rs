@@ -1,6 +1,7 @@
 pub mod crypto;
 pub mod cycle;
 pub mod error;
+pub mod http;
 pub mod memory;
 pub mod protocol;
 pub mod transport;
@@ -15,6 +16,7 @@ pub use cycle::{
     SyncConfig, SyncOutcome, SystemClock, cycle, init_sync, join_sync,
 };
 pub use error::{Result, SyncError, TransportError};
+pub use http::HttpTransport;
 pub use memory::MemoryServer;
 pub use transport::{
     DownloadedSnapshot, PullResponse, PulledEntry, PushEntry, PushResponse, RemoteCheckpoint,
