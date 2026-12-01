@@ -1150,6 +1150,7 @@ dependencies = [
  "anyhow",
  "pith-core",
  "pith-md",
+ "zstd",
 ]
 
 [[package]]
@@ -1157,11 +1158,17 @@ name = "pith-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "axum",
  "clap",
  "pith-core",
  "pith-md",
+ "pith-server",
+ "pith-sync",
+ "rusqlite",
  "serde",
  "serde_json",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -1184,6 +1191,7 @@ dependencies = [
  "anyhow",
  "pith-core",
  "pith-md",
+ "pith-sync",
  "thiserror",
  "uniffi",
  "uuid",
@@ -1237,6 +1245,8 @@ dependencies = [
  "serde_json",
  "sha2",
  "thiserror",
+ "ureq",
+ "uuid",
  "zstd",
 ]
 

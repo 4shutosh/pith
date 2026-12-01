@@ -363,10 +363,10 @@ cycle(store, transport, key):
 - [x] **T9 — Benchmarks.** Add to `pith-bench`: apply 1,000 remote txns to the 100k-block graph with nothing pending; rebase 50 pending txns over 500 remote and over 5,000 remote (time the write lock is held); write and load a 150k-block snapshot, recording its compressed size; one keystroke save while a 5,000-entry pull is being applied page by page on another connection.
   *Done when:* numbers are measured and recorded, budgets are set from them with the owner, and `--check` gates on them. The keystroke save must stay inside the existing write budget. If the 5,000-entry rebase holds the lock longer than the owner accepts, stop and raise it: the single-rebase rule in §7 needs a design change, not a tweak.
 
-- [ ] **T10 — FFI and macOS.** FFI for init, join, cycle, status and conflicts. A sync loop on the existing background write queue with the triggers in §7. Key in the Keychain. Settings pane to set up or join (key as text and QR). Quiet status indicator (synced, pending count, offline, needs update, diverged). A conflicts list that jumps to each conflict-copy or re-homed block. Follow DESIGN.md and check with snapshot mode.
+- [x] **T10 — FFI and macOS.** FFI for init, join, cycle, status and conflicts. A sync loop on the existing background write queue with the triggers in §7. Key in the Keychain. Settings pane to set up or join (key as text and QR). Quiet status indicator (synced, pending count, offline, needs update, diverged). A conflicts list that jumps to each conflict-copy or re-homed block. Follow DESIGN.md and check with snapshot mode.
   *Done when:* two app instances on separate databases edit the same graph, including with the server stopped and restarted, and converge; typing never waits on a cycle (measured with the existing performance tests); a conflict made on purpose appears in the list and its copy block is reachable.
 
-- [ ] **T11 — Checkpoints.** Put and compare checkpoints in `cycle`; `Diverged` surfaced in CLI status and the app.
+- [x] **T11 — Checkpoints.** Put and compare checkpoints in `cycle`; `Diverged` surfaced in CLI status and the app.
   *Done when:* a test corrupts one block on one replica outside `apply_ops` and the next idle cycle on that replica reports `Diverged`; untampered replicas never do across the T4 simulation run through `MemoryServer`.
 
 **M8 is done when** two Macs edit the same graph, offline included, and converge, with T0–T11 ticked.

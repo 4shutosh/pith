@@ -53,6 +53,124 @@ impl From<pith_md::Error> for FfiError {
     }
 }
 
+impl From<pith_sync::SyncError> for FfiError {
+    fn from(err: pith_sync::SyncError) -> Self {
+        let code = match &err {
+            pith_sync::SyncError::Core(core_err) => core_err.code(),
+            pith_sync::SyncError::InvalidKey(_) => "sync_invalid_key",
+            pith_sync::SyncError::FormatTooNew(_) => "sync_format_too_new",
+            pith_sync::SyncError::LogTampered(_) => "sync_log_tampered",
+            pith_sync::SyncError::SnapshotNotFound => "sync_snapshot_not_found",
+            pith_sync::SyncError::DuplicateEntry(_) => "sync_duplicate_entry",
+            pith_sync::SyncError::Transport(_) => "sync_transport",
+            pith_sync::SyncError::Compression(_) => "sync_compression",
+            pith_sync::SyncError::Json(_) => "sync_json",
+        };
+        Self::Core {
+            code: code.to_string(),
+            message: err.to_string(),
+        }
+    }
+}
+
+impl From<pith_sync::TransportError> for FfiError {
+    fn from(err: pith_sync::TransportError) -> Self {
+        Self::Core {
+            code: "sync_transport".to_string(),
+            message: err.to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiSyncStatus {
+    pub enabled: bool,
+    pub graph_id: Option<String>,
+    pub device_id: Option<String>,
+    pub pulled_seq: i64,
+    pub snapshot_seq: i64,
+    pub pending_count: u64,
+    pub conflict_count: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiSyncConflict {
+    pub seq: i64,
+    pub ts: i64,
+    pub txn_id: String,
+    pub kind: String,
+    pub entity_id: String,
+    pub copy_id: Option<String>,
+    pub target_block_id: String,
+    pub preview: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiSyncOutcome {
+    Synced {
+        pulled: u64,
+        pushed: u64,
+        rebase_count: u64,
+        snapshot_uploaded: bool,
+    },
+    Diverged {
+        seq: i64,
+        remote_device: String,
+    },
+    Unauthorized,
+    Forbidden,
+    LogPruned,
+    TooLarge,
+    QuotaExceeded,
+    Refused {
+        code: u16,
+    },
+    FormatTooNew {
+        version: u32,
+    },
+    LogTampered,
+    BackedOff {
+        retry_at_ms: u64,
+    },
+    Offline {
+        message: String,
+    },
+}
+
+impl From<pith_sync::SyncOutcome> for FfiSyncOutcome {
+    fn from(outcome: pith_sync::SyncOutcome) -> Self {
+        match outcome {
+            pith_sync::SyncOutcome::Synced {
+                pulled,
+                pushed,
+                rebase_count,
+                snapshot_uploaded,
+            } => Self::Synced {
+                pulled: pulled as u64,
+                pushed: pushed as u64,
+                rebase_count: rebase_count as u64,
+                snapshot_uploaded,
+            },
+            pith_sync::SyncOutcome::Diverged {
+                seq, remote_device, ..
+            } => Self::Diverged {
+                seq,
+                remote_device: remote_device.to_string(),
+            },
+            pith_sync::SyncOutcome::Unauthorized => Self::Unauthorized,
+            pith_sync::SyncOutcome::Forbidden => Self::Forbidden,
+            pith_sync::SyncOutcome::LogPruned => Self::LogPruned,
+            pith_sync::SyncOutcome::TooLarge => Self::TooLarge,
+            pith_sync::SyncOutcome::QuotaExceeded => Self::QuotaExceeded,
+            pith_sync::SyncOutcome::Refused(code) => Self::Refused { code },
+            pith_sync::SyncOutcome::FormatTooNew(version) => Self::FormatTooNew { version },
+            pith_sync::SyncOutcome::LogTampered => Self::LogTampered,
+            pith_sync::SyncOutcome::BackedOff { retry_at_ms } => Self::BackedOff { retry_at_ms },
+            pith_sync::SyncOutcome::Offline(message) => Self::Offline { message },
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum FfiWriter {
     User,
@@ -1474,6 +1592,7 @@ pub trait FfiProgressCallback: Send + Sync {
 #[derive(uniffi::Object)]
 pub struct PithGraph {
     store: Mutex<Store>,
+    backoff: Mutex<pith_sync::BackoffState>,
 }
 
 #[uniffi::export]
@@ -1483,6 +1602,7 @@ impl PithGraph {
         let store = Store::open(path)?;
         Ok(Arc::new(Self {
             store: Mutex::new(store),
+            backoff: Mutex::new(pith_sync::BackoffState::new()),
         }))
     }
 
@@ -1491,7 +1611,121 @@ impl PithGraph {
         let store = Store::open_in_memory()?;
         Ok(Arc::new(Self {
             store: Mutex::new(store),
+            backoff: Mutex::new(pith_sync::BackoffState::new()),
         }))
+    }
+
+    pub fn sync_status(&self) -> Result<FfiSyncStatus, FfiError> {
+        let store = self.store.lock().map_err(|_| FfiError::LockPoisoned)?;
+        let Some(state) = store.sync_state()? else {
+            return Ok(FfiSyncStatus {
+                enabled: false,
+                graph_id: None,
+                device_id: None,
+                pulled_seq: 0,
+                snapshot_seq: 0,
+                pending_count: 0,
+                conflict_count: 0,
+            });
+        };
+        let pending_count = store.pending_entries(10_000)?.len() as u64;
+        let conflict_count = store.sync_conflicts()?.len() as u64;
+        Ok(FfiSyncStatus {
+            enabled: true,
+            graph_id: Some(state.graph_id.to_string()),
+            device_id: Some(state.device_id.to_string()),
+            pulled_seq: state.pulled_seq,
+            snapshot_seq: state.snapshot_seq,
+            pending_count,
+            conflict_count,
+        })
+    }
+
+    pub fn sync_conflicts(&self) -> Result<Vec<FfiSyncConflict>, FfiError> {
+        let store = self.store.lock().map_err(|_| FfiError::LockPoisoned)?;
+        let conflicts = store.sync_conflicts()?;
+        let mut out = Vec::with_capacity(conflicts.len());
+        for c in conflicts {
+            let target = c.copy_id.unwrap_or(c.entity_id);
+            let preview = match store.get_block(target)? {
+                Some(block) => {
+                    let rendered = store.render_content(&block.content)?;
+                    rendered.lines().next().unwrap_or_default().to_string()
+                }
+                None => String::new(),
+            };
+            out.push(FfiSyncConflict {
+                seq: c.seq,
+                ts: c.ts,
+                txn_id: c.txn_id.to_string(),
+                kind: c.kind,
+                entity_id: c.entity_id.to_string(),
+                copy_id: c.copy_id.map(|id| id.to_string()),
+                target_block_id: target.to_string(),
+                preview,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn sync_init(
+        &self,
+        server_url: String,
+        token: String,
+        key_base32: String,
+        graph_id: Option<String>,
+    ) -> Result<FfiSyncStatus, FfiError> {
+        let key = pith_sync::GraphKey::from_grouped_base32(&key_base32)?;
+        let gid = match graph_id {
+            Some(raw) if !raw.trim().is_empty() => parse_id(&raw)?,
+            _ => Id::new(),
+        };
+        let device_id = Id::new();
+        let transport = pith_sync::HttpTransport::new(server_url, token);
+        {
+            let mut store = self.store.lock().map_err(|_| FfiError::LockPoisoned)?;
+            pith_sync::init_sync(&mut store, &transport, &key, gid, device_id)?;
+        }
+        self.sync_status()
+    }
+
+    pub fn sync_join(
+        &self,
+        server_url: String,
+        token: String,
+        key_base32: String,
+        graph_id: String,
+    ) -> Result<FfiSyncStatus, FfiError> {
+        let key = pith_sync::GraphKey::from_grouped_base32(&key_base32)?;
+        let gid = parse_id(&graph_id)?;
+        let device_id = Id::new();
+        let transport = pith_sync::HttpTransport::new(server_url, token);
+        {
+            let mut store = self.store.lock().map_err(|_| FfiError::LockPoisoned)?;
+            pith_sync::join_sync(&mut store, &transport, &key, gid, device_id)?;
+        }
+        self.sync_status()
+    }
+
+    pub fn sync_cycle(
+        &self,
+        server_url: String,
+        token: String,
+        key_base32: String,
+    ) -> Result<FfiSyncOutcome, FfiError> {
+        let key = pith_sync::GraphKey::from_grouped_base32(&key_base32)?;
+        let transport = pith_sync::HttpTransport::new(server_url, token);
+        let mut store = self.store.lock().map_err(|_| FfiError::LockPoisoned)?;
+        let mut backoff = self.backoff.lock().map_err(|_| FfiError::LockPoisoned)?;
+        let outcome = pith_sync::cycle(
+            &mut store,
+            &transport,
+            &key,
+            &pith_sync::SyncConfig::default(),
+            &pith_sync::SystemClock,
+            &mut backoff,
+        )?;
+        Ok(outcome.into())
     }
 
     pub fn import_logseq_db(
@@ -2682,6 +2916,31 @@ pub fn new_id() -> String {
 #[uniffi::export]
 pub fn order_key_between(lower: Option<String>, upper: Option<String>) -> Result<String, FfiError> {
     Ok(order::between(lower.as_deref(), upper.as_deref())?)
+}
+
+#[uniffi::export]
+pub fn sync_generate_key() -> String {
+    pith_sync::GraphKey::generate().to_grouped_base32()
+}
+
+#[uniffi::export]
+pub fn sync_validate_key(raw: String) -> bool {
+    pith_sync::GraphKey::from_grouped_base32(&raw).is_ok()
+}
+
+#[uniffi::export]
+pub fn sync_long_poll(
+    server_url: String,
+    token: String,
+    graph_id: String,
+    after_seq: i64,
+    wait_secs: u64,
+) -> Result<bool, FfiError> {
+    use pith_sync::Transport;
+    let gid = parse_id(&graph_id)?;
+    let transport = pith_sync::HttpTransport::new(server_url, token);
+    let resp = transport.get_entries(gid, after_seq, 1, wait_secs)?;
+    Ok(!resp.entries.is_empty())
 }
 
 fn parse_id(raw: &str) -> Result<Id, FfiError> {

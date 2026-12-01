@@ -170,3 +170,19 @@ fn ffi_document_mode_read_edit_find_and_convert() -> Result<()> {
     assert!(!page_after.document_mode);
     Ok(())
 }
+
+#[test]
+fn ffi_sync_key_validation_and_initial_status() -> Result<()> {
+    let key = pith_ffi::sync_generate_key();
+    assert!(pith_ffi::sync_validate_key(key.clone()));
+    assert!(!pith_ffi::sync_validate_key("not-a-valid-key".to_string()));
+
+    let graph = PithGraph::open_in_memory()?;
+    let status = graph.sync_status()?;
+    assert!(!status.enabled);
+    assert_eq!(status.graph_id, None);
+    assert_eq!(status.pending_count, 0);
+    assert_eq!(status.conflict_count, 0);
+    assert!(graph.sync_conflicts()?.is_empty());
+    Ok(())
+}

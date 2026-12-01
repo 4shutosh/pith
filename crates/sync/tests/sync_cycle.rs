@@ -749,3 +749,163 @@ fn checkpoints_detect_out_of_band_corruption_and_stay_clean_across_simulation() 
     }
     res
 }
+
+struct SimRng(u64);
+
+impl SimRng {
+    fn next_u64(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        x
+    }
+
+    fn gen_range(&mut self, bound: usize) -> usize {
+        (self.next_u64() as usize) % bound
+    }
+}
+
+#[test]
+fn checkpoints_never_diverge_across_multi_replica_simulation() -> Result<()> {
+    let config = SyncConfig::default();
+    let clock = SystemClock;
+
+    for seed in 1u64..=30 {
+        let mut rng = SimRng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        let server = MemoryServer::new();
+        let key = GraphKey::generate();
+        let graph_id = Id::new();
+
+        let mut replicas = [
+            Store::open_in_memory()?,
+            Store::open_in_memory()?,
+            Store::open_in_memory()?,
+        ];
+        init_sync(&mut replicas[0], &server, &key, graph_id, Id::new())?;
+        join_sync(&mut replicas[1], &server, &key, graph_id, Id::new())?;
+        join_sync(&mut replicas[2], &server, &key, graph_id, Id::new())?;
+
+        let mut known_pages: Vec<Id> = Vec::new();
+        let mut known_blocks: Vec<(Id, Id)> = Vec::new();
+
+        for step in 0..60usize {
+            let r = rng.gen_range(3);
+            let choice = rng.gen_range(10);
+            let op = match choice {
+                0 | 1 if known_pages.len() < 4 => {
+                    let pid = Id::new();
+                    known_pages.push(pid);
+                    Some(Op::CreatePage {
+                        id: pid,
+                        title: format!("Page-{seed}-{step}"),
+                        journal_day: None,
+                        document_mode: false,
+                    })
+                }
+                2 if !known_pages.is_empty() => {
+                    let pid = known_pages[rng.gen_range(known_pages.len())];
+                    Some(Op::RenamePage {
+                        id: pid,
+                        title: format!("Renamed-{seed}-{step}"),
+                        expected_version: None,
+                    })
+                }
+                3 | 4 if !known_pages.is_empty() => {
+                    let pid = known_pages[rng.gen_range(known_pages.len())];
+                    let bid = Id::new();
+                    known_blocks.push((bid, pid));
+                    Some(Op::InsertBlock {
+                        id: bid,
+                        page_id: pid,
+                        parent_id: None,
+                        order_key: format!("k{step:04}"),
+                        content: format!("text-{seed}-{step}"),
+                    })
+                }
+                5 | 6 if !known_blocks.is_empty() => {
+                    let (bid, _) = known_blocks[rng.gen_range(known_blocks.len())];
+                    Some(Op::UpdateBlock {
+                        id: bid,
+                        content: format!("edited-{seed}-{step}"),
+                        expected_version: None,
+                    })
+                }
+                7 if !known_blocks.is_empty() => {
+                    let (bid, _) = known_blocks[rng.gen_range(known_blocks.len())];
+                    Some(Op::SetCollapsed {
+                        id: bid,
+                        collapsed: (step % 2) == 0,
+                    })
+                }
+                8 if !known_pages.is_empty() => {
+                    let pid = known_pages[rng.gen_range(known_pages.len())];
+                    Some(Op::SetPageFavorite {
+                        id: pid,
+                        favorite: (step % 2) == 0,
+                    })
+                }
+                9 if !known_blocks.is_empty() => {
+                    let (bid, _) = known_blocks[rng.gen_range(known_blocks.len())];
+                    if (step % 2) == 0 {
+                        Some(Op::DeleteBlock {
+                            id: bid,
+                            expected_version: None,
+                        })
+                    } else {
+                        Some(Op::RestoreBlock { id: bid })
+                    }
+                }
+                _ => None,
+            };
+
+            if let Some(op) = op {
+                let _ = replicas[r].apply_ops(&[op], &meta("sim"));
+            }
+
+            if rng.gen_range(3) == 0 {
+                let sr = rng.gen_range(3);
+                let out = cycle(
+                    &mut replicas[sr],
+                    &server,
+                    &key,
+                    &config,
+                    &clock,
+                    &mut BackoffState::new(),
+                )?;
+                assert!(
+                    matches!(out, SyncOutcome::Synced { .. }),
+                    "seed {seed} step {step} replica {sr}: unexpected outcome {out:?}"
+                );
+            }
+        }
+
+        for _ in 0..2 {
+            for (idx, replica) in replicas.iter_mut().enumerate() {
+                let out = cycle(
+                    replica,
+                    &server,
+                    &key,
+                    &config,
+                    &clock,
+                    &mut BackoffState::new(),
+                )?;
+                assert!(
+                    matches!(out, SyncOutcome::Synced { .. }),
+                    "seed {seed} final replica {idx}: unexpected outcome {out:?}"
+                );
+            }
+        }
+
+        let c0 = replicas[0].canonical_state_bytes()?;
+        let c1 = replicas[1].canonical_state_bytes()?;
+        let c2 = replicas[2].canonical_state_bytes()?;
+        assert_eq!(c0, c1, "seed {seed}: replica 0 and 1 diverged");
+        assert_eq!(c0, c2, "seed {seed}: replica 0 and 2 diverged");
+        for replica in &replicas {
+            replica.check_invariants()?;
+        }
+    }
+    Ok(())
+}

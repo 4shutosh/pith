@@ -15,6 +15,7 @@ path = "src/bin/uniffi_bindgen.rs"
 [dependencies]
 pith-core = { path = "../core" }
 pith-md = { path = "../md" }
+pith-sync = { path = "../sync" }
 thiserror.workspace = true
 uniffi = { workspace = true, features = ["cli"] }
 uuid.workspace = true

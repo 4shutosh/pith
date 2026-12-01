@@ -11,7 +11,7 @@ final class RefreshPlanTests: XCTestCase {
         stale: [String] = []
     ) -> FfiGraphChanges {
         FfiGraphChanges(
-            cursor: FfiChangeCursor(txnSeq: 9, viewSeq: 4),
+            cursor: FfiChangeCursor(txnSeq: 9, viewSeq: 4, rebaseEpoch: 0),
             reloadAll: reloadAll,
             pages: pages,
             restructuredPages: restructured,

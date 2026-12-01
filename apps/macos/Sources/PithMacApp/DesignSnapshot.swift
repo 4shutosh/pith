@@ -81,6 +81,14 @@ enum DesignSnapshot {
 
             controller.showSettings()
             await capture(window, directory, "\(mode.rawValue)-9-settings")
+            scrollLongestToBottom(in: window)
+            await capture(window, directory, "\(mode.rawValue)-9-settings-sync")
+            for width in [520, 380] {
+                window.setContentSize(NSSize(width: width, height: 820))
+                scrollLongestToBottom(in: window)
+                await capture(window, directory, "\(mode.rawValue)-9-settings-\(width)")
+            }
+            window.setContentSize(NSSize(width: 1280, height: 820))
 
             await controller.refreshTags().value
             if let tag = controller.tags.tags.max(by: { $0.counts.open < $1.counts.open }) {

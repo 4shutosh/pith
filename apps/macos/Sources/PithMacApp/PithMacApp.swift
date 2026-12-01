@@ -158,6 +158,8 @@ struct ContentView: View {
                             maximumWidth: EditorLayout.directoryWidth
                         )
                         SettingsView(
+                            controller: controller,
+                            sync: controller.sync,
                             settings: settings,
                             themeMode: $themeMode,
                             todayTitle: controller.todayTitle,
@@ -188,7 +190,7 @@ struct ContentView: View {
 
 
                 HStack(spacing: 0) {
-                    Sidebar(controller: controller, shortcuts: shortcuts, tags: controller.tags, showSearch: $showSearch)
+                    Sidebar(controller: controller, shortcuts: shortcuts, tags: controller.tags, sync: controller.sync, showSearch: $showSearch)
                         .padding(.top, topBarHeight)
                         .frame(width: Self.sidebarWidth)
                         .background(Theme.sidebar)
@@ -428,11 +430,15 @@ final class AppBootstrap: ObservableObject {
         )
         do {
             let graph = try PithGraph.open(path: dbPath)
+            let isSnapshot = DesignSnapshot.outputDirectory != nil
             self.controller = try OutlinerController(
                 graph: graph,
                 shortcuts: ShortcutStore.shared,
                 worker: try GraphWorker(path: dbPath),
-                background: try GraphWorker(path: dbPath, qos: .utility)
+                background: try GraphWorker(path: dbPath, qos: .utility),
+                dbPath: dbPath,
+                credentialStore: isSnapshot ? InMemoryCredentialStore() : KeychainCredentialStore(),
+                autoStartSync: !isSnapshot
             )
             self.startupError = nil
         } catch {

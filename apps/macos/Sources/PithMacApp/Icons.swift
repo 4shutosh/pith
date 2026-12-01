@@ -357,6 +357,29 @@ struct HashIcon: View {
     }
 }
 
+struct SyncIcon: View {
+    var body: some View {
+        Canvas { context, size in
+            let center = CGPoint(x: size.width / 2, y: size.height / 2)
+            let radius = size.width * 0.34
+            var arcs = Path()
+            arcs.addArc(center: center, radius: radius, startAngle: .degrees(-150), endAngle: .degrees(-20), clockwise: false)
+            arcs.move(to: CGPoint(x: center.x + radius * cos(-20 * .pi / 180) - 2.6, y: center.y + radius * sin(-20 * .pi / 180) - 0.6))
+            arcs.addLine(to: CGPoint(x: center.x + radius * cos(-20 * .pi / 180), y: center.y + radius * sin(-20 * .pi / 180)))
+            arcs.addLine(to: CGPoint(x: center.x + radius * cos(-20 * .pi / 180) - 0.5, y: center.y + radius * sin(-20 * .pi / 180) - 2.6))
+
+            arcs.move(to: CGPoint(x: center.x + radius * cos(30 * .pi / 180), y: center.y + radius * sin(30 * .pi / 180)))
+            arcs.addArc(center: center, radius: radius, startAngle: .degrees(30), endAngle: .degrees(160), clockwise: false)
+            arcs.move(to: CGPoint(x: center.x + radius * cos(160 * .pi / 180) + 2.6, y: center.y + radius * sin(160 * .pi / 180) + 0.6))
+            arcs.addLine(to: CGPoint(x: center.x + radius * cos(160 * .pi / 180), y: center.y + radius * sin(160 * .pi / 180)))
+            arcs.addLine(to: CGPoint(x: center.x + radius * cos(160 * .pi / 180) + 0.5, y: center.y + radius * sin(160 * .pi / 180) + 2.6))
+
+            context.stroke(arcs, with: .foreground, style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
+        }
+        .frame(width: 15, height: 15)
+    }
+}
+
 struct InProgressIcon: View {
     var body: some View {
         Canvas { context, size in

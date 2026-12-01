@@ -94,6 +94,7 @@ public final class OutlinerController: ObservableObject {
     public let transfer = TransferState()
     public let tags = TaskTagsModel()
     public let tasks = TasksModel()
+    public private(set) var sync: SyncStateModel!
     public let actor: String
     public let todayTitle: String
     public var debounceNanoseconds: UInt64 = 300_000_000
@@ -179,7 +180,10 @@ public final class OutlinerController: ObservableObject {
         actor: String = "me",
         shortcuts: ShortcutStore? = nil,
         worker: GraphWorker? = nil,
-        background: GraphWorker? = nil
+        background: GraphWorker? = nil,
+        dbPath: String? = nil,
+        credentialStore: SyncCredentialStore? = nil,
+        autoStartSync: Bool = false
     ) throws {
         self.graph = graph
         self.worker = worker ?? GraphWorker(graph: graph)
@@ -191,6 +195,18 @@ public final class OutlinerController: ObservableObject {
         self.lastDataVersion = try graph.dataVersion()
         self.changeCursor = try graph.changeCursor()
         self.isJournalStream = true
+        self.sync = SyncStateModel(
+            background: self.background,
+            credentialStore: credentialStore ?? InMemoryCredentialStore(),
+            accountKey: dbPath ?? "in-memory",
+            onRemoteApplied: { [weak self] in
+                self?.pollExternalChanges()
+            },
+            onJoinedReload: { [weak self] in
+                self?.reloadAfterSyncJoin()
+            },
+            autoStart: autoStartSync
+        )
         document.host = DocumentSession.Host(
             meta: { [weak self] summary, group in
                 FfiTxMeta(writer: .user, actor: self?.actor ?? actor, session: nil, summary: summary, undoGroup: group)
@@ -348,11 +364,15 @@ public final class OutlinerController: ObservableObject {
         }
     }
 
-    public func applyChanges() {
+    public func applyChanges(fromRemote: Bool = false) {
         do {
+            let previousCursor = changeCursor
             let changes = try graph.changesAfter(cursor: changeCursor)
             let plan = RefreshPlan.make(changes, visiblePages: visiblePageIds, loadedRows: loadedRowIds)
             changeCursor = changes.cursor
+            if !fromRemote && changes.cursor != previousCursor {
+                sync.noteLocalWrite()
+            }
             if changes.reloadAll || changes.tasksChanged {
                 refreshTags()
                 refreshTasks()
@@ -2301,9 +2321,18 @@ public final class OutlinerController: ObservableObject {
             let currentVersion = try graph.dataVersion()
             guard currentVersion != lastDataVersion else { return }
             lastDataVersion = currentVersion
-            applyChanges()
+            applyChanges(fromRemote: true)
         } catch {
             report(error)
+        }
+    }
+
+    public func reloadAfterSyncJoin() {
+        run {
+            lastDataVersion = try graph.dataVersion()
+            changeCursor = try graph.changeCursor()
+            try showTodayJournal()
+            refreshTags()
         }
     }
 

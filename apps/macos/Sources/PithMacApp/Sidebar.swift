@@ -7,6 +7,7 @@ struct Sidebar: View {
     @ObservedObject var shortcuts: ShortcutStore
     @ObservedObject var sidebarStore: SidebarStore = .shared
     @ObservedObject var tags: TaskTagsModel
+    @ObservedObject var sync: SyncStateModel
     @ObservedObject private var settings = AppSettings.shared
     @Binding var showSearch: Bool
     @Namespace private var selectionNamespace
@@ -123,6 +124,11 @@ struct Sidebar: View {
                 .padding(.bottom, 8)
 
             VStack(spacing: 1) {
+                if sync.phase != .disabled {
+                    SidebarSyncStatusRow(phase: sync.phase, conflictCount: sync.conflicts.count) {
+                        controller.showSettings()
+                    }
+                }
                 SidebarNavItem(
                     title: "Shortcuts",
                     shortcut: shortcuts.displayString(for: .openShortcuts),
@@ -443,6 +449,60 @@ enum SidebarMetrics {
     static let textRail: CGFloat = rowInset + iconWidth + iconGap
     static let nestedInset: CGFloat = textRail
     static let rowHeight: CGFloat = 28
+}
+
+private struct SidebarSyncStatusRow: View {
+    let phase: SyncPhase
+    let conflictCount: Int
+    let action: () -> Void
+    @State private var isHovered = false
+
+    private var tint: Color {
+        switch phase {
+        case .diverged, .needsUpdate, .refused:
+            return Theme.danger
+        case .pending:
+            return Theme.accent
+        case .synced, .syncing, .offline, .disabled:
+            return Theme.textTertiary
+        }
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: SidebarMetrics.iconGap) {
+                SyncIcon()
+                    .foregroundColor(tint)
+                    .frame(width: SidebarMetrics.iconWidth, alignment: .center)
+                Text(phase.sidebarLabel)
+                    .font(Typography.ui(TypeScale.meta, phase.isWarning ? .medium : .regular))
+                    .foregroundColor(phase.isWarning ? Theme.danger : (isHovered ? Theme.textPrimary : Theme.textTertiary))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if conflictCount > 0 {
+                    Text("\(conflictCount)")
+                        .font(Typography.ui(TypeScale.label, .medium))
+                        .foregroundColor(Theme.accent)
+                        .padding(.horizontal, 5)
+                        .frame(height: 16)
+                        .background(Capsule().fill(Theme.canvas))
+                        .overlay(Capsule().stroke(Theme.divider, lineWidth: 1))
+                }
+            }
+            .padding(.horizontal, SidebarMetrics.rowInset)
+            .frame(height: SidebarMetrics.rowHeight)
+            .background {
+                if isHovered {
+                    RoundedRectangle(cornerRadius: 6).fill(Theme.hover)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .cursor(.pointingHand)
+        .onHover { isHovered = $0 }
+        .accessibilityLabel("Sync status: \(phase.sidebarLabel)")
+    }
 }
 
 private struct SearchFieldButton: View {
