@@ -495,7 +495,7 @@ fn apply_remote_txn_entry(
         };
 
         let applied = apply_single_op_with_mode(tx, &op, &meta, entry.ts, ApplyMode::Remote)?;
-        if let Op::RenamePage { id, .. } = &op {
+        if let Op::RenamePage { id, .. } | Op::CreatePage { id, .. } = &op {
             renamed_pages.insert(*id);
         }
 
@@ -2561,7 +2561,7 @@ impl Store {
             let mut txn_touched = BTreeSet::new();
             let mut txn_renamed = BTreeSet::new();
             for item in &applied_ops {
-                if let Op::RenamePage { id, .. } = &item.forward {
+                if let Op::RenamePage { id, .. } | Op::CreatePage { id, .. } = &item.forward {
                     txn_renamed.insert(*id);
                 }
                 txn_touched.extend(item.touched.iter().copied());
