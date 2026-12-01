@@ -1979,7 +1979,7 @@ fn apply_single_op(tx: &Transaction<'_>, op: &Op, meta: &TxMeta, now: i64) -> Re
 }
 
 pub(crate) fn apply_single_op_with_mode(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     op: &Op,
     meta: &TxMeta,
     now: i64,
@@ -2601,7 +2601,7 @@ fn verify_tag_flags(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-fn verify_invariants_conn(conn: &Connection) -> Result<()> {
+pub(crate) fn verify_invariants_conn(conn: &Connection) -> Result<()> {
     verify_tag_flags(conn)?;
     let mut page_stmt = conn.prepare("SELECT id FROM pages WHERE deleted_at IS NULL")?;
     let mut live_pages = HashSet::new();
@@ -2704,7 +2704,7 @@ fn verify_invariants_conn(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-fn live_default_tag_other_than(tx: &Transaction<'_>, id: Id) -> Result<Option<Id>> {
+fn live_default_tag_other_than(tx: &Connection, id: Id) -> Result<Option<Id>> {
     let bytes: Option<Vec<u8>> = tx
         .query_row(
             "SELECT id FROM pages WHERE default_tag = 1 AND deleted_at IS NULL AND id <> ?1",
@@ -2720,7 +2720,7 @@ fn live_default_tag_other_than(tx: &Transaction<'_>, id: Id) -> Result<Option<Id
         .transpose()
 }
 
-fn fetch_page(tx: &Transaction<'_>, id: Id) -> Result<Option<Page>> {
+pub(crate) fn fetch_page(tx: &Connection, id: Id) -> Result<Option<Page>> {
     tx.query_row(
         "SELECT id, title, title_lower, journal_day, document_mode,
                 created_at, updated_at, created_by, updated_by, deleted_at, version, favorite, tracked, default_tag
@@ -2732,7 +2732,7 @@ fn fetch_page(tx: &Transaction<'_>, id: Id) -> Result<Option<Page>> {
     .map_err(Error::from)
 }
 
-fn require_live_page(tx: &Transaction<'_>, id: Id) -> Result<Page> {
+fn require_live_page(tx: &Connection, id: Id) -> Result<Page> {
     let page = fetch_page(tx, id)?.ok_or(Error::NotFound(id))?;
     if page.deleted_at.is_some() {
         return Err(Error::DeletedEntity(id));
@@ -2740,7 +2740,7 @@ fn require_live_page(tx: &Transaction<'_>, id: Id) -> Result<Page> {
     Ok(page)
 }
 
-fn fetch_block(tx: &Transaction<'_>, id: Id) -> Result<Option<Block>> {
+pub(crate) fn fetch_block(tx: &Connection, id: Id) -> Result<Option<Block>> {
     tx.query_row(
         "SELECT id, page_id, parent_id, order_key, content, collapsed,
                 created_at, updated_at, created_by, updated_by, deleted_at, version
@@ -2752,7 +2752,7 @@ fn fetch_block(tx: &Transaction<'_>, id: Id) -> Result<Option<Block>> {
     .map_err(Error::from)
 }
 
-fn require_live_block(tx: &Transaction<'_>, id: Id) -> Result<Block> {
+fn require_live_block(tx: &Connection, id: Id) -> Result<Block> {
     let block = fetch_block(tx, id)?.ok_or(Error::NotFound(id))?;
     if block.deleted_at.is_some() {
         return Err(Error::DeletedEntity(id));
@@ -2774,7 +2774,7 @@ fn check_version(id: Id, expected: Option<i64>, actual: i64) -> Result<()> {
 }
 
 fn ensure_page_title_available(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     page_id: Id,
     title_lower: &str,
     exclude_id: Option<Id>,
@@ -2801,7 +2801,7 @@ fn ensure_page_title_available(
 }
 
 fn ensure_journal_day_available(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     page_id: Id,
     journal_day: i32,
     exclude_id: Option<Id>,
@@ -2826,7 +2826,11 @@ fn ensure_journal_day_available(
     Ok(())
 }
 
-fn ensure_not_ancestor(tx: &Transaction<'_>, candidate_ancestor: Id, start: Id) -> Result<()> {
+pub(crate) fn ensure_not_ancestor(
+    tx: &Connection,
+    candidate_ancestor: Id,
+    start: Id,
+) -> Result<()> {
     let mut cur = Some(start);
     let mut visited = HashSet::new();
     while let Some(cid) = cur {
@@ -2855,7 +2859,7 @@ fn ensure_not_ancestor(tx: &Transaction<'_>, candidate_ancestor: Id, start: Id) 
     Ok(())
 }
 
-fn collect_live_descendants(tx: &Transaction<'_>, root_id: Id) -> Result<Vec<Id>> {
+fn collect_live_descendants(tx: &Connection, root_id: Id) -> Result<Vec<Id>> {
     let mut result = Vec::new();
     let mut queue = VecDeque::new();
     queue.push_back(root_id);
@@ -2880,7 +2884,7 @@ fn collect_live_descendants(tx: &Transaction<'_>, root_id: Id) -> Result<Vec<Id>
     Ok(result)
 }
 
-fn collect_all_descendants(tx: &Transaction<'_>, root_id: Id) -> Result<Vec<Id>> {
+fn collect_all_descendants(tx: &Connection, root_id: Id) -> Result<Vec<Id>> {
     let mut result = Vec::new();
     let mut visited = HashSet::new();
     visited.insert(root_id);
@@ -2908,7 +2912,7 @@ fn collect_all_descendants(tx: &Transaction<'_>, root_id: Id) -> Result<Vec<Id>>
     Ok(result)
 }
 
-fn collect_page_live_blocks_top_down(tx: &Transaction<'_>, page_id: Id) -> Result<Vec<Id>> {
+fn collect_page_live_blocks_top_down(tx: &Connection, page_id: Id) -> Result<Vec<Id>> {
     let mut result = Vec::new();
     let mut queue = VecDeque::new();
 

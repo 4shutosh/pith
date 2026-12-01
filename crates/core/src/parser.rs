@@ -553,6 +553,44 @@ where
     Ok(out)
 }
 
+pub fn remap_page_ids(content: &str, remap: &std::collections::HashMap<Id, Id>) -> String {
+    if remap.is_empty() {
+        return content.to_string();
+    }
+    let mut out = String::with_capacity(content.len());
+    for span in tokenize(content) {
+        match span {
+            Span::Text(s) | Span::Code(s) => out.push_str(s),
+            Span::BlockRef { raw, .. } | Span::SimpleTag { raw, .. } => out.push_str(raw),
+            Span::PageLink { target, raw } => match target {
+                RefTarget::Id(id) => {
+                    if let Some(&mapped) = remap.get(&id) {
+                        out.push_str("[[");
+                        out.push_str(&mapped.to_string());
+                        out.push_str("]]");
+                    } else {
+                        out.push_str(raw);
+                    }
+                }
+                RefTarget::Title(_) => out.push_str(raw),
+            },
+            Span::BracketTag { target, raw } => match target {
+                RefTarget::Id(id) => {
+                    if let Some(&mapped) = remap.get(&id) {
+                        out.push_str("#[[");
+                        out.push_str(&mapped.to_string());
+                        out.push_str("]]");
+                    } else {
+                        out.push_str(raw);
+                    }
+                }
+                RefTarget::Title(_) => out.push_str(raw),
+            },
+        }
+    }
+    out
+}
+
 pub fn render_page_refs<F, E>(content: &str, mut lookup: F) -> std::result::Result<String, E>
 where
     F: FnMut(Id) -> std::result::Result<Option<String>, E>,

@@ -1,5 +1,7 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::io::Write;
 
+use chrono::{DateTime, Datelike};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -7,11 +9,18 @@ use serde_json::Value;
 use crate::derive;
 use crate::error::{Error, Result};
 use crate::id::Id;
+use crate::journal::format_journal_day;
 use crate::ops::Op;
-use crate::store::{ApplyMode, Store, apply_single_op_with_mode, verify_touched_invariants};
+use crate::order;
+use crate::parser;
+use crate::store::{
+    AppliedOp, ApplyMode, Store, apply_single_op_with_mode, ensure_not_ancestor, fetch_block,
+    fetch_page, verify_touched_invariants,
+};
 use crate::types::{Origin, TxMeta};
 
 pub const SYNC_ENTRY_FORMAT: u32 = 1;
+const CANONICAL_STATE_VERSION: u8 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncState {
@@ -128,6 +137,80 @@ struct RawViewEntry {
     ts: i64,
     actor: String,
     op: Value,
+}
+
+struct StoredPendingOp {
+    forward: Op,
+    inverse: Vec<Op>,
+}
+
+struct StoredPendingTxn {
+    id: Id,
+    device_id: Option<Id>,
+    ts: i64,
+    origin: Origin,
+    actor: String,
+    session: Option<String>,
+    summary: String,
+    undoes: Option<Id>,
+    undo_group: Option<String>,
+    ops: Vec<StoredPendingOp>,
+}
+
+struct StoredPendingView {
+    id: Id,
+    device_id: Option<Id>,
+    ts: i64,
+    actor: String,
+    op: Op,
+}
+
+enum SavedEntityVersion {
+    Block { version: i64, content: String },
+    Page { version: i64, title: String },
+}
+
+#[derive(Default)]
+struct RemoteEffects {
+    content_edited: HashSet<Id>,
+    moved: HashSet<Id>,
+    deleted: HashSet<Id>,
+    created: HashSet<Id>,
+    subtree_touched: HashSet<Id>,
+    page_touched: HashSet<Id>,
+    renamed: HashSet<Id>,
+}
+
+impl RemoteEffects {
+    fn mentions_any(&self, ids: &[Id]) -> bool {
+        ids.iter().any(|id| {
+            self.content_edited.contains(id)
+                || self.moved.contains(id)
+                || self.deleted.contains(id)
+                || self.created.contains(id)
+                || self.subtree_touched.contains(id)
+                || self.page_touched.contains(id)
+                || self.renamed.contains(id)
+        })
+    }
+}
+
+#[derive(Default)]
+struct RebaseState {
+    page_remap: HashMap<Id, Id>,
+    copy_of: HashMap<Id, Id>,
+}
+
+enum RestoreOutcome {
+    AlreadyLive,
+    Restored,
+    Blocked { holder_page: Option<Id> },
+}
+
+struct ConflictRecord {
+    kind: &'static str,
+    entity_id: Id,
+    copy_id: Option<Id>,
 }
 
 pub fn encode_entry(entry: &SyncEntry) -> Result<String> {
@@ -361,10 +444,27 @@ fn mark_own_entry_seq(tx: &Transaction<'_>, seq: i64, entry: &SyncEntry) -> Resu
     Ok(())
 }
 
+fn block_ancestors(tx: &Transaction<'_>, id: Id) -> Result<Vec<Id>> {
+    let mut ancestors = Vec::new();
+    let mut seen = HashSet::new();
+    seen.insert(id);
+    let mut cur = fetch_block(tx, id)?.and_then(|b| b.parent_id);
+    while let Some(pid) = cur {
+        if !seen.insert(pid) {
+            break;
+        }
+        ancestors.push(pid);
+        cur = fetch_block(tx, pid)?.and_then(|b| b.parent_id);
+    }
+    Ok(ancestors)
+}
+
 fn apply_remote_txn_entry(
     tx: &Transaction<'_>,
     server_seq: i64,
     entry: &SyncTxnEntry,
+    mut effects: Option<&mut RemoteEffects>,
+    batch_touched: &mut BTreeSet<Id>,
 ) -> Result<()> {
     let meta = TxMeta {
         origin: entry.origin,
@@ -379,16 +479,84 @@ fn apply_remote_txn_entry(
 
     for raw_op in &entry.ops {
         let op = raw_op.without_expected_version();
+        let pre_update_content = match &op {
+            Op::UpdateBlock { id, .. } => fetch_block(tx, *id)?.map(|b| (b.content, b.page_id)),
+            _ => None,
+        };
+        let pre_move_info = match &op {
+            Op::MoveBlock { id, .. } => {
+                if let Some(b) = fetch_block(tx, *id)? {
+                    Some((b.page_id, block_ancestors(tx, *id)?))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+
         let applied = apply_single_op_with_mode(tx, &op, &meta, entry.ts, ApplyMode::Remote)?;
         if let Op::RenamePage { id, .. } = &op {
             renamed_pages.insert(*id);
         }
+
+        if let Some(eff) = effects.as_deref_mut() {
+            match &op {
+                Op::CreatePage { id, .. } => {
+                    eff.created.insert(*id);
+                }
+                Op::RenamePage { id, .. } => {
+                    eff.renamed.insert(*id);
+                }
+                Op::DeletePage { .. } => {
+                    eff.deleted.extend(applied.touched.iter().copied());
+                }
+                Op::InsertBlock { id, page_id, .. } => {
+                    eff.created.insert(*id);
+                    eff.page_touched.insert(*page_id);
+                    eff.subtree_touched.extend(block_ancestors(tx, *id)?);
+                }
+                Op::UpdateBlock { id, content, .. } => {
+                    if let Some((old_content, page_id)) = pre_update_content {
+                        if old_content != *content {
+                            eff.content_edited.insert(*id);
+                        }
+                        eff.page_touched.insert(page_id);
+                    }
+                    eff.subtree_touched.extend(block_ancestors(tx, *id)?);
+                }
+                Op::MoveBlock { id, page_id, .. } => {
+                    eff.moved.insert(*id);
+                    eff.page_touched.insert(*page_id);
+                    if let Some((old_page_id, old_ancestors)) = pre_move_info {
+                        eff.page_touched.insert(old_page_id);
+                        eff.subtree_touched.extend(old_ancestors);
+                    }
+                    eff.subtree_touched.extend(block_ancestors(tx, *id)?);
+                }
+                Op::DeleteBlock { .. } => {
+                    eff.deleted.extend(applied.touched.iter().copied());
+                }
+                Op::RestoreBlock { id } => {
+                    if let Some(b) = fetch_block(tx, *id)? {
+                        eff.page_touched.insert(b.page_id);
+                    }
+                    eff.subtree_touched.extend(block_ancestors(tx, *id)?);
+                }
+                Op::RestorePage { .. }
+                | Op::SetCollapsed { .. }
+                | Op::SetPageFavorite { .. }
+                | Op::SetPageTracked { .. }
+                | Op::SetPageDefaultTag { .. }
+                | Op::SetPageDocumentMode { .. } => {}
+            }
+        }
+
         all_touched.extend(applied.touched.iter().copied());
         applied_content.push(applied);
     }
 
     derive::sync_derived_in_tx(tx, &all_touched, &renamed_pages)?;
-    verify_touched_invariants(tx, &all_touched)?;
+    batch_touched.extend(all_touched.iter().copied());
 
     let id_rev = entry.id.reversed_hex();
     tx.execute(
@@ -455,6 +623,1379 @@ fn apply_remote_view_entry(
         ],
     )?;
     Ok(())
+}
+
+fn is_precondition_error(err: &Error) -> bool {
+    matches!(
+        err,
+        Error::NotFound(_)
+            | Error::DeletedEntity(_)
+            | Error::AlreadyExists(_)
+            | Error::PageTitleExists { .. }
+            | Error::JournalDayExists { .. }
+            | Error::CycleDetected(_)
+            | Error::ParentPageMismatch { .. }
+            | Error::TagNotTracked(_)
+            | Error::JournalCannotBeTag(_)
+            | Error::JournalCannotBeDocument(_)
+    )
+}
+
+fn physically_delete_block(tx: &Transaction<'_>, id: Id) -> Result<()> {
+    let seq: Option<i64> = tx
+        .query_row(
+            "SELECT seq FROM blocks WHERE id = ?1",
+            params![id.as_bytes().as_slice()],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(seq) = seq else {
+        return Ok(());
+    };
+    tx.execute(
+        "DELETE FROM refs WHERE src_block = ?1",
+        params![id.as_bytes().as_slice()],
+    )?;
+    tx.execute(
+        "DELETE FROM props WHERE block_id = ?1",
+        params![id.as_bytes().as_slice()],
+    )?;
+    tx.execute(
+        "DELETE FROM tasks WHERE block_id = ?1",
+        params![id.as_bytes().as_slice()],
+    )?;
+    tx.execute("DELETE FROM blocks_fts WHERE rowid = ?1", params![seq])?;
+    tx.execute(
+        "DELETE FROM blocks WHERE id = ?1",
+        params![id.as_bytes().as_slice()],
+    )?;
+    Ok(())
+}
+
+fn physically_delete_page(tx: &Transaction<'_>, id: Id) -> Result<()> {
+    let seq: Option<i64> = tx
+        .query_row(
+            "SELECT seq FROM pages WHERE id = ?1",
+            params![id.as_bytes().as_slice()],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(seq) = seq else {
+        return Ok(());
+    };
+    tx.execute("DELETE FROM pages_fts WHERE rowid = ?1", params![seq])?;
+    tx.execute(
+        "DELETE FROM pages WHERE id = ?1",
+        params![id.as_bytes().as_slice()],
+    )?;
+    Ok(())
+}
+
+fn load_pending_txns(tx: &Transaction<'_>, state: &SyncState) -> Result<Vec<StoredPendingTxn>> {
+    let mut stmt = tx.prepare(
+        "SELECT id, device_id, ts, origin, actor, session, summary, undoes, undo_group
+         FROM txns
+         WHERE server_seq IS NULL
+           AND seq > ?1
+           AND (device_id IS NULL OR device_id = ?2)
+         ORDER BY seq ASC",
+    )?;
+    let mut ops_stmt =
+        tx.prepare("SELECT forward, inverse FROM ops WHERE txn_id = ?1 ORDER BY seq ASC")?;
+    let rows = stmt.query_map(
+        params![state.txn_floor, state.device_id.as_bytes().as_slice()],
+        |r| {
+            Ok((
+                r.get::<_, Vec<u8>>(0)?,
+                r.get::<_, Option<Vec<u8>>>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, Option<String>>(5)?,
+                r.get::<_, String>(6)?,
+                r.get::<_, Option<Vec<u8>>>(7)?,
+                r.get::<_, Option<String>>(8)?,
+            ))
+        },
+    )?;
+
+    let mut out = Vec::new();
+    for row in rows {
+        let (
+            id_bytes,
+            dev_bytes,
+            ts,
+            origin_str,
+            actor,
+            session,
+            summary,
+            undoes_bytes,
+            undo_group,
+        ) = row?;
+        let id = Id::from_slice(&id_bytes)
+            .ok_or_else(|| Error::InvariantViolation("invalid pending txn id".to_string()))?;
+        let device_id = dev_bytes
+            .map(|b| {
+                Id::from_slice(&b).ok_or_else(|| {
+                    Error::InvariantViolation("invalid pending txn device_id".to_string())
+                })
+            })
+            .transpose()?;
+        let origin = Origin::parse(&origin_str)
+            .ok_or_else(|| Error::InvariantViolation(format!("invalid origin: {origin_str}")))?;
+        let undoes = undoes_bytes
+            .map(|b| {
+                Id::from_slice(&b)
+                    .ok_or_else(|| Error::InvariantViolation("invalid undoes id".to_string()))
+            })
+            .transpose()?;
+
+        let mut ops = Vec::new();
+        let op_rows = ops_stmt.query_map(params![id.as_bytes().as_slice()], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?;
+        for op_row in op_rows {
+            let (fwd_json, inv_json) = op_row?;
+            ops.push(StoredPendingOp {
+                forward: serde_json::from_str(&fwd_json)?,
+                inverse: serde_json::from_str(&inv_json)?,
+            });
+        }
+
+        out.push(StoredPendingTxn {
+            id,
+            device_id,
+            ts,
+            origin,
+            actor,
+            session,
+            summary,
+            undoes,
+            undo_group,
+            ops,
+        });
+    }
+    Ok(out)
+}
+
+fn load_pending_views(tx: &Transaction<'_>, state: &SyncState) -> Result<Vec<StoredPendingView>> {
+    let mut stmt = tx.prepare(
+        "SELECT id, device_id, ts, actor, op
+         FROM view_log
+         WHERE server_seq IS NULL
+           AND seq > ?1
+           AND (device_id IS NULL OR device_id = ?2)
+         ORDER BY seq ASC",
+    )?;
+    let rows = stmt.query_map(
+        params![state.view_floor, state.device_id.as_bytes().as_slice()],
+        |r| {
+            Ok((
+                r.get::<_, Option<Vec<u8>>>(0)?,
+                r.get::<_, Option<Vec<u8>>>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+            ))
+        },
+    )?;
+
+    let mut out = Vec::new();
+    for row in rows {
+        let (id_bytes, dev_bytes, ts, actor, op_json) = row?;
+        let id = id_bytes.and_then(|b| Id::from_slice(&b)).ok_or_else(|| {
+            Error::InvariantViolation("missing view_log id on pending row".to_string())
+        })?;
+        let device_id = dev_bytes
+            .map(|b| {
+                Id::from_slice(&b).ok_or_else(|| {
+                    Error::InvariantViolation("invalid pending view device_id".to_string())
+                })
+            })
+            .transpose()?;
+        let op: Op = serde_json::from_str(&op_json)?;
+        out.push(StoredPendingView {
+            id,
+            device_id,
+            ts,
+            actor,
+            op,
+        });
+    }
+    Ok(out)
+}
+
+fn record_pre_rebase_versions(
+    tx: &Transaction<'_>,
+    pending_txns: &[StoredPendingTxn],
+) -> Result<HashMap<Id, SavedEntityVersion>> {
+    let mut touched_ids = BTreeSet::new();
+    let mut stmt = tx.prepare("SELECT block_id FROM txn_blocks WHERE txn_id = ?1")?;
+    for txn in pending_txns {
+        let rows = stmt.query_map(params![txn.id.as_bytes().as_slice()], |r| {
+            r.get::<_, Vec<u8>>(0)
+        })?;
+        for row in rows {
+            let bytes = row?;
+            if let Some(id) = Id::from_slice(&bytes) {
+                touched_ids.insert(id);
+            }
+        }
+    }
+
+    let mut saved = HashMap::new();
+    for id in touched_ids {
+        if let Some(block) = fetch_block(tx, id)? {
+            saved.insert(
+                id,
+                SavedEntityVersion::Block {
+                    version: block.version,
+                    content: block.content,
+                },
+            );
+        } else if let Some(page) = fetch_page(tx, id)? {
+            saved.insert(
+                id,
+                SavedEntityVersion::Page {
+                    version: page.version,
+                    title: page.title,
+                },
+            );
+        }
+    }
+    Ok(saved)
+}
+
+fn find_live_page_by_title_or_journal(
+    tx: &Connection,
+    title_lower: &str,
+    journal_day: Option<i32>,
+    exclude: Option<Id>,
+) -> Result<Option<Id>> {
+    let by_title: Option<Vec<u8>> = tx
+        .query_row(
+            "SELECT id FROM pages WHERE title_lower = ?1 AND deleted_at IS NULL",
+            params![title_lower],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(bytes) = by_title {
+        let id = Id::from_slice(&bytes)
+            .ok_or_else(|| Error::InvariantViolation("invalid page id".to_string()))?;
+        if exclude != Some(id) {
+            return Ok(Some(id));
+        }
+    }
+    if let Some(day) = journal_day {
+        let by_day: Option<Vec<u8>> = tx
+            .query_row(
+                "SELECT id FROM pages WHERE journal_day = ?1 AND deleted_at IS NULL",
+                params![day],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(bytes) = by_day {
+            let id = Id::from_slice(&bytes)
+                .ok_or_else(|| Error::InvariantViolation("invalid page id".to_string()))?;
+            if exclude != Some(id) {
+                return Ok(Some(id));
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn find_free_page_title(tx: &Connection, base: &str, exclude: Id) -> Result<String> {
+    let mut suffix = 2u32;
+    loop {
+        let candidate = format!("{base} ({suffix})");
+        let lower = candidate.to_lowercase();
+        if find_live_page_by_title_or_journal(tx, &lower, None, Some(exclude))?.is_none() {
+            return Ok(candidate);
+        }
+        suffix += 1;
+    }
+}
+
+fn order_key_after_block(tx: &Connection, block_id: Id) -> Result<String> {
+    let block = fetch_block(tx, block_id)?.ok_or(Error::NotFound(block_id))?;
+    let next_key: Option<String> = match block.parent_id {
+        Some(pid) => tx
+            .query_row(
+                "SELECT order_key FROM blocks
+                 WHERE page_id = ?1 AND parent_id = ?2 AND deleted_at IS NULL AND order_key > ?3
+                 ORDER BY order_key ASC
+                 LIMIT 1",
+                params![
+                    block.page_id.as_bytes().as_slice(),
+                    pid.as_bytes().as_slice(),
+                    block.order_key
+                ],
+                |r| r.get(0),
+            )
+            .optional()?,
+        None => tx
+            .query_row(
+                "SELECT order_key FROM blocks
+                 WHERE page_id = ?1 AND parent_id IS NULL AND deleted_at IS NULL AND order_key > ?2
+                 ORDER BY order_key ASC
+                 LIMIT 1",
+                params![block.page_id.as_bytes().as_slice(), block.order_key],
+                |r| r.get(0),
+            )
+            .optional()?,
+    };
+    order::between(Some(&block.order_key), next_key.as_deref())
+}
+
+fn order_key_end_of_page(tx: &Connection, page_id: Id) -> Result<String> {
+    let max_key: Option<String> = tx
+        .query_row(
+            "SELECT MAX(order_key) FROM blocks
+             WHERE page_id = ?1 AND parent_id IS NULL AND deleted_at IS NULL",
+            params![page_id.as_bytes().as_slice()],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten();
+    order::between(max_key.as_deref(), None)
+}
+
+fn utc_journal_day_from_ts(ts_millis: i64) -> (i32, String) {
+    if let Some(dt) = DateTime::from_timestamp_millis(ts_millis) {
+        let date = dt.date_naive();
+        let day = date.year() * 10_000 + (date.month() as i32) * 100 + (date.day() as i32);
+        return (day, format_journal_day(day));
+    }
+    (19700101, "1970-01-01".to_string())
+}
+
+fn remap_op(op: &Op, remap: &HashMap<Id, Id>) -> Op {
+    if remap.is_empty() {
+        return op.without_expected_version();
+    }
+    let map_id = |id: Id| *remap.get(&id).unwrap_or(&id);
+    match op.without_expected_version() {
+        Op::CreatePage {
+            id,
+            title,
+            journal_day,
+            document_mode,
+        } => Op::CreatePage {
+            id,
+            title,
+            journal_day,
+            document_mode,
+        },
+        Op::RenamePage { id, title, .. } => Op::RenamePage {
+            id: map_id(id),
+            title,
+            expected_version: None,
+        },
+        Op::DeletePage { id, .. } => Op::DeletePage {
+            id: map_id(id),
+            expected_version: None,
+        },
+        Op::RestorePage { id } => Op::RestorePage { id: map_id(id) },
+        Op::InsertBlock {
+            id,
+            page_id,
+            parent_id,
+            order_key,
+            content,
+        } => Op::InsertBlock {
+            id,
+            page_id: map_id(page_id),
+            parent_id,
+            order_key,
+            content: parser::remap_page_ids(&content, remap),
+        },
+        Op::UpdateBlock { id, content, .. } => Op::UpdateBlock {
+            id,
+            content: parser::remap_page_ids(&content, remap),
+            expected_version: None,
+        },
+        Op::MoveBlock {
+            id,
+            page_id,
+            parent_id,
+            order_key,
+            ..
+        } => Op::MoveBlock {
+            id,
+            page_id: map_id(page_id),
+            parent_id,
+            order_key,
+            expected_version: None,
+        },
+        Op::DeleteBlock { id, .. } => Op::DeleteBlock {
+            id,
+            expected_version: None,
+        },
+        Op::RestoreBlock { id } => Op::RestoreBlock { id },
+        Op::SetCollapsed { id, collapsed } => Op::SetCollapsed { id, collapsed },
+        Op::SetPageFavorite { id, favorite } => Op::SetPageFavorite {
+            id: map_id(id),
+            favorite,
+        },
+        Op::SetPageTracked { id, tracked } => Op::SetPageTracked {
+            id: map_id(id),
+            tracked,
+        },
+        Op::SetPageDefaultTag { id, is_default } => Op::SetPageDefaultTag {
+            id: map_id(id),
+            is_default,
+        },
+        Op::SetPageDocumentMode { id, document_mode } => Op::SetPageDocumentMode {
+            id: map_id(id),
+            document_mode,
+        },
+    }
+}
+
+fn op_targets(op: &Op) -> Vec<Id> {
+    match op {
+        Op::CreatePage { id, .. }
+        | Op::RenamePage { id, .. }
+        | Op::DeletePage { id, .. }
+        | Op::RestorePage { id }
+        | Op::UpdateBlock { id, .. }
+        | Op::DeleteBlock { id, .. }
+        | Op::RestoreBlock { id }
+        | Op::SetCollapsed { id, .. }
+        | Op::SetPageFavorite { id, .. }
+        | Op::SetPageTracked { id, .. }
+        | Op::SetPageDefaultTag { id, .. }
+        | Op::SetPageDocumentMode { id, .. } => vec![*id],
+        Op::InsertBlock {
+            id,
+            page_id,
+            parent_id,
+            ..
+        }
+        | Op::MoveBlock {
+            id,
+            page_id,
+            parent_id,
+            ..
+        } => {
+            let mut out = vec![*id, *page_id];
+            if let Some(pid) = parent_id {
+                out.push(*pid);
+            }
+            out
+        }
+    }
+}
+
+fn restore_chain_of_page(
+    tx: &Connection,
+    page_id: Id,
+    meta: &TxMeta,
+    ts: i64,
+    out_applied: &mut Vec<AppliedOp>,
+) -> Result<RestoreOutcome> {
+    let Some(page) = fetch_page(tx, page_id)? else {
+        return Ok(RestoreOutcome::Blocked { holder_page: None });
+    };
+    if page.deleted_at.is_none() {
+        return Ok(RestoreOutcome::AlreadyLive);
+    }
+    if let Some(holder) =
+        find_live_page_by_title_or_journal(tx, &page.title_lower, page.journal_day, Some(page_id))?
+    {
+        return Ok(RestoreOutcome::Blocked {
+            holder_page: Some(holder),
+        });
+    }
+    let op = Op::RestorePage { id: page_id };
+    let applied = apply_single_op_with_mode(tx, &op, meta, ts, ApplyMode::Remote)?;
+    out_applied.push(applied);
+    Ok(RestoreOutcome::Restored)
+}
+
+fn restore_chain_of_block(
+    tx: &Connection,
+    block_id: Id,
+    meta: &TxMeta,
+    ts: i64,
+    out_applied: &mut Vec<AppliedOp>,
+) -> Result<RestoreOutcome> {
+    let Some(target) = fetch_block(tx, block_id)? else {
+        return Ok(RestoreOutcome::Blocked { holder_page: None });
+    };
+
+    let mut chain = vec![block_id];
+    let mut seen = HashSet::new();
+    seen.insert(block_id);
+    let mut cur = target.parent_id;
+    let mut root_page_id = target.page_id;
+    while let Some(pid) = cur {
+        if !seen.insert(pid) {
+            return Ok(RestoreOutcome::Blocked { holder_page: None });
+        }
+        let Some(parent) = fetch_block(tx, pid)? else {
+            return Ok(RestoreOutcome::Blocked { holder_page: None });
+        };
+        chain.push(pid);
+        root_page_id = parent.page_id;
+        cur = parent.parent_id;
+    }
+
+    let mut restored_any = false;
+    match restore_chain_of_page(tx, root_page_id, meta, ts, out_applied)? {
+        RestoreOutcome::Blocked { holder_page } => {
+            return Ok(RestoreOutcome::Blocked { holder_page });
+        }
+        RestoreOutcome::Restored => restored_any = true,
+        RestoreOutcome::AlreadyLive => {}
+    }
+
+    for &bid in chain.iter().rev() {
+        let Some(b) = fetch_block(tx, bid)? else {
+            return Ok(RestoreOutcome::Blocked { holder_page: None });
+        };
+        if b.deleted_at.is_some() {
+            let op = Op::RestoreBlock { id: bid };
+            let applied = apply_single_op_with_mode(tx, &op, meta, ts, ApplyMode::Remote)?;
+            out_applied.push(applied);
+            restored_any = true;
+        }
+    }
+
+    if restored_any {
+        Ok(RestoreOutcome::Restored)
+    } else {
+        Ok(RestoreOutcome::AlreadyLive)
+    }
+}
+
+fn make_conflict_copy(
+    tx: &Connection,
+    target_block: Id,
+    text: &str,
+    meta: &TxMeta,
+    ts: i64,
+    out_applied: &mut Vec<AppliedOp>,
+) -> Result<Id> {
+    let target = fetch_block(tx, target_block)?.ok_or(Error::NotFound(target_block))?;
+    let order_key = order_key_after_block(tx, target_block)?;
+    let copy_id = Id::new();
+    let op = Op::InsertBlock {
+        id: copy_id,
+        page_id: target.page_id,
+        parent_id: target.parent_id,
+        order_key,
+        content: format!("{text}\nconflict-of:: (({target_block}))"),
+    };
+    let applied = apply_single_op_with_mode(tx, &op, meta, ts, ApplyMode::Remote)?;
+    out_applied.push(applied);
+    Ok(copy_id)
+}
+
+enum RehomeText<'a> {
+    Insert { id: Id, content: &'a str },
+    Update { target: Id, content: &'a str },
+}
+
+fn rehome_text_op(
+    tx: &Connection,
+    txn_ts: i64,
+    preferred_holder_page: Option<Id>,
+    text_op: RehomeText<'_>,
+    meta: &TxMeta,
+    out_applied: &mut Vec<AppliedOp>,
+    rebase_state: &mut RebaseState,
+) -> Result<Id> {
+    let home_page = if let Some(holder) = preferred_holder_page
+        && fetch_page(tx, holder)?.is_some_and(|p| p.deleted_at.is_none())
+    {
+        holder
+    } else {
+        let (day, title) = utc_journal_day_from_ts(txn_ts);
+        if let Some(existing) =
+            find_live_page_by_title_or_journal(tx, &title.to_lowercase(), Some(day), None)?
+        {
+            existing
+        } else {
+            let new_page_id = Id::new();
+            let create = Op::CreatePage {
+                id: new_page_id,
+                title,
+                journal_day: Some(day),
+                document_mode: false,
+            };
+            let applied = apply_single_op_with_mode(tx, &create, meta, txn_ts, ApplyMode::Remote)?;
+            out_applied.push(applied);
+            new_page_id
+        }
+    };
+
+    let order_key = order_key_end_of_page(tx, home_page)?;
+    match text_op {
+        RehomeText::Insert { id, content } => {
+            let block_id = if fetch_block(tx, id)?.is_some() {
+                Id::new()
+            } else {
+                id
+            };
+            let op = Op::InsertBlock {
+                id: block_id,
+                page_id: home_page,
+                parent_id: None,
+                order_key,
+                content: content.to_string(),
+            };
+            let applied = apply_single_op_with_mode(tx, &op, meta, txn_ts, ApplyMode::Remote)?;
+            out_applied.push(applied);
+            Ok(block_id)
+        }
+        RehomeText::Update { target, content } => {
+            let copy_id = Id::new();
+            let op = Op::InsertBlock {
+                id: copy_id,
+                page_id: home_page,
+                parent_id: None,
+                order_key,
+                content: format!("{content}\nconflict-of:: (({target}))"),
+            };
+            let applied = apply_single_op_with_mode(tx, &op, meta, txn_ts, ApplyMode::Remote)?;
+            out_applied.push(applied);
+            rebase_state.copy_of.insert(target, copy_id);
+            Ok(copy_id)
+        }
+    }
+}
+
+fn holder_for_blocked_page(tx: &Connection, page_id: Id) -> Result<Option<Id>> {
+    let Some(page) = fetch_page(tx, page_id)? else {
+        return Ok(None);
+    };
+    find_live_page_by_title_or_journal(tx, &page.title_lower, page.journal_day, Some(page_id))
+}
+
+struct RebaseTxnCtx<'a> {
+    meta: &'a TxMeta,
+    txn_ts: i64,
+    effects: &'a RemoteEffects,
+    rebase_state: &'a mut RebaseState,
+    applied: Vec<AppliedOp>,
+    conflicts: Vec<ConflictRecord>,
+}
+
+fn reapply_pending_op(
+    tx: &mut Transaction<'_>,
+    raw_op: &Op,
+    ctx: &mut RebaseTxnCtx<'_>,
+) -> Result<()> {
+    let meta = ctx.meta;
+    let txn_ts = ctx.txn_ts;
+    let effects = ctx.effects;
+    let rebase_state = &mut *ctx.rebase_state;
+    let out_applied = &mut ctx.applied;
+    let out_conflicts = &mut ctx.conflicts;
+    let op = remap_op(raw_op, &rebase_state.page_remap);
+    let targets = op_targets(&op);
+    let has_copy =
+        matches!(&op, Op::UpdateBlock { id, .. } if rebase_state.copy_of.contains_key(id));
+
+    if !has_copy && !effects.mentions_any(&targets) {
+        let sp = tx.savepoint()?;
+        match apply_single_op_with_mode(&sp, &op, meta, txn_ts, ApplyMode::Remote) {
+            Ok(applied) => {
+                sp.commit()?;
+                out_applied.push(applied);
+                return Ok(());
+            }
+            Err(err) if is_precondition_error(&err) => {
+                drop(sp);
+            }
+            Err(err) => return Err(err),
+        }
+    }
+
+    match op {
+        Op::UpdateBlock { id: b, content, .. } => {
+            if let Some(&copy_id) = rebase_state.copy_of.get(&b) {
+                let sp = tx.savepoint()?;
+                let update_copy = Op::UpdateBlock {
+                    id: copy_id,
+                    content: format!("{content}\nconflict-of:: (({b}))"),
+                    expected_version: None,
+                };
+                match apply_single_op_with_mode(&sp, &update_copy, meta, txn_ts, ApplyMode::Remote)
+                {
+                    Ok(applied) => {
+                        sp.commit()?;
+                        out_applied.push(applied);
+                        return Ok(());
+                    }
+                    Err(err) if is_precondition_error(&err) => {
+                        drop(sp);
+                        let new_id = rehome_text_op(
+                            tx,
+                            txn_ts,
+                            None,
+                            RehomeText::Update {
+                                target: b,
+                                content: &content,
+                            },
+                            meta,
+                            out_applied,
+                            rebase_state,
+                        )?;
+                        out_conflicts.push(ConflictRecord {
+                            kind: "rehomed",
+                            entity_id: b,
+                            copy_id: Some(new_id),
+                        });
+                        return Ok(());
+                    }
+                    Err(err) => return Err(err),
+                }
+            }
+
+            let sp = tx.savepoint()?;
+            let mut local_applied = Vec::new();
+            let restore_outcome = restore_chain_of_block(&sp, b, meta, txn_ts, &mut local_applied)?;
+            match restore_outcome {
+                RestoreOutcome::Blocked { holder_page } => {
+                    drop(sp);
+                    let new_id = rehome_text_op(
+                        tx,
+                        txn_ts,
+                        holder_page,
+                        RehomeText::Update {
+                            target: b,
+                            content: &content,
+                        },
+                        meta,
+                        out_applied,
+                        rebase_state,
+                    )?;
+                    out_conflicts.push(ConflictRecord {
+                        kind: "rehomed",
+                        entity_id: b,
+                        copy_id: Some(new_id),
+                    });
+                    return Ok(());
+                }
+                RestoreOutcome::Restored | RestoreOutcome::AlreadyLive => {
+                    let restored = matches!(restore_outcome, RestoreOutcome::Restored);
+                    if effects.content_edited.contains(&b) {
+                        match make_conflict_copy(&sp, b, &content, meta, txn_ts, &mut local_applied)
+                        {
+                            Ok(copy_id) => {
+                                sp.commit()?;
+                                out_applied.extend(local_applied);
+                                rebase_state.copy_of.insert(b, copy_id);
+                                if restored {
+                                    out_conflicts.push(ConflictRecord {
+                                        kind: "edit_delete",
+                                        entity_id: b,
+                                        copy_id: None,
+                                    });
+                                }
+                                out_conflicts.push(ConflictRecord {
+                                    kind: "edit_edit",
+                                    entity_id: b,
+                                    copy_id: Some(copy_id),
+                                });
+                            }
+                            Err(err) if is_precondition_error(&err) => {
+                                drop(sp);
+                                let new_id = rehome_text_op(
+                                    tx,
+                                    txn_ts,
+                                    None,
+                                    RehomeText::Update {
+                                        target: b,
+                                        content: &content,
+                                    },
+                                    meta,
+                                    out_applied,
+                                    rebase_state,
+                                )?;
+                                out_conflicts.push(ConflictRecord {
+                                    kind: "rehomed",
+                                    entity_id: b,
+                                    copy_id: Some(new_id),
+                                });
+                            }
+                            Err(err) => return Err(err),
+                        }
+                    } else {
+                        let update = Op::UpdateBlock {
+                            id: b,
+                            content: content.clone(),
+                            expected_version: None,
+                        };
+                        match apply_single_op_with_mode(
+                            &sp,
+                            &update,
+                            meta,
+                            txn_ts,
+                            ApplyMode::Remote,
+                        ) {
+                            Ok(applied) => {
+                                local_applied.push(applied);
+                                sp.commit()?;
+                                out_applied.extend(local_applied);
+                                if restored {
+                                    out_conflicts.push(ConflictRecord {
+                                        kind: "edit_delete",
+                                        entity_id: b,
+                                        copy_id: None,
+                                    });
+                                }
+                            }
+                            Err(err) if is_precondition_error(&err) => {
+                                drop(sp);
+                                let new_id = rehome_text_op(
+                                    tx,
+                                    txn_ts,
+                                    None,
+                                    RehomeText::Update {
+                                        target: b,
+                                        content: &content,
+                                    },
+                                    meta,
+                                    out_applied,
+                                    rebase_state,
+                                )?;
+                                out_conflicts.push(ConflictRecord {
+                                    kind: "rehomed",
+                                    entity_id: b,
+                                    copy_id: Some(new_id),
+                                });
+                            }
+                            Err(err) => return Err(err),
+                        }
+                    }
+                }
+            }
+        }
+
+        Op::InsertBlock {
+            id,
+            mut page_id,
+            parent_id,
+            order_key,
+            content,
+        } => {
+            let sp = tx.savepoint()?;
+            let mut local_applied = Vec::new();
+            let mut restored_target = false;
+            if let Some(pid) = parent_id {
+                match restore_chain_of_block(&sp, pid, meta, txn_ts, &mut local_applied)? {
+                    RestoreOutcome::Blocked { holder_page } => {
+                        let fallback_holder = match holder_page {
+                            Some(h) => Some(h),
+                            None => holder_for_blocked_page(&sp, page_id)?,
+                        };
+                        drop(sp);
+                        let new_id = rehome_text_op(
+                            tx,
+                            txn_ts,
+                            fallback_holder,
+                            RehomeText::Insert {
+                                id,
+                                content: &content,
+                            },
+                            meta,
+                            out_applied,
+                            rebase_state,
+                        )?;
+                        out_conflicts.push(ConflictRecord {
+                            kind: "rehomed",
+                            entity_id: id,
+                            copy_id: Some(new_id),
+                        });
+                        return Ok(());
+                    }
+                    RestoreOutcome::Restored => restored_target = true,
+                    RestoreOutcome::AlreadyLive => {}
+                }
+                if let Some(parent) = fetch_block(&sp, pid)? {
+                    page_id = parent.page_id;
+                }
+            } else {
+                match restore_chain_of_page(&sp, page_id, meta, txn_ts, &mut local_applied)? {
+                    RestoreOutcome::Blocked { holder_page } => {
+                        drop(sp);
+                        let new_id = rehome_text_op(
+                            tx,
+                            txn_ts,
+                            holder_page,
+                            RehomeText::Insert {
+                                id,
+                                content: &content,
+                            },
+                            meta,
+                            out_applied,
+                            rebase_state,
+                        )?;
+                        out_conflicts.push(ConflictRecord {
+                            kind: "rehomed",
+                            entity_id: id,
+                            copy_id: Some(new_id),
+                        });
+                        return Ok(());
+                    }
+                    RestoreOutcome::Restored => restored_target = true,
+                    RestoreOutcome::AlreadyLive => {}
+                }
+            }
+
+            let insert = Op::InsertBlock {
+                id,
+                page_id,
+                parent_id,
+                order_key,
+                content: content.clone(),
+            };
+            match apply_single_op_with_mode(&sp, &insert, meta, txn_ts, ApplyMode::Remote) {
+                Ok(applied) => {
+                    local_applied.push(applied);
+                    sp.commit()?;
+                    out_applied.extend(local_applied);
+                    if restored_target {
+                        out_conflicts.push(ConflictRecord {
+                            kind: "into_deleted",
+                            entity_id: id,
+                            copy_id: None,
+                        });
+                    }
+                }
+                Err(err) if is_precondition_error(&err) => {
+                    drop(sp);
+                    let new_id = rehome_text_op(
+                        tx,
+                        txn_ts,
+                        None,
+                        RehomeText::Insert {
+                            id,
+                            content: &content,
+                        },
+                        meta,
+                        out_applied,
+                        rebase_state,
+                    )?;
+                    out_conflicts.push(ConflictRecord {
+                        kind: "rehomed",
+                        entity_id: id,
+                        copy_id: Some(new_id),
+                    });
+                }
+                Err(err) => return Err(err),
+            }
+        }
+
+        Op::MoveBlock {
+            id: b,
+            mut page_id,
+            parent_id,
+            order_key,
+            ..
+        } => {
+            let sp = tx.savepoint()?;
+            let mut local_applied = Vec::new();
+            let restored_source =
+                match restore_chain_of_block(&sp, b, meta, txn_ts, &mut local_applied)? {
+                    RestoreOutcome::Blocked { .. } => {
+                        drop(sp);
+                        out_conflicts.push(ConflictRecord {
+                            kind: "edit_delete",
+                            entity_id: b,
+                            copy_id: None,
+                        });
+                        return Ok(());
+                    }
+                    RestoreOutcome::Restored => true,
+                    RestoreOutcome::AlreadyLive => false,
+                };
+
+            let restored_target = if let Some(pid) = parent_id {
+                match restore_chain_of_block(&sp, pid, meta, txn_ts, &mut local_applied)? {
+                    RestoreOutcome::Blocked { .. } => {
+                        drop(sp);
+                        out_conflicts.push(ConflictRecord {
+                            kind: "into_deleted",
+                            entity_id: b,
+                            copy_id: None,
+                        });
+                        return Ok(());
+                    }
+                    RestoreOutcome::Restored => true,
+                    RestoreOutcome::AlreadyLive => false,
+                }
+            } else {
+                match restore_chain_of_page(&sp, page_id, meta, txn_ts, &mut local_applied)? {
+                    RestoreOutcome::Blocked { .. } => {
+                        drop(sp);
+                        out_conflicts.push(ConflictRecord {
+                            kind: "into_deleted",
+                            entity_id: b,
+                            copy_id: None,
+                        });
+                        return Ok(());
+                    }
+                    RestoreOutcome::Restored => true,
+                    RestoreOutcome::AlreadyLive => false,
+                }
+            };
+
+            if let Some(pid) = parent_id {
+                if let Some(parent) = fetch_block(&sp, pid)? {
+                    page_id = parent.page_id;
+                }
+                if pid == b || ensure_not_ancestor(&sp, b, pid).is_err() {
+                    drop(sp);
+                    out_conflicts.push(ConflictRecord {
+                        kind: "move_cycle",
+                        entity_id: b,
+                        copy_id: None,
+                    });
+                    return Ok(());
+                }
+            }
+
+            let mv = Op::MoveBlock {
+                id: b,
+                page_id,
+                parent_id,
+                order_key,
+                expected_version: None,
+            };
+            match apply_single_op_with_mode(&sp, &mv, meta, txn_ts, ApplyMode::Remote) {
+                Ok(applied) => {
+                    local_applied.push(applied);
+                    sp.commit()?;
+                    out_applied.extend(local_applied);
+                    if restored_source {
+                        out_conflicts.push(ConflictRecord {
+                            kind: "edit_delete",
+                            entity_id: b,
+                            copy_id: None,
+                        });
+                    }
+                    if restored_target {
+                        out_conflicts.push(ConflictRecord {
+                            kind: "into_deleted",
+                            entity_id: b,
+                            copy_id: None,
+                        });
+                    }
+                }
+                Err(err) if is_precondition_error(&err) => {
+                    drop(sp);
+                    out_conflicts.push(ConflictRecord {
+                        kind: "dropped",
+                        entity_id: b,
+                        copy_id: None,
+                    });
+                }
+                Err(err) => return Err(err),
+            }
+        }
+
+        Op::DeleteBlock { id: b, .. } => {
+            let Some(block) = fetch_block(tx, b)? else {
+                return Ok(());
+            };
+            if block.deleted_at.is_some() {
+                return Ok(());
+            }
+            if effects.content_edited.contains(&b) || effects.subtree_touched.contains(&b) {
+                out_conflicts.push(ConflictRecord {
+                    kind: "delete_edit",
+                    entity_id: b,
+                    copy_id: None,
+                });
+                return Ok(());
+            }
+            let sp = tx.savepoint()?;
+            match apply_single_op_with_mode(
+                &sp,
+                &Op::DeleteBlock {
+                    id: b,
+                    expected_version: None,
+                },
+                meta,
+                txn_ts,
+                ApplyMode::Remote,
+            ) {
+                Ok(applied) => {
+                    sp.commit()?;
+                    out_applied.push(applied);
+                }
+                Err(err) if is_precondition_error(&err) => {
+                    drop(sp);
+                    out_conflicts.push(ConflictRecord {
+                        kind: "dropped",
+                        entity_id: b,
+                        copy_id: None,
+                    });
+                }
+                Err(err) => return Err(err),
+            }
+        }
+
+        Op::RestoreBlock { id: b } => {
+            let Some(block) = fetch_block(tx, b)? else {
+                return Ok(());
+            };
+            if block.deleted_at.is_none() {
+                return Ok(());
+            }
+            let parent_or_page_deleted = match block.parent_id {
+                Some(pid) => fetch_block(tx, pid)?.is_none_or(|p| p.deleted_at.is_some()),
+                None => false,
+            } || fetch_page(tx, block.page_id)?
+                .is_none_or(|p| p.deleted_at.is_some());
+
+            let sp = tx.savepoint()?;
+            let mut local_applied = Vec::new();
+            match restore_chain_of_block(&sp, b, meta, txn_ts, &mut local_applied)? {
+                RestoreOutcome::Blocked { .. } => {
+                    drop(sp);
+                    out_conflicts.push(ConflictRecord {
+                        kind: "into_deleted",
+                        entity_id: b,
+                        copy_id: None,
+                    });
+                }
+                RestoreOutcome::Restored | RestoreOutcome::AlreadyLive => {
+                    sp.commit()?;
+                    out_applied.extend(local_applied);
+                    if parent_or_page_deleted {
+                        out_conflicts.push(ConflictRecord {
+                            kind: "into_deleted",
+                            entity_id: b,
+                            copy_id: None,
+                        });
+                    }
+                }
+            }
+        }
+
+        Op::CreatePage {
+            id: p,
+            title,
+            journal_day,
+            document_mode,
+        } => {
+            let title_lower = title.to_lowercase();
+            if let Some(existing) =
+                find_live_page_by_title_or_journal(tx, &title_lower, journal_day, None)?
+            {
+                rebase_state.page_remap.insert(p, existing);
+                return Ok(());
+            }
+            let sp = tx.savepoint()?;
+            let create = Op::CreatePage {
+                id: p,
+                title,
+                journal_day,
+                document_mode,
+            };
+            match apply_single_op_with_mode(&sp, &create, meta, txn_ts, ApplyMode::Remote) {
+                Ok(applied) => {
+                    sp.commit()?;
+                    out_applied.push(applied);
+                }
+                Err(err) if is_precondition_error(&err) => {
+                    drop(sp);
+                    out_conflicts.push(ConflictRecord {
+                        kind: "dropped",
+                        entity_id: p,
+                        copy_id: None,
+                    });
+                }
+                Err(err) => return Err(err),
+            }
+        }
+
+        Op::RenamePage { id: p, title, .. } => {
+            let sp = tx.savepoint()?;
+            let mut local_applied = Vec::new();
+            match restore_chain_of_page(&sp, p, meta, txn_ts, &mut local_applied)? {
+                RestoreOutcome::Blocked { .. } => {
+                    drop(sp);
+                    out_conflicts.push(ConflictRecord {
+                        kind: "title_taken",
+                        entity_id: p,
+                        copy_id: None,
+                    });
+                    return Ok(());
+                }
+                RestoreOutcome::Restored | RestoreOutcome::AlreadyLive => {}
+            }
+
+            let title_lower = title.to_lowercase();
+            let (final_title, conflict) = if find_live_page_by_title_or_journal(
+                &sp,
+                &title_lower,
+                None,
+                Some(p),
+            )?
+            .is_some()
+            {
+                (find_free_page_title(&sp, &title, p)?, true)
+            } else {
+                (title, false)
+            };
+
+            let rename = Op::RenamePage {
+                id: p,
+                title: final_title,
+                expected_version: None,
+            };
+            match apply_single_op_with_mode(&sp, &rename, meta, txn_ts, ApplyMode::Remote) {
+                Ok(applied) => {
+                    local_applied.push(applied);
+                    sp.commit()?;
+                    out_applied.extend(local_applied);
+                    if conflict {
+                        out_conflicts.push(ConflictRecord {
+                            kind: "title_taken",
+                            entity_id: p,
+                            copy_id: None,
+                        });
+                    }
+                }
+                Err(err) if is_precondition_error(&err) => {
+                    drop(sp);
+                    out_conflicts.push(ConflictRecord {
+                        kind: "dropped",
+                        entity_id: p,
+                        copy_id: None,
+                    });
+                }
+                Err(err) => return Err(err),
+            }
+        }
+
+        Op::DeletePage { id: p, .. } => {
+            let Some(page) = fetch_page(tx, p)? else {
+                return Ok(());
+            };
+            if page.deleted_at.is_some() {
+                return Ok(());
+            }
+            if effects.page_touched.contains(&p) {
+                out_conflicts.push(ConflictRecord {
+                    kind: "delete_edit",
+                    entity_id: p,
+                    copy_id: None,
+                });
+                return Ok(());
+            }
+            let sp = tx.savepoint()?;
+            match apply_single_op_with_mode(
+                &sp,
+                &Op::DeletePage {
+                    id: p,
+                    expected_version: None,
+                },
+                meta,
+                txn_ts,
+                ApplyMode::Remote,
+            ) {
+                Ok(applied) => {
+                    sp.commit()?;
+                    out_applied.push(applied);
+                }
+                Err(err) if is_precondition_error(&err) => {
+                    drop(sp);
+                    out_conflicts.push(ConflictRecord {
+                        kind: "dropped",
+                        entity_id: p,
+                        copy_id: None,
+                    });
+                }
+                Err(err) => return Err(err),
+            }
+        }
+
+        Op::RestorePage { id: p } => {
+            let Some(page) = fetch_page(tx, p)? else {
+                return Ok(());
+            };
+            if page.deleted_at.is_none() {
+                return Ok(());
+            }
+            if find_live_page_by_title_or_journal(tx, &page.title_lower, page.journal_day, Some(p))?
+                .is_some()
+            {
+                out_conflicts.push(ConflictRecord {
+                    kind: "title_taken",
+                    entity_id: p,
+                    copy_id: None,
+                });
+                return Ok(());
+            }
+            let sp = tx.savepoint()?;
+            match apply_single_op_with_mode(
+                &sp,
+                &Op::RestorePage { id: p },
+                meta,
+                txn_ts,
+                ApplyMode::Remote,
+            ) {
+                Ok(applied) => {
+                    sp.commit()?;
+                    out_applied.push(applied);
+                }
+                Err(err) if is_precondition_error(&err) => {
+                    drop(sp);
+                    out_conflicts.push(ConflictRecord {
+                        kind: "dropped",
+                        entity_id: p,
+                        copy_id: None,
+                    });
+                }
+                Err(err) => return Err(err),
+            }
+        }
+
+        Op::SetPageTracked { .. }
+        | Op::SetPageDefaultTag { .. }
+        | Op::SetPageDocumentMode { .. } => {
+            let sp = tx.savepoint()?;
+            match apply_single_op_with_mode(&sp, &op, meta, txn_ts, ApplyMode::Remote) {
+                Ok(applied) => {
+                    sp.commit()?;
+                    out_applied.push(applied);
+                }
+                Err(err) if is_precondition_error(&err) => {
+                    drop(sp);
+                }
+                Err(err) => return Err(err),
+            }
+        }
+
+        Op::SetCollapsed { .. } | Op::SetPageFavorite { .. } => {}
+    }
+
+    Ok(())
+}
+
+fn write_len_prefixed_str<W: Write>(writer: &mut W, s: &str) -> Result<()> {
+    let bytes = s.as_bytes();
+    writer
+        .write_all(&(bytes.len() as u64).to_le_bytes())
+        .map_err(|e| Error::InvariantViolation(format!("canonical write failed: {e}")))?;
+    writer
+        .write_all(bytes)
+        .map_err(|e| Error::InvariantViolation(format!("canonical write failed: {e}")))?;
+    Ok(())
+}
+
+fn write_bytes<W: Write>(writer: &mut W, bytes: &[u8]) -> Result<()> {
+    writer
+        .write_all(bytes)
+        .map_err(|e| Error::InvariantViolation(format!("canonical write failed: {e}")))
 }
 
 impl Store {
@@ -696,6 +2237,118 @@ impl Store {
         Ok(out)
     }
 
+    pub fn write_canonical_state<W: Write>(&self, writer: &mut W) -> Result<()> {
+        write_bytes(writer, &[CANONICAL_STATE_VERSION])?;
+
+        let mut pages = Vec::new();
+        {
+            let mut stmt = self.conn.prepare(
+                "SELECT id, title, journal_day, document_mode, favorite, tracked, default_tag, deleted_at
+                 FROM pages
+                 ORDER BY id ASC",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, Vec<u8>>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<i32>>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, i64>(4)?,
+                    r.get::<_, i64>(5)?,
+                    r.get::<_, i64>(6)?,
+                    r.get::<_, Option<i64>>(7)?,
+                ))
+            })?;
+            for row in rows {
+                pages.push(row?);
+            }
+        }
+        write_bytes(writer, &(pages.len() as u64).to_le_bytes())?;
+        for (id_bytes, title, journal_day, doc_mode, favorite, tracked, default_tag, deleted_at) in
+            pages
+        {
+            let id = Id::from_slice(&id_bytes)
+                .ok_or_else(|| Error::InvariantViolation("invalid page id".to_string()))?;
+            write_bytes(writer, id.as_bytes())?;
+            write_len_prefixed_str(writer, &title)?;
+            match journal_day {
+                Some(day) => {
+                    write_bytes(writer, &[1])?;
+                    write_bytes(writer, &day.to_le_bytes())?;
+                }
+                None => write_bytes(writer, &[0])?,
+            }
+            write_bytes(
+                writer,
+                &[
+                    u8::from(doc_mode != 0),
+                    u8::from(favorite != 0),
+                    u8::from(tracked != 0),
+                    u8::from(default_tag != 0),
+                    u8::from(deleted_at.is_some()),
+                ],
+            )?;
+        }
+
+        let mut blocks = Vec::new();
+        {
+            let mut stmt = self.conn.prepare(
+                "SELECT id, page_id, parent_id, order_key, content, collapsed, deleted_at
+                 FROM blocks
+                 ORDER BY id ASC",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, Vec<u8>>(0)?,
+                    r.get::<_, Vec<u8>>(1)?,
+                    r.get::<_, Option<Vec<u8>>>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, i64>(5)?,
+                    r.get::<_, Option<i64>>(6)?,
+                ))
+            })?;
+            for row in rows {
+                blocks.push(row?);
+            }
+        }
+        write_bytes(writer, &(blocks.len() as u64).to_le_bytes())?;
+        for (id_bytes, page_bytes, parent_bytes, order_key, content, collapsed, deleted_at) in
+            blocks
+        {
+            let id = Id::from_slice(&id_bytes)
+                .ok_or_else(|| Error::InvariantViolation("invalid block id".to_string()))?;
+            let page_id = Id::from_slice(&page_bytes)
+                .ok_or_else(|| Error::InvariantViolation("invalid block page_id".to_string()))?;
+            write_bytes(writer, id.as_bytes())?;
+            write_bytes(writer, page_id.as_bytes())?;
+            match parent_bytes {
+                Some(pb) => {
+                    let pid = Id::from_slice(&pb).ok_or_else(|| {
+                        Error::InvariantViolation("invalid block parent_id".to_string())
+                    })?;
+                    write_bytes(writer, &[1])?;
+                    write_bytes(writer, pid.as_bytes())?;
+                }
+                None => write_bytes(writer, &[0])?,
+            }
+            write_len_prefixed_str(writer, &order_key)?;
+            write_len_prefixed_str(writer, &content)?;
+            write_bytes(
+                writer,
+                &[u8::from(collapsed != 0), u8::from(deleted_at.is_some())],
+            )?;
+        }
+
+        Ok(())
+    }
+
+    pub fn canonical_state_bytes(&self) -> Result<Vec<u8>> {
+        let mut buf = Vec::new();
+        self.write_canonical_state(&mut buf)?;
+        Ok(buf)
+    }
+
     pub fn apply_remote(
         &mut self,
         after_seq: i64,
@@ -711,7 +2364,7 @@ impl Store {
             }
         }
 
-        let tx = self
+        let mut tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let state = read_sync_state(&tx)?.ok_or(Error::SyncNotEnabled)?;
@@ -756,31 +2409,270 @@ impl Store {
             });
         }
 
-        if has_pending_in_conn(&tx, &state)? {
-            return Err(Error::InvariantViolation(
-                "rebase not yet implemented".to_string(),
-            ));
+        if !has_pending_in_conn(&tx, &state)? {
+            let mut batch_touched = BTreeSet::new();
+            for ((seq, entry), own) in entries.iter().zip(is_own.iter()) {
+                if *own {
+                    mark_own_entry_seq(&tx, *seq, entry)?;
+                    continue;
+                }
+                match entry {
+                    SyncEntry::Txn(t) => {
+                        apply_remote_txn_entry(&tx, *seq, t, None, &mut batch_touched)?
+                    }
+                    SyncEntry::View(v) => apply_remote_view_entry(&tx, *seq, v)?,
+                }
+            }
+            verify_touched_invariants(&tx, &batch_touched)?;
+            tx.execute(
+                "UPDATE sync_state SET pulled_seq = ?1, head_hash = ?2",
+                params![last_seq, new_head_hash.as_slice()],
+            )?;
+            tx.commit()?;
+            return Ok(ApplyRemoteOutcome::Applied {
+                pulled_seq: last_seq,
+                rebased: false,
+            });
         }
 
-        for ((seq, entry), own) in entries.iter().zip(is_own.iter()) {
-            if *own {
-                mark_own_entry_seq(&tx, *seq, entry)?;
-                continue;
+        let pending_txns = load_pending_txns(&tx, &state)?;
+        let pending_views = load_pending_views(&tx, &state)?;
+        let saved_versions = record_pre_rebase_versions(&tx, &pending_txns)?;
+
+        let mut unapply_touched = BTreeSet::new();
+        let mut unapply_renamed = BTreeSet::new();
+        for txn in pending_txns.iter().rev() {
+            let meta = TxMeta {
+                origin: txn.origin,
+                actor: txn.actor.clone(),
+                session: txn.session.clone(),
+                summary: txn.summary.clone(),
+                undo_group: txn.undo_group.clone(),
+            };
+            for op_rec in txn.ops.iter().rev() {
+                match &op_rec.forward {
+                    Op::CreatePage { id, .. } => {
+                        physically_delete_page(&tx, *id)?;
+                    }
+                    Op::InsertBlock { id, .. } => {
+                        physically_delete_block(&tx, *id)?;
+                    }
+                    _ => {
+                        for inv in &op_rec.inverse {
+                            let applied = apply_single_op_with_mode(
+                                &tx,
+                                &inv.without_expected_version(),
+                                &meta,
+                                txn.ts,
+                                ApplyMode::Remote,
+                            )?;
+                            if let Op::RenamePage { id, .. } = inv {
+                                unapply_renamed.insert(*id);
+                            }
+                            unapply_touched.extend(applied.touched.iter().copied());
+                        }
+                    }
+                }
             }
+        }
+        if !unapply_touched.is_empty() {
+            let mut existing_touched = BTreeSet::new();
+            for id in unapply_touched {
+                if fetch_block(&tx, id)?.is_some() || fetch_page(&tx, id)?.is_some() {
+                    existing_touched.insert(id);
+                }
+            }
+            derive::sync_derived_in_tx(&tx, &existing_touched, &unapply_renamed)?;
+        }
+
+        for txn in &pending_txns {
+            let id_bytes = txn.id.as_bytes().as_slice();
+            tx.execute("DELETE FROM ops WHERE txn_id = ?1", params![id_bytes])?;
+            tx.execute(
+                "DELETE FROM txn_blocks WHERE txn_id = ?1",
+                params![id_bytes],
+            )?;
+            tx.execute("DELETE FROM txns WHERE id = ?1", params![id_bytes])?;
+        }
+        for view in &pending_views {
+            tx.execute(
+                "DELETE FROM view_log WHERE id = ?1",
+                params![view.id.as_bytes().as_slice()],
+            )?;
+        }
+
+        let batch_ids: HashSet<Id> = entries.iter().map(|(_, e)| e.id()).collect();
+        let mut effects = RemoteEffects::default();
+        let mut batch_touched = BTreeSet::new();
+
+        for (seq, entry) in entries {
             match entry {
-                SyncEntry::Txn(t) => apply_remote_txn_entry(&tx, *seq, t)?,
+                SyncEntry::Txn(t) => {
+                    apply_remote_txn_entry(&tx, *seq, t, Some(&mut effects), &mut batch_touched)?
+                }
                 SyncEntry::View(v) => apply_remote_view_entry(&tx, *seq, v)?,
             }
         }
 
+        let mut rebase_state = RebaseState::default();
+        for txn in pending_txns {
+            if batch_ids.contains(&txn.id) {
+                continue;
+            }
+            let meta = TxMeta {
+                origin: txn.origin,
+                actor: txn.actor.clone(),
+                session: txn.session.clone(),
+                summary: txn.summary.clone(),
+                undo_group: txn.undo_group.clone(),
+            };
+            let mut ctx = RebaseTxnCtx {
+                meta: &meta,
+                txn_ts: txn.ts,
+                effects: &effects,
+                rebase_state: &mut rebase_state,
+                applied: Vec::new(),
+                conflicts: Vec::new(),
+            };
+            for op_rec in &txn.ops {
+                reapply_pending_op(&mut tx, &op_rec.forward, &mut ctx)?;
+            }
+            let applied_ops = ctx.applied;
+            let conflicts = ctx.conflicts;
+
+            for conflict in conflicts {
+                tx.execute(
+                    "INSERT INTO sync_conflicts (ts, txn_id, kind, entity_id, copy_id)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![
+                        txn.ts,
+                        txn.id.as_bytes().as_slice(),
+                        conflict.kind,
+                        conflict.entity_id.as_bytes().as_slice(),
+                        conflict.copy_id.map(|id| id.as_bytes().to_vec()),
+                    ],
+                )?;
+            }
+
+            if applied_ops.is_empty() {
+                continue;
+            }
+
+            let mut txn_touched = BTreeSet::new();
+            let mut txn_renamed = BTreeSet::new();
+            for item in &applied_ops {
+                if let Op::RenamePage { id, .. } = &item.forward {
+                    txn_renamed.insert(*id);
+                }
+                txn_touched.extend(item.touched.iter().copied());
+            }
+            derive::sync_derived_in_tx(&tx, &txn_touched, &txn_renamed)?;
+            batch_touched.extend(txn_touched.iter().copied());
+
+            let id_rev = txn.id.reversed_hex();
+            tx.execute(
+                "INSERT INTO txns (
+                    id, id_rev, ts, origin, actor, session, summary, undoes, undo_group, device_id, server_seq
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, NULL)",
+                params![
+                    txn.id.as_bytes().as_slice(),
+                    id_rev,
+                    txn.ts,
+                    txn.origin.as_str(),
+                    txn.actor,
+                    txn.session,
+                    txn.summary,
+                    txn.undoes.map(|id| id.as_bytes().to_vec()),
+                    txn.undo_group,
+                    txn.device_id.map(|id| id.as_bytes().to_vec()),
+                ],
+            )?;
+            for (seq, item) in applied_ops.iter().enumerate() {
+                tx.execute(
+                    "INSERT INTO ops (txn_id, seq, forward, inverse) VALUES (?1, ?2, ?3, ?4)",
+                    params![
+                        txn.id.as_bytes().as_slice(),
+                        seq as i64,
+                        serde_json::to_string(&item.forward)?,
+                        serde_json::to_string(&item.inverse)?,
+                    ],
+                )?;
+            }
+            for entity_id in &txn_touched {
+                tx.execute(
+                    "INSERT INTO txn_blocks (txn_id, block_id) VALUES (?1, ?2)",
+                    params![
+                        txn.id.as_bytes().as_slice(),
+                        entity_id.as_bytes().as_slice(),
+                    ],
+                )?;
+            }
+        }
+
+        for view in pending_views {
+            if batch_ids.contains(&view.id) {
+                continue;
+            }
+            let remapped = remap_op(&view.op, &rebase_state.page_remap);
+            let target_exists = match &remapped {
+                Op::SetCollapsed { id, .. } => fetch_block(&tx, *id)?.is_some(),
+                Op::SetPageFavorite { id, .. } => fetch_page(&tx, *id)?.is_some(),
+                _ => false,
+            };
+            if !target_exists {
+                continue;
+            }
+            let meta = TxMeta::new(Origin::User, &view.actor, "");
+            apply_single_op_with_mode(&tx, &remapped, &meta, view.ts, ApplyMode::Remote)?;
+            tx.execute(
+                "INSERT INTO view_log (ts, actor, op, id, device_id, server_seq)
+                 VALUES (?1, ?2, ?3, ?4, ?5, NULL)",
+                params![
+                    view.ts,
+                    view.actor,
+                    serde_json::to_string(&remapped)?,
+                    view.id.as_bytes().as_slice(),
+                    view.device_id.map(|id| id.as_bytes().to_vec()),
+                ],
+            )?;
+        }
+
+        for (id, saved) in saved_versions {
+            match saved {
+                SavedEntityVersion::Block { version, content } => {
+                    if let Some(block) = fetch_block(&tx, id)?
+                        && block.content == content
+                    {
+                        tx.execute(
+                            "UPDATE blocks SET version = ?1 WHERE id = ?2",
+                            params![version, id.as_bytes().as_slice()],
+                        )?;
+                    }
+                }
+                SavedEntityVersion::Page { version, title } => {
+                    if let Some(page) = fetch_page(&tx, id)?
+                        && page.title == title
+                    {
+                        tx.execute(
+                            "UPDATE pages SET version = ?1 WHERE id = ?2",
+                            params![version, id.as_bytes().as_slice()],
+                        )?;
+                    }
+                }
+            }
+        }
+
         tx.execute(
-            "UPDATE sync_state SET pulled_seq = ?1, head_hash = ?2",
+            "UPDATE sync_state
+             SET pulled_seq = ?1, head_hash = ?2, rebase_epoch = rebase_epoch + 1",
             params![last_seq, new_head_hash.as_slice()],
         )?;
+        verify_touched_invariants(&tx, &batch_touched)?;
         tx.commit()?;
+
         Ok(ApplyRemoteOutcome::Applied {
             pulled_seq: last_seq,
-            rebased: false,
+            rebased: true,
         })
     }
 }
