@@ -58,7 +58,7 @@ final class SidebarSectionsTests: XCTestCase {
     }
 
     func testAddRemoveDeduplicateAndResolveLivePagesOnly() throws {
-        let (store, defaults) = try freshStore()
+        let (store, _) = try freshStore()
 
         let projects = store.createSection(title: "Projects")!
         store.addPage("p1", to: projects.id)
@@ -81,7 +81,7 @@ final class SidebarSectionsTests: XCTestCase {
     }
 
     func testMergeSectionAppendsUniquePagesInOrderAndRemovesSource() throws {
-        let (store, defaults) = try freshStore()
+        let (store, _) = try freshStore()
 
         let target = store.createSection(title: "Active")!
         store.addPage("p1", to: target.id)
@@ -102,7 +102,7 @@ final class SidebarSectionsTests: XCTestCase {
     }
 
     func testRecentPagesExcludesJournalsFavoritesAndSectionPagesAndRespectsSettings() throws {
-        let (store, defaults) = try freshStore()
+        let (store, _) = try freshStore()
 
         let work = store.createSection(title: "Work", initialPageId: "sec1")!
         XCTAssertEqual(work.pageIds, ["sec1"])

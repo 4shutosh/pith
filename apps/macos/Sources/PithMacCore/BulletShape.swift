@@ -1,6 +1,6 @@
 import CoreGraphics
 
-public enum BulletShape: Int, CaseIterable {
+public enum BulletShape: Int, CaseIterable, Sendable {
     case disc
     case ring
     case square

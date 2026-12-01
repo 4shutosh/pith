@@ -60,7 +60,7 @@ final class ShortcutsTests: XCTestCase {
     }
 
     func testConflictsRespectScopeOverlapAndClearConflictsReplacesCleanly() throws {
-        let (store, defaults) = try freshStore()
+        let (store, _) = try freshStore()
 
         let journalsCombo = try XCTUnwrap(AppAction.openJournals.defaultCombo)
         XCTAssertEqual(store.conflicts(for: journalsCombo, assigning: .openAllPages), [.openJournals])
@@ -75,7 +75,7 @@ final class ShortcutsTests: XCTestCase {
     }
 
     func testControllerShowsShortcutsScreenAndReflectsLiveBindingsInPalette() throws {
-        let (store, defaults) = try freshStore()
+        let (store, _) = try freshStore()
 
         let graph = try PithGraph.openInMemory()
         let controller = try OutlinerController(graph: graph, shortcuts: store)
