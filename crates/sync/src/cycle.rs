@@ -15,6 +15,7 @@ use crate::transport::{PushEntry, PushResponse, SnapshotUploadResponse, Transpor
 pub const PUSH_MAX_ENTRIES: usize = 500;
 pub const PUSH_MAX_BYTES: usize = 4 * 1024 * 1024;
 pub const PULL_PAGE_LIMIT: usize = 500;
+pub const APPLY_IDLE_CHUNK: usize = 50;
 pub const SNAPSHOT_EVERY: i64 = 5_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -151,14 +152,6 @@ fn outcome_from_transport_error(
     }
 }
 
-fn estimate_request_bytes(after: i64, wire_entries: &[WireEntry]) -> Result<usize> {
-    let req = PostEntriesRequest {
-        after,
-        entries: wire_entries.to_vec(),
-    };
-    Ok(serde_json::to_vec(&req)?.len())
-}
-
 struct EncryptedBatch {
     push_entries: Vec<PushEntry>,
     seq_entries: Vec<(i64, SyncEntry)>,
@@ -174,9 +167,13 @@ fn encrypt_batch_under_limit(
     max_bytes: usize,
 ) -> Result<EncryptedBatch> {
     let mut push_entries = Vec::new();
-    let mut wire_entries = Vec::new();
     let mut seq_entries = Vec::new();
     let mut prev_hash = head_hash;
+    let mut request_bytes = serde_json::to_vec(&PostEntriesRequest {
+        after,
+        entries: Vec::new(),
+    })?
+    .len();
 
     for (idx, entry) in pending.iter().enumerate() {
         let body = encrypt_entry(keys, graph_id, entry, &prev_hash)?;
@@ -185,11 +182,11 @@ fn encrypt_batch_under_limit(
             id: entry.id().to_string(),
             body: BASE64.encode(&body),
         };
-        wire_entries.push(wire);
-        if idx > 0 && estimate_request_bytes(after, &wire_entries)? > max_bytes {
-            wire_entries.pop();
+        let entry_bytes = serde_json::to_vec(&wire)?.len() + usize::from(idx > 0);
+        if idx > 0 && request_bytes + entry_bytes > max_bytes {
             break;
         }
+        request_bytes += entry_bytes;
         push_entries.push(PushEntry {
             id: entry.id(),
             body,
@@ -354,7 +351,8 @@ pub fn cycle(
                     break;
                 }
                 let mut expected_prev = cur_state.head_hash;
-                let mut decoded_page = Vec::with_capacity(pull.entries.len());
+                let mut decoded_page: Vec<(i64, SyncEntry, [u8; 32])> =
+                    Vec::with_capacity(pull.entries.len());
                 let mut last_seq = cur_state.pulled_seq;
                 for item in pull.entries {
                     let (entry, body_hash) =
@@ -368,20 +366,39 @@ pub fn cycle(
                         };
                     last_seq = item.seq;
                     expected_prev = body_hash;
-                    decoded_page.push((item.seq, entry));
+                    decoded_page.push((item.seq, entry, body_hash));
                 }
-                match store.apply_remote(cur_state.pulled_seq, &decoded_page, expected_prev)? {
-                    ApplyRemoteOutcome::Applied { rebased, .. } => {
-                        total_pulled += decoded_page.len();
-                        if rebased {
-                            rebase_count += 1;
+                let mut chunk_after = cur_state.pulled_seq;
+                for chunk in decoded_page.chunks(APPLY_IDLE_CHUNK) {
+                    let chunk_entries: Vec<(i64, SyncEntry)> =
+                        chunk.iter().map(|(s, e, _)| (*s, e.clone())).collect();
+                    let chunk_hash = chunk.last().map(|(_, _, h)| *h).unwrap_or(expected_prev);
+                    match store.apply_remote(chunk_after, &chunk_entries, chunk_hash)? {
+                        ApplyRemoteOutcome::Applied {
+                            pulled_seq: new_seq,
+                            rebased,
+                        } => {
+                            total_pulled += chunk_entries.len();
+                            chunk_after = new_seq;
+                            if rebased {
+                                rebase_count += 1;
+                                restarted = true;
+                                break;
+                            }
+                        }
+                        ApplyRemoteOutcome::AlreadyApplied => {
+                            if let Some((s, _, _)) = chunk.last() {
+                                chunk_after = *s;
+                            }
+                        }
+                        ApplyRemoteOutcome::Stale { .. } => {
+                            restarted = true;
+                            break;
                         }
                     }
-                    ApplyRemoteOutcome::AlreadyApplied => {}
-                    ApplyRemoteOutcome::Stale { .. } => {
-                        restarted = true;
-                        break;
-                    }
+                }
+                if restarted {
+                    break;
                 }
                 if last_seq >= pull.head {
                     break;

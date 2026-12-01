@@ -8,3 +8,4 @@ license.workspace = true
 anyhow.workspace = true
 pith-core = { path = "../core" }
 pith-md = { path = "../md" }
+zstd.workspace = true

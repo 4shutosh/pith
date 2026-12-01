@@ -2005,24 +2005,24 @@ pub(crate) fn apply_single_op_with_mode(
             }
 
             let id_rev = id.reversed_hex();
-            tx.execute(
+            tx.prepare_cached(
                 "INSERT INTO pages (
                     id, id_rev, title, title_lower, journal_day, document_mode,
                     created_at, updated_at, created_by, updated_by, deleted_at, version
                  ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, NULL, 1)",
-                params![
-                    id.as_bytes().as_slice(),
-                    id_rev,
-                    title,
-                    title_lower,
-                    journal_day,
-                    i64::from(*document_mode),
-                    now,
-                    now,
-                    meta.actor,
-                    meta.actor,
-                ],
-            )?;
+            )?
+            .execute(params![
+                id.as_bytes().as_slice(),
+                id_rev,
+                title,
+                title_lower,
+                journal_day,
+                i64::from(*document_mode),
+                now,
+                now,
+                meta.actor,
+                meta.actor,
+            ])?;
 
             Ok(AppliedOp {
                 forward: op.clone(),
@@ -2045,12 +2045,18 @@ pub(crate) fn apply_single_op_with_mode(
             let title_lower = title.to_lowercase();
             ensure_page_title_available(tx, *id, &title_lower, Some(*id), title)?;
 
-            tx.execute(
+            tx.prepare_cached(
                 "UPDATE pages
                  SET title = ?1, title_lower = ?2, updated_at = ?3, updated_by = ?4, version = version + 1
                  WHERE id = ?5",
-                params![title, title_lower, now, meta.actor, id.as_bytes().as_slice()],
-            )?;
+            )?
+            .execute(params![
+                title,
+                title_lower,
+                now,
+                meta.actor,
+                id.as_bytes().as_slice()
+            ])?;
 
             Ok(AppliedOp {
                 forward: op.clone(),
@@ -2072,20 +2078,18 @@ pub(crate) fn apply_single_op_with_mode(
 
             let live_blocks = collect_page_live_blocks_top_down(tx, *id)?;
 
-            tx.execute(
+            tx.prepare_cached(
                 "UPDATE pages
                  SET deleted_at = ?1, updated_at = ?1, updated_by = ?2, version = version + 1
                  WHERE id = ?3",
-                params![now, meta.actor, id.as_bytes().as_slice()],
-            )?;
+            )?
+            .execute(params![now, meta.actor, id.as_bytes().as_slice()])?;
 
             let mut inverse = Vec::with_capacity(2 + live_blocks.len());
             inverse.push(Op::RestorePage { id: *id });
             if page.default_tag {
-                tx.execute(
-                    "UPDATE pages SET default_tag = 0 WHERE id = ?1",
-                    params![id.as_bytes().as_slice()],
-                )?;
+                tx.prepare_cached("UPDATE pages SET default_tag = 0 WHERE id = ?1")?
+                    .execute(params![id.as_bytes().as_slice()])?;
                 inverse.push(Op::SetPageDefaultTag {
                     id: *id,
                     is_default: true,
@@ -2096,12 +2100,16 @@ pub(crate) fn apply_single_op_with_mode(
             touched.push(*id);
 
             for block_id in live_blocks {
-                tx.execute(
+                tx.prepare_cached(
                     "UPDATE blocks
                      SET deleted_at = ?1, updated_at = ?1, updated_by = ?2, version = version + 1
                      WHERE id = ?3",
-                    params![now, meta.actor, block_id.as_bytes().as_slice()],
-                )?;
+                )?
+                .execute(params![
+                    now,
+                    meta.actor,
+                    block_id.as_bytes().as_slice()
+                ])?;
                 inverse.push(Op::RestoreBlock { id: block_id });
                 touched.push(block_id);
             }
@@ -2123,12 +2131,12 @@ pub(crate) fn apply_single_op_with_mode(
                 ensure_journal_day_available(tx, *id, day, Some(*id))?;
             }
 
-            tx.execute(
+            tx.prepare_cached(
                 "UPDATE pages
                  SET deleted_at = NULL, updated_at = ?1, updated_by = ?2, version = version + 1
                  WHERE id = ?3",
-                params![now, meta.actor, id.as_bytes().as_slice()],
-            )?;
+            )?
+            .execute(params![now, meta.actor, id.as_bytes().as_slice()])?;
 
             Ok(AppliedOp {
                 forward: op.clone(),
@@ -2162,24 +2170,24 @@ pub(crate) fn apply_single_op_with_mode(
             }
 
             let id_rev = id.reversed_hex();
-            tx.execute(
+            tx.prepare_cached(
                 "INSERT INTO blocks (
                     id, id_rev, page_id, parent_id, order_key, content, collapsed,
                     created_at, updated_at, created_by, updated_by, deleted_at, version
                  ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7, ?8, ?9, ?10, NULL, 1)",
-                params![
-                    id.as_bytes().as_slice(),
-                    id_rev,
-                    page_id.as_bytes().as_slice(),
-                    parent_id.map(|p| p.as_bytes().to_vec()),
-                    order_key,
-                    content,
-                    now,
-                    now,
-                    meta.actor,
-                    meta.actor,
-                ],
-            )?;
+            )?
+            .execute(params![
+                id.as_bytes().as_slice(),
+                id_rev,
+                page_id.as_bytes().as_slice(),
+                parent_id.as_ref().map(|p| p.as_bytes().as_slice()),
+                order_key,
+                content,
+                now,
+                now,
+                meta.actor,
+                meta.actor,
+            ])?;
 
             Ok(AppliedOp {
                 forward: op.clone(),
@@ -2199,12 +2207,12 @@ pub(crate) fn apply_single_op_with_mode(
             let block = require_live_block(tx, *id)?;
             check_version(*id, *expected_version, block.version)?;
 
-            tx.execute(
+            tx.prepare_cached(
                 "UPDATE blocks
                  SET content = ?1, updated_at = ?2, updated_by = ?3, version = version + 1
                  WHERE id = ?4",
-                params![content, now, meta.actor, id.as_bytes().as_slice()],
-            )?;
+            )?
+            .execute(params![content, now, meta.actor, id.as_bytes().as_slice()])?;
 
             Ok(AppliedOp {
                 forward: op.clone(),
@@ -2242,36 +2250,36 @@ pub(crate) fn apply_single_op_with_mode(
                 ensure_not_ancestor(tx, *id, *pid)?;
             }
 
-            tx.execute(
+            tx.prepare_cached(
                 "UPDATE blocks
                  SET page_id = ?1, parent_id = ?2, order_key = ?3,
                      updated_at = ?4, updated_by = ?5, version = version + 1
                  WHERE id = ?6",
-                params![
-                    page_id.as_bytes().as_slice(),
-                    parent_id.map(|p| p.as_bytes().to_vec()),
-                    order_key,
-                    now,
-                    meta.actor,
-                    id.as_bytes().as_slice(),
-                ],
-            )?;
+            )?
+            .execute(params![
+                page_id.as_bytes().as_slice(),
+                parent_id.as_ref().map(|p| p.as_bytes().as_slice()),
+                order_key,
+                now,
+                meta.actor,
+                id.as_bytes().as_slice(),
+            ])?;
 
             let mut touched = vec![*id];
             if *page_id != block.page_id {
                 let descendants = collect_all_descendants(tx, *id)?;
                 for desc_id in descendants {
-                    tx.execute(
+                    tx.prepare_cached(
                         "UPDATE blocks
                          SET page_id = ?1, updated_at = ?2, updated_by = ?3, version = version + 1
                          WHERE id = ?4",
-                        params![
-                            page_id.as_bytes().as_slice(),
-                            now,
-                            meta.actor,
-                            desc_id.as_bytes().as_slice(),
-                        ],
-                    )?;
+                    )?
+                    .execute(params![
+                        page_id.as_bytes().as_slice(),
+                        now,
+                        meta.actor,
+                        desc_id.as_bytes().as_slice(),
+                    ])?;
                     touched.push(desc_id);
                 }
             }
@@ -2301,12 +2309,12 @@ pub(crate) fn apply_single_op_with_mode(
 
             let mut inverse = Vec::with_capacity(to_delete.len());
             for bid in &to_delete {
-                tx.execute(
+                tx.prepare_cached(
                     "UPDATE blocks
                      SET deleted_at = ?1, updated_at = ?1, updated_by = ?2, version = version + 1
                      WHERE id = ?3",
-                    params![now, meta.actor, bid.as_bytes().as_slice()],
-                )?;
+                )?
+                .execute(params![now, meta.actor, bid.as_bytes().as_slice()])?;
                 inverse.push(Op::RestoreBlock { id: *bid });
             }
 
@@ -2333,12 +2341,12 @@ pub(crate) fn apply_single_op_with_mode(
                 }
             }
 
-            tx.execute(
+            tx.prepare_cached(
                 "UPDATE blocks
                  SET deleted_at = NULL, updated_at = ?1, updated_by = ?2, version = version + 1
                  WHERE id = ?3",
-                params![now, meta.actor, id.as_bytes().as_slice()],
-            )?;
+            )?
+            .execute(params![now, meta.actor, id.as_bytes().as_slice()])?;
 
             Ok(AppliedOp {
                 forward: op.clone(),
@@ -2359,10 +2367,8 @@ pub(crate) fn apply_single_op_with_mode(
                     fetch_block(tx, *id)?.ok_or(Error::NotFound(*id))?;
                 }
             }
-            tx.execute(
-                "UPDATE blocks SET collapsed = ?1 WHERE id = ?2",
-                params![i64::from(*collapsed), id.as_bytes().as_slice()],
-            )?;
+            tx.prepare_cached("UPDATE blocks SET collapsed = ?1 WHERE id = ?2")?
+                .execute(params![i64::from(*collapsed), id.as_bytes().as_slice()])?;
 
             Ok(AppliedOp {
                 forward: op.clone(),
@@ -2379,10 +2385,8 @@ pub(crate) fn apply_single_op_with_mode(
             if !*tracked && page.default_tag {
                 return Err(Error::TagNotTracked(*id));
             }
-            tx.execute(
-                "UPDATE pages SET tracked = ?1 WHERE id = ?2",
-                params![i64::from(*tracked), id.as_bytes().as_slice()],
-            )?;
+            tx.prepare_cached("UPDATE pages SET tracked = ?1 WHERE id = ?2")?
+                .execute(params![i64::from(*tracked), id.as_bytes().as_slice()])?;
             Ok(AppliedOp {
                 forward: op.clone(),
                 inverse: vec![Op::SetPageTracked {
@@ -2408,15 +2412,11 @@ pub(crate) fn apply_single_op_with_mode(
                 None
             };
             if let Some(previous) = previous {
-                tx.execute(
-                    "UPDATE pages SET default_tag = 0 WHERE id = ?1",
-                    params![previous.as_bytes().as_slice()],
-                )?;
+                tx.prepare_cached("UPDATE pages SET default_tag = 0 WHERE id = ?1")?
+                    .execute(params![previous.as_bytes().as_slice()])?;
             }
-            tx.execute(
-                "UPDATE pages SET default_tag = ?1 WHERE id = ?2",
-                params![i64::from(*is_default), id.as_bytes().as_slice()],
-            )?;
+            tx.prepare_cached("UPDATE pages SET default_tag = ?1 WHERE id = ?2")?
+                .execute(params![i64::from(*is_default), id.as_bytes().as_slice()])?;
             let mut inverse = vec![Op::SetPageDefaultTag {
                 id: *id,
                 is_default: page.default_tag,
@@ -2441,10 +2441,8 @@ pub(crate) fn apply_single_op_with_mode(
             if *document_mode && page.journal_day.is_some() {
                 return Err(Error::JournalCannotBeDocument(*id));
             }
-            tx.execute(
-                "UPDATE pages SET document_mode = ?1 WHERE id = ?2",
-                params![i64::from(*document_mode), id.as_bytes().as_slice()],
-            )?;
+            tx.prepare_cached("UPDATE pages SET document_mode = ?1 WHERE id = ?2")?
+                .execute(params![i64::from(*document_mode), id.as_bytes().as_slice()])?;
             Ok(AppliedOp {
                 forward: op.clone(),
                 inverse: vec![Op::SetPageDocumentMode {
@@ -2464,10 +2462,8 @@ pub(crate) fn apply_single_op_with_mode(
                     fetch_page(tx, *id)?.ok_or(Error::NotFound(*id))?;
                 }
             }
-            tx.execute(
-                "UPDATE pages SET favorite = ?1 WHERE id = ?2",
-                params![i64::from(*favorite), id.as_bytes().as_slice()],
-            )?;
+            tx.prepare_cached("UPDATE pages SET favorite = ?1 WHERE id = ?2")?
+                .execute(params![i64::from(*favorite), id.as_bytes().as_slice()])?;
 
             Ok(AppliedOp {
                 forward: op.clone(),
@@ -2483,22 +2479,32 @@ pub(crate) fn verify_touched_invariants(
     touched: &BTreeSet<Id>,
 ) -> Result<()> {
     verify_tag_flags(tx)?;
+    let mut verified_live_pages: HashSet<Id> = HashSet::new();
     for &entity_id in touched {
         if let Some(block) = fetch_block(tx, entity_id)? {
             if block.deleted_at.is_none() {
-                let page = fetch_page(tx, block.page_id)?.ok_or_else(|| {
-                    Error::InvariantViolation(format!(
-                        "live block {} references missing page {}",
-                        block.id, block.page_id
-                    ))
-                })?;
-                if page.deleted_at.is_some() {
-                    return Err(Error::InvariantViolation(format!(
-                        "live block {} references deleted page {}",
-                        block.id, block.page_id
-                    )));
+                if !verified_live_pages.contains(&block.page_id) {
+                    let page = fetch_page(tx, block.page_id)?.ok_or_else(|| {
+                        Error::InvariantViolation(format!(
+                            "live block {} references missing page {}",
+                            block.id, block.page_id
+                        ))
+                    })?;
+                    if page.deleted_at.is_some() {
+                        return Err(Error::InvariantViolation(format!(
+                            "live block {} references deleted page {}",
+                            block.id, block.page_id
+                        )));
+                    }
+                    verified_live_pages.insert(block.page_id);
                 }
                 if let Some(pid) = block.parent_id {
+                    if pid == block.id {
+                        return Err(Error::InvariantViolation(format!(
+                            "cycle detected involving block {}",
+                            block.id
+                        )));
+                    }
                     let parent = fetch_block(tx, pid)?.ok_or_else(|| {
                         Error::InvariantViolation(format!(
                             "live block {} references missing parent {pid}",
@@ -2517,16 +2523,29 @@ pub(crate) fn verify_touched_invariants(
                             block.id, block.page_id, parent.page_id
                         )));
                     }
-                }
-                let mut seen = HashSet::new();
-                let mut cur = Some(block.id);
-                while let Some(cid) = cur {
-                    if !seen.insert(cid) {
-                        return Err(Error::InvariantViolation(format!(
-                            "cycle detected involving block {cid}"
-                        )));
+                    if let Some(mut cur) = parent.parent_id {
+                        let mut seen = HashSet::new();
+                        seen.insert(block.id);
+                        seen.insert(pid);
+                        loop {
+                            if !seen.insert(cur) {
+                                return Err(Error::InvariantViolation(format!(
+                                    "cycle detected involving block {cur}"
+                                )));
+                            }
+                            let next_bytes: Option<Vec<u8>> = tx
+                                .prepare_cached("SELECT parent_id FROM blocks WHERE id = ?1")?
+                                .query_row(params![cur.as_bytes().as_slice()], |row| row.get(0))
+                                .optional()?
+                                .flatten();
+                            let Some(b) = next_bytes else {
+                                break;
+                            };
+                            cur = Id::from_slice(&b).ok_or_else(|| {
+                                Error::InvariantViolation("invalid parent_id bytes".to_string())
+                            })?;
+                        }
                     }
-                    cur = fetch_block(tx, cid)?.and_then(|b| b.parent_id);
                 }
             } else {
                 if let Some(pid) = block.parent_id
@@ -2539,11 +2558,10 @@ pub(crate) fn verify_touched_invariants(
                     )));
                 }
                 let has_live_child: Option<i64> = tx
-                    .query_row(
+                    .prepare_cached(
                         "SELECT 1 FROM blocks WHERE parent_id = ?1 AND deleted_at IS NULL LIMIT 1",
-                        params![block.id.as_bytes().as_slice()],
-                        |row| row.get(0),
-                    )
+                    )?
+                    .query_row(params![block.id.as_bytes().as_slice()], |row| row.get(0))
                     .optional()?;
                 if has_live_child.is_some() {
                     return Err(Error::InvariantViolation(format!(
@@ -2556,11 +2574,10 @@ pub(crate) fn verify_touched_invariants(
             && page.deleted_at.is_some()
         {
             let has_live_block: Option<i64> = tx
-                .query_row(
+                .prepare_cached(
                     "SELECT 1 FROM blocks WHERE page_id = ?1 AND deleted_at IS NULL LIMIT 1",
-                    params![page.id.as_bytes().as_slice()],
-                    |row| row.get(0),
-                )
+                )?
+                .query_row(params![page.id.as_bytes().as_slice()], |row| row.get(0))
                 .optional()?;
             if has_live_block.is_some() {
                 return Err(Error::InvariantViolation(format!(
@@ -2612,71 +2629,18 @@ pub(crate) fn verify_invariants_conn(conn: &Connection) -> Result<()> {
         live_pages.insert(id);
     }
 
-    let mut block_stmt =
-        conn.prepare("SELECT id, page_id, parent_id FROM blocks WHERE deleted_at IS NULL")?;
-    let mut live_blocks: HashMap<Id, (Id, Option<Id>)> = HashMap::new();
-    for row in block_stmt.query_map([], |row| {
-        Ok((
-            row.get::<_, Vec<u8>>(0)?,
-            row.get::<_, Vec<u8>>(1)?,
-            row.get::<_, Option<Vec<u8>>>(2)?,
-        ))
-    })? {
-        let (id_b, page_b, parent_b) = row?;
-        let id = Id::from_slice(&id_b)
-            .ok_or_else(|| Error::InvariantViolation("invalid block id bytes".to_string()))?;
-        let page_id = Id::from_slice(&page_b)
-            .ok_or_else(|| Error::InvariantViolation("invalid block page_id bytes".to_string()))?;
-        let parent_id = match parent_b {
-            Some(pb) => Some(Id::from_slice(&pb).ok_or_else(|| {
-                Error::InvariantViolation("invalid block parent_id bytes".to_string())
-            })?),
-            None => None,
-        };
-        live_blocks.insert(id, (page_id, parent_id));
-    }
-
-    for (&block_id, &(page_id, parent_id)) in &live_blocks {
-        if !live_pages.contains(&page_id) {
-            return Err(Error::InvariantViolation(format!(
-                "live block {block_id} references non-live page {page_id}"
-            )));
-        }
-        if let Some(pid) = parent_id {
-            let Some(&(parent_page_id, _)) = live_blocks.get(&pid) else {
-                return Err(Error::InvariantViolation(format!(
-                    "live block {block_id} references non-live parent {pid}"
-                )));
-            };
-            if parent_page_id != page_id {
-                return Err(Error::InvariantViolation(format!(
-                    "live block {block_id} page {page_id} differs from parent {pid} page {parent_page_id}"
-                )));
-            }
-        }
-
-        let mut seen = HashSet::new();
-        let mut cur = Some(block_id);
-        while let Some(cid) = cur {
-            if !seen.insert(cid) {
-                return Err(Error::InvariantViolation(format!(
-                    "cycle detected involving block {cid}"
-                )));
-            }
-            cur = live_blocks.get(&cid).and_then(|&(_, p)| p);
-        }
-    }
-
-    let mut all_blocks_stmt = conn.prepare("SELECT id, page_id, parent_id FROM blocks")?;
-    let mut all_blocks: HashMap<Id, (Id, Option<Id>)> = HashMap::new();
+    let mut all_blocks_stmt =
+        conn.prepare("SELECT id, page_id, parent_id, deleted_at FROM blocks")?;
+    let mut all_blocks: HashMap<Id, (Id, Option<Id>, bool)> = HashMap::new();
     for row in all_blocks_stmt.query_map([], |row| {
         Ok((
             row.get::<_, Vec<u8>>(0)?,
             row.get::<_, Vec<u8>>(1)?,
             row.get::<_, Option<Vec<u8>>>(2)?,
+            row.get::<_, Option<i64>>(3)?,
         ))
     })? {
-        let (id_b, page_b, parent_b) = row?;
+        let (id_b, page_b, parent_b, deleted_at) = row?;
         let id = Id::from_slice(&id_b)
             .ok_or_else(|| Error::InvariantViolation("invalid block id bytes".to_string()))?;
         let page_id = Id::from_slice(&page_b)
@@ -2687,12 +2651,56 @@ pub(crate) fn verify_invariants_conn(conn: &Connection) -> Result<()> {
             })?),
             None => None,
         };
-        all_blocks.insert(id, (page_id, parent_id));
+        all_blocks.insert(id, (page_id, parent_id, deleted_at.is_none()));
     }
 
-    for (&block_id, &(page_id, parent_id)) in &all_blocks {
-        if let Some(pid) = parent_id
-            && let Some(&(parent_page_id, _)) = all_blocks.get(&pid)
+    let mut verified_acyclic: HashSet<Id> = HashSet::with_capacity(all_blocks.len());
+    let mut path: Vec<Id> = Vec::new();
+    for (&block_id, &(page_id, parent_id, is_live)) in &all_blocks {
+        if is_live {
+            if !live_pages.contains(&page_id) {
+                return Err(Error::InvariantViolation(format!(
+                    "live block {block_id} references non-live page {page_id}"
+                )));
+            }
+            if let Some(pid) = parent_id {
+                let Some(&(parent_page_id, _, parent_live)) = all_blocks.get(&pid) else {
+                    return Err(Error::InvariantViolation(format!(
+                        "live block {block_id} references non-live parent {pid}"
+                    )));
+                };
+                if !parent_live {
+                    return Err(Error::InvariantViolation(format!(
+                        "live block {block_id} references non-live parent {pid}"
+                    )));
+                }
+                if parent_page_id != page_id {
+                    return Err(Error::InvariantViolation(format!(
+                        "live block {block_id} page {page_id} differs from parent {pid} page {parent_page_id}"
+                    )));
+                }
+            }
+            if !verified_acyclic.contains(&block_id) {
+                path.clear();
+                let mut cur = Some(block_id);
+                while let Some(cid) = cur {
+                    if verified_acyclic.contains(&cid) {
+                        break;
+                    }
+                    if path.contains(&cid) {
+                        return Err(Error::InvariantViolation(format!(
+                            "cycle detected involving block {cid}"
+                        )));
+                    }
+                    path.push(cid);
+                    cur = all_blocks
+                        .get(&cid)
+                        .and_then(|&(_, p, live)| live.then_some(p).flatten());
+                }
+                verified_acyclic.extend(path.iter().copied());
+            }
+        } else if let Some(pid) = parent_id
+            && let Some(&(parent_page_id, _, _)) = all_blocks.get(&pid)
             && parent_page_id != page_id
         {
             return Err(Error::InvariantViolation(format!(
@@ -2706,11 +2714,10 @@ pub(crate) fn verify_invariants_conn(conn: &Connection) -> Result<()> {
 
 fn live_default_tag_other_than(tx: &Connection, id: Id) -> Result<Option<Id>> {
     let bytes: Option<Vec<u8>> = tx
-        .query_row(
+        .prepare_cached(
             "SELECT id FROM pages WHERE default_tag = 1 AND deleted_at IS NULL AND id <> ?1",
-            params![id.as_bytes().as_slice()],
-            |r| r.get(0),
-        )
+        )?
+        .query_row(params![id.as_bytes().as_slice()], |r| r.get(0))
         .optional()?;
     bytes
         .map(|b| {
@@ -2721,13 +2728,12 @@ fn live_default_tag_other_than(tx: &Connection, id: Id) -> Result<Option<Id>> {
 }
 
 pub(crate) fn fetch_page(tx: &Connection, id: Id) -> Result<Option<Page>> {
-    tx.query_row(
+    tx.prepare_cached(
         "SELECT id, title, title_lower, journal_day, document_mode,
                 created_at, updated_at, created_by, updated_by, deleted_at, version, favorite, tracked, default_tag
          FROM pages WHERE id = ?1",
-        params![id.as_bytes().as_slice()],
-        row_to_page,
-    )
+    )?
+    .query_row(params![id.as_bytes().as_slice()], row_to_page)
     .optional()
     .map_err(Error::from)
 }
@@ -2741,13 +2747,12 @@ fn require_live_page(tx: &Connection, id: Id) -> Result<Page> {
 }
 
 pub(crate) fn fetch_block(tx: &Connection, id: Id) -> Result<Option<Block>> {
-    tx.query_row(
+    tx.prepare_cached(
         "SELECT id, page_id, parent_id, order_key, content, collapsed,
                 created_at, updated_at, created_by, updated_by, deleted_at, version
          FROM blocks WHERE id = ?1",
-        params![id.as_bytes().as_slice()],
-        row_to_block,
-    )
+    )?
+    .query_row(params![id.as_bytes().as_slice()], row_to_block)
     .optional()
     .map_err(Error::from)
 }
@@ -2781,11 +2786,8 @@ fn ensure_page_title_available(
     raw_title: &str,
 ) -> Result<()> {
     let existing: Option<Vec<u8>> = tx
-        .query_row(
-            "SELECT id FROM pages WHERE title_lower = ?1 AND deleted_at IS NULL",
-            params![title_lower],
-            |row| row.get(0),
-        )
+        .prepare_cached("SELECT id FROM pages WHERE title_lower = ?1 AND deleted_at IS NULL")?
+        .query_row(params![title_lower], |row| row.get(0))
         .optional()?;
     if let Some(bytes) = existing {
         let found_id = Id::from_slice(&bytes)
@@ -2807,11 +2809,8 @@ fn ensure_journal_day_available(
     exclude_id: Option<Id>,
 ) -> Result<()> {
     let existing: Option<Vec<u8>> = tx
-        .query_row(
-            "SELECT id FROM pages WHERE journal_day = ?1 AND deleted_at IS NULL",
-            params![journal_day],
-            |row| row.get(0),
-        )
+        .prepare_cached("SELECT id FROM pages WHERE journal_day = ?1 AND deleted_at IS NULL")?
+        .query_row(params![journal_day], |row| row.get(0))
         .optional()?;
     if let Some(bytes) = existing {
         let found_id = Id::from_slice(&bytes)
@@ -2841,11 +2840,8 @@ pub(crate) fn ensure_not_ancestor(
             return Err(Error::CycleDetected(cid));
         }
         let parent_bytes: Option<Vec<u8>> = tx
-            .query_row(
-                "SELECT parent_id FROM blocks WHERE id = ?1",
-                params![cid.as_bytes().as_slice()],
-                |row| row.get(0),
-            )
+            .prepare_cached("SELECT parent_id FROM blocks WHERE id = ?1")?
+            .query_row(params![cid.as_bytes().as_slice()], |row| row.get(0))
             .optional()?
             .flatten();
         cur =

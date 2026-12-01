@@ -167,3 +167,14 @@ fn snapshot_refuses_pending_entries_and_non_empty_target() -> Result<()> {
     ));
     Ok(())
 }
+
+#[test]
+fn snapshot_rejects_future_format_with_unknown_schema() -> Result<()> {
+    let mut dst = Store::open_in_memory()?;
+    let future_payload = br#"{"format": 99, "future_field": true}"#;
+    assert!(matches!(
+        dst.load_snapshot(future_payload.as_slice(), Id::new()),
+        Err(Error::SyncFormatTooNew(99))
+    ));
+    Ok(())
+}

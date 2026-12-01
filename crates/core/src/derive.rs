@@ -53,18 +53,15 @@ pub fn lookup_page_info(
         return Ok(cached.clone());
     }
     let info: Option<PageLookup> = conn
-        .query_row(
-            "SELECT title, deleted_at FROM pages WHERE id = ?1",
-            params![page_id.as_bytes().as_slice()],
-            |row| {
-                let title: String = row.get(0)?;
-                let deleted_at: Option<i64> = row.get(1)?;
-                Ok(PageLookup {
-                    title,
-                    deleted: deleted_at.is_some(),
-                })
-            },
-        )
+        .prepare_cached("SELECT title, deleted_at FROM pages WHERE id = ?1")?
+        .query_row(params![page_id.as_bytes().as_slice()], |row| {
+            let title: String = row.get(0)?;
+            let deleted_at: Option<i64> = row.get(1)?;
+            Ok(PageLookup {
+                title,
+                deleted: deleted_at.is_some(),
+            })
+        })
         .optional()?;
     cache.insert(page_id, info.clone());
     Ok(info)
@@ -302,9 +299,19 @@ pub fn sync_derived_in_tx(
     touched_ids: &BTreeSet<Id>,
     renamed_pages: &BTreeSet<Id>,
 ) -> Result<()> {
+    let empty = HashSet::new();
+    sync_derived_batch_in_tx(tx, touched_ids, renamed_pages, &empty)
+}
+
+pub fn sync_derived_batch_in_tx(
+    tx: &Transaction<'_>,
+    touched_ids: &BTreeSet<Id>,
+    renamed_pages: &BTreeSet<Id>,
+    fresh_blocks: &HashSet<Id>,
+) -> Result<()> {
     let mut block_ids: BTreeSet<Id> = BTreeSet::new();
     for &id in touched_ids {
-        if !sync_single_page(tx, id)? {
+        if fresh_blocks.contains(&id) || !sync_single_page(tx, id)? {
             block_ids.insert(id);
         }
     }
@@ -328,7 +335,12 @@ pub fn sync_derived_in_tx(
 
     let mut title_cache: HashMap<Id, Option<PageLookup>> = HashMap::new();
     for block_id in block_ids {
-        sync_single_block(tx, block_id, &mut title_cache)?;
+        sync_single_block(
+            tx,
+            block_id,
+            &mut title_cache,
+            fresh_blocks.contains(&block_id),
+        )?;
     }
     Ok(())
 }
@@ -350,6 +362,53 @@ fn sync_single_page(tx: &Transaction<'_>, page_id: Id) -> Result<bool> {
             .execute(params![seq, title])?;
     }
     Ok(true)
+}
+
+struct DerivedInsertStmts<'a> {
+    refs: rusqlite::Statement<'a>,
+    props: rusqlite::Statement<'a>,
+    tasks: rusqlite::Statement<'a>,
+    fts: rusqlite::Statement<'a>,
+}
+
+fn write_derived_with_stmts(
+    tx: &Transaction<'_>,
+    seq: i64,
+    block_id: Id,
+    content: &str,
+    title_cache: &mut HashMap<Id, Option<PageLookup>>,
+    stmts: &mut DerivedInsertStmts<'_>,
+) -> Result<()> {
+    let derived = derive_rows(block_id, content);
+
+    for (src, kind, target) in &derived.refs {
+        stmts.refs.execute(params![
+            src.as_bytes().as_slice(),
+            kind,
+            target.as_bytes().as_slice(),
+        ])?;
+    }
+
+    for (bid, key, value, value_ref) in &derived.props {
+        stmts.props.execute(params![
+            bid.as_bytes().as_slice(),
+            key,
+            value,
+            value_ref.as_ref().map(|id| id.as_bytes().as_slice()),
+        ])?;
+    }
+
+    if let Some(state) = &derived.task_state {
+        stmts
+            .tasks
+            .execute(params![block_id.as_bytes().as_slice(), state])?;
+    }
+
+    let search_text =
+        parser::render_for_search(content, |id| lookup_page_title(tx, title_cache, id))?;
+    stmts.fts.execute(params![seq, search_text])?;
+
+    Ok(())
 }
 
 fn write_derived(
@@ -382,15 +441,14 @@ fn write_derived(
                 bid.as_bytes().as_slice(),
                 key,
                 value,
-                value_ref.map(|id| id.as_bytes().to_vec()),
+                value_ref.as_ref().map(|id| id.as_bytes().as_slice()),
             ])?;
         }
     }
 
     if let Some(state) = &derived.task_state {
-        let mut task_stmt =
-            tx.prepare_cached("INSERT INTO tasks (block_id, state) VALUES (?1, ?2)")?;
-        task_stmt.execute(params![block_id.as_bytes().as_slice(), state])?;
+        tx.prepare_cached("INSERT INTO tasks (block_id, state) VALUES (?1, ?2)")?
+            .execute(params![block_id.as_bytes().as_slice(), state])?;
     }
 
     let search_text =
@@ -405,6 +463,7 @@ fn sync_single_block(
     tx: &Transaction<'_>,
     block_id: Id,
     title_cache: &mut HashMap<Id, Option<PageLookup>>,
+    skip_delete: bool,
 ) -> Result<()> {
     let row: Option<(i64, String, Option<i64>)> = tx
         .prepare_cached("SELECT seq, content, deleted_at FROM blocks WHERE id = ?1")?
@@ -417,14 +476,16 @@ fn sync_single_block(
         return Ok(());
     };
 
-    tx.prepare_cached("DELETE FROM refs WHERE src_block = ?1")?
-        .execute(params![block_id.as_bytes().as_slice()])?;
-    tx.prepare_cached("DELETE FROM props WHERE block_id = ?1")?
-        .execute(params![block_id.as_bytes().as_slice()])?;
-    tx.prepare_cached("DELETE FROM tasks WHERE block_id = ?1")?
-        .execute(params![block_id.as_bytes().as_slice()])?;
-    tx.prepare_cached("DELETE FROM blocks_fts WHERE rowid = ?1")?
-        .execute(params![seq])?;
+    if !skip_delete {
+        tx.prepare_cached("DELETE FROM refs WHERE src_block = ?1")?
+            .execute(params![block_id.as_bytes().as_slice()])?;
+        tx.prepare_cached("DELETE FROM props WHERE block_id = ?1")?
+            .execute(params![block_id.as_bytes().as_slice()])?;
+        tx.prepare_cached("DELETE FROM tasks WHERE block_id = ?1")?
+            .execute(params![block_id.as_bytes().as_slice()])?;
+        tx.prepare_cached("DELETE FROM blocks_fts WHERE rowid = ?1")?
+            .execute(params![seq])?;
+    }
 
     if deleted_at.is_some() {
         return Ok(());
@@ -488,8 +549,17 @@ pub(crate) fn rebuild_all_in_tx(tx: &Transaction<'_>) -> Result<()> {
         out
     };
 
+    let mut stmts = DerivedInsertStmts {
+        refs: tx.prepare("INSERT INTO refs (src_block, kind, target) VALUES (?1, ?2, ?3)")?,
+        props: tx.prepare(
+            "INSERT INTO props (block_id, key, value, value_ref) VALUES (?1, ?2, ?3, ?4)",
+        )?,
+        tasks: tx.prepare("INSERT INTO tasks (block_id, state) VALUES (?1, ?2)")?,
+        fts: tx.prepare("INSERT INTO blocks_fts (rowid, text) VALUES (?1, ?2)")?,
+    };
+
     for (seq, block_id, content) in blocks {
-        write_derived(tx, seq, block_id, &content, &mut title_cache)?;
+        write_derived_with_stmts(tx, seq, block_id, &content, &mut title_cache, &mut stmts)?;
     }
 
     Ok(())

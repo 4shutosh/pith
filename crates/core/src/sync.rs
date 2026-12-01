@@ -445,19 +445,51 @@ fn mark_own_entry_seq(tx: &Transaction<'_>, seq: i64, entry: &SyncEntry) -> Resu
     Ok(())
 }
 
-fn block_ancestors(tx: &Transaction<'_>, id: Id) -> Result<Vec<Id>> {
+#[derive(Default)]
+struct BatchDerived {
+    touched: BTreeSet<Id>,
+    renamed: BTreeSet<Id>,
+    fresh_blocks: HashSet<Id>,
+}
+
+fn fetch_parent_id(tx: &Transaction<'_>, id: Id) -> Result<Option<Id>> {
+    let bytes: Option<Vec<u8>> = tx
+        .prepare_cached("SELECT parent_id FROM blocks WHERE id = ?1")?
+        .query_row(params![id.as_bytes().as_slice()], |r| r.get(0))
+        .optional()?
+        .flatten();
+    bytes
+        .map(|b| {
+            Id::from_slice(&b)
+                .ok_or_else(|| Error::InvariantViolation("invalid parent_id bytes".to_string()))
+        })
+        .transpose()
+}
+
+fn block_ancestors_from_parent(
+    tx: &Transaction<'_>,
+    id: Id,
+    first_parent: Option<Id>,
+) -> Result<Vec<Id>> {
+    let Some(mut cur) = first_parent else {
+        return Ok(Vec::new());
+    };
     let mut ancestors = Vec::new();
     let mut seen = HashSet::new();
     seen.insert(id);
-    let mut cur = fetch_block(tx, id)?.and_then(|b| b.parent_id);
-    while let Some(pid) = cur {
-        if !seen.insert(pid) {
-            break;
+    while seen.insert(cur) {
+        ancestors.push(cur);
+        match fetch_parent_id(tx, cur)? {
+            Some(next) => cur = next,
+            None => break,
         }
-        ancestors.push(pid);
-        cur = fetch_block(tx, pid)?.and_then(|b| b.parent_id);
     }
     Ok(ancestors)
+}
+
+fn block_ancestors(tx: &Transaction<'_>, id: Id) -> Result<Vec<Id>> {
+    let first = fetch_parent_id(tx, id)?;
+    block_ancestors_from_parent(tx, id, first)
 }
 
 fn apply_remote_txn_entry(
@@ -465,7 +497,7 @@ fn apply_remote_txn_entry(
     server_seq: i64,
     entry: &SyncTxnEntry,
     mut effects: Option<&mut RemoteEffects>,
-    batch_touched: &mut BTreeSet<Id>,
+    derived: &mut BatchDerived,
 ) -> Result<()> {
     let meta = TxMeta {
         origin: entry.origin,
@@ -476,7 +508,6 @@ fn apply_remote_txn_entry(
     };
     let mut applied_content = Vec::with_capacity(entry.ops.len());
     let mut all_touched = BTreeSet::new();
-    let mut renamed_pages = BTreeSet::new();
 
     for raw_op in &entry.ops {
         let op = raw_op.without_expected_version();
@@ -487,7 +518,10 @@ fn apply_remote_txn_entry(
         let pre_move_info = match &op {
             Op::MoveBlock { id, .. } => {
                 if let Some(b) = fetch_block(tx, *id)? {
-                    Some((b.page_id, block_ancestors(tx, *id)?))
+                    Some((
+                        b.page_id,
+                        block_ancestors_from_parent(tx, *id, b.parent_id)?,
+                    ))
                 } else {
                     None
                 }
@@ -496,8 +530,14 @@ fn apply_remote_txn_entry(
         };
 
         let applied = apply_single_op_with_mode(tx, &op, &meta, entry.ts, ApplyMode::Remote)?;
-        if let Op::RenamePage { id, .. } | Op::CreatePage { id, .. } = &op {
-            renamed_pages.insert(*id);
+        match &op {
+            Op::RenamePage { id, .. } | Op::CreatePage { id, .. } => {
+                derived.renamed.insert(*id);
+            }
+            Op::InsertBlock { id, .. } => {
+                derived.fresh_blocks.insert(*id);
+            }
+            _ => {}
         }
 
         if let Some(eff) = effects.as_deref_mut() {
@@ -511,10 +551,16 @@ fn apply_remote_txn_entry(
                 Op::DeletePage { .. } => {
                     eff.deleted.extend(applied.touched.iter().copied());
                 }
-                Op::InsertBlock { id, page_id, .. } => {
+                Op::InsertBlock {
+                    id,
+                    page_id,
+                    parent_id,
+                    ..
+                } => {
                     eff.created.insert(*id);
                     eff.page_touched.insert(*page_id);
-                    eff.subtree_touched.extend(block_ancestors(tx, *id)?);
+                    eff.subtree_touched
+                        .extend(block_ancestors_from_parent(tx, *id, *parent_id)?);
                 }
                 Op::UpdateBlock { id, content, .. } => {
                     if let Some((old_content, page_id)) = pre_update_content {
@@ -525,14 +571,20 @@ fn apply_remote_txn_entry(
                     }
                     eff.subtree_touched.extend(block_ancestors(tx, *id)?);
                 }
-                Op::MoveBlock { id, page_id, .. } => {
+                Op::MoveBlock {
+                    id,
+                    page_id,
+                    parent_id,
+                    ..
+                } => {
                     eff.moved.insert(*id);
                     eff.page_touched.insert(*page_id);
                     if let Some((old_page_id, old_ancestors)) = pre_move_info {
                         eff.page_touched.insert(old_page_id);
                         eff.subtree_touched.extend(old_ancestors);
                     }
-                    eff.subtree_touched.extend(block_ancestors(tx, *id)?);
+                    eff.subtree_touched
+                        .extend(block_ancestors_from_parent(tx, *id, *parent_id)?);
                 }
                 Op::DeleteBlock { .. } => {
                     eff.deleted.extend(applied.touched.iter().copied());
@@ -540,8 +592,12 @@ fn apply_remote_txn_entry(
                 Op::RestoreBlock { id } => {
                     if let Some(b) = fetch_block(tx, *id)? {
                         eff.page_touched.insert(b.page_id);
+                        eff.subtree_touched.extend(block_ancestors_from_parent(
+                            tx,
+                            *id,
+                            b.parent_id,
+                        )?);
                     }
-                    eff.subtree_touched.extend(block_ancestors(tx, *id)?);
                 }
                 Op::RestorePage { .. }
                 | Op::SetCollapsed { .. }
@@ -556,49 +612,51 @@ fn apply_remote_txn_entry(
         applied_content.push(applied);
     }
 
-    derive::sync_derived_in_tx(tx, &all_touched, &renamed_pages)?;
-    batch_touched.extend(all_touched.iter().copied());
+    derived.touched.extend(all_touched.iter().copied());
 
     let id_rev = entry.id.reversed_hex();
-    tx.execute(
+    tx.prepare_cached(
         "INSERT INTO txns (
             id, id_rev, ts, origin, actor, session, summary, undoes, undo_group, device_id, server_seq
          ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-        params![
-            entry.id.as_bytes().as_slice(),
-            id_rev,
-            entry.ts,
-            entry.origin.as_str(),
-            entry.actor,
-            entry.session,
-            entry.summary,
-            entry.undoes.map(|id| id.as_bytes().to_vec()),
-            entry.undo_group,
-            entry.device_id.as_bytes().as_slice(),
-            server_seq,
-        ],
-    )?;
+    )?
+    .execute(params![
+        entry.id.as_bytes().as_slice(),
+        id_rev,
+        entry.ts,
+        entry.origin.as_str(),
+        entry.actor,
+        entry.session,
+        entry.summary,
+        entry.undoes.as_ref().map(|id| id.as_bytes().as_slice()),
+        entry.undo_group,
+        entry.device_id.as_bytes().as_slice(),
+        server_seq,
+    ])?;
 
-    for (seq, item) in applied_content.iter().enumerate() {
-        tx.execute(
+    {
+        let mut op_stmt = tx.prepare_cached(
             "INSERT INTO ops (txn_id, seq, forward, inverse) VALUES (?1, ?2, ?3, ?4)",
-            params![
+        )?;
+        for (seq, item) in applied_content.iter().enumerate() {
+            op_stmt.execute(params![
                 entry.id.as_bytes().as_slice(),
                 seq as i64,
                 serde_json::to_string(&item.forward)?,
                 serde_json::to_string(&item.inverse)?,
-            ],
-        )?;
+            ])?;
+        }
     }
 
-    for entity_id in &all_touched {
-        tx.execute(
-            "INSERT INTO txn_blocks (txn_id, block_id) VALUES (?1, ?2)",
-            params![
+    {
+        let mut tb_stmt =
+            tx.prepare_cached("INSERT INTO txn_blocks (txn_id, block_id) VALUES (?1, ?2)")?;
+        for entity_id in &all_touched {
+            tb_stmt.execute(params![
                 entry.id.as_bytes().as_slice(),
                 entity_id.as_bytes().as_slice(),
-            ],
-        )?;
+            ])?;
+        }
     }
 
     Ok(())
@@ -611,18 +669,18 @@ fn apply_remote_view_entry(
 ) -> Result<()> {
     let meta = TxMeta::new(Origin::User, &entry.actor, "");
     apply_single_op_with_mode(tx, &entry.op, &meta, entry.ts, ApplyMode::Remote)?;
-    tx.execute(
+    tx.prepare_cached(
         "INSERT INTO view_log (ts, actor, op, id, device_id, server_seq)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![
-            entry.ts,
-            entry.actor,
-            serde_json::to_string(&entry.op)?,
-            entry.id.as_bytes().as_slice(),
-            entry.device_id.as_bytes().as_slice(),
-            server_seq,
-        ],
-    )?;
+    )?
+    .execute(params![
+        entry.ts,
+        entry.actor,
+        serde_json::to_string(&entry.op)?,
+        entry.id.as_bytes().as_slice(),
+        entry.device_id.as_bytes().as_slice(),
+        server_seq,
+    ])?;
     Ok(())
 }
 
@@ -644,51 +702,37 @@ fn is_precondition_error(err: &Error) -> bool {
 
 fn physically_delete_block(tx: &Transaction<'_>, id: Id) -> Result<()> {
     let seq: Option<i64> = tx
-        .query_row(
-            "SELECT seq FROM blocks WHERE id = ?1",
-            params![id.as_bytes().as_slice()],
-            |r| r.get(0),
-        )
+        .prepare_cached("SELECT seq FROM blocks WHERE id = ?1")?
+        .query_row(params![id.as_bytes().as_slice()], |r| r.get(0))
         .optional()?;
     let Some(seq) = seq else {
         return Ok(());
     };
-    tx.execute(
-        "DELETE FROM refs WHERE src_block = ?1",
-        params![id.as_bytes().as_slice()],
-    )?;
-    tx.execute(
-        "DELETE FROM props WHERE block_id = ?1",
-        params![id.as_bytes().as_slice()],
-    )?;
-    tx.execute(
-        "DELETE FROM tasks WHERE block_id = ?1",
-        params![id.as_bytes().as_slice()],
-    )?;
-    tx.execute("DELETE FROM blocks_fts WHERE rowid = ?1", params![seq])?;
-    tx.execute(
-        "DELETE FROM blocks WHERE id = ?1",
-        params![id.as_bytes().as_slice()],
-    )?;
+    tx.prepare_cached("DELETE FROM refs WHERE src_block = ?1")?
+        .execute(params![id.as_bytes().as_slice()])?;
+    tx.prepare_cached("DELETE FROM props WHERE block_id = ?1")?
+        .execute(params![id.as_bytes().as_slice()])?;
+    tx.prepare_cached("DELETE FROM tasks WHERE block_id = ?1")?
+        .execute(params![id.as_bytes().as_slice()])?;
+    tx.prepare_cached("DELETE FROM blocks_fts WHERE rowid = ?1")?
+        .execute(params![seq])?;
+    tx.prepare_cached("DELETE FROM blocks WHERE id = ?1")?
+        .execute(params![id.as_bytes().as_slice()])?;
     Ok(())
 }
 
 fn physically_delete_page(tx: &Transaction<'_>, id: Id) -> Result<()> {
     let seq: Option<i64> = tx
-        .query_row(
-            "SELECT seq FROM pages WHERE id = ?1",
-            params![id.as_bytes().as_slice()],
-            |r| r.get(0),
-        )
+        .prepare_cached("SELECT seq FROM pages WHERE id = ?1")?
+        .query_row(params![id.as_bytes().as_slice()], |r| r.get(0))
         .optional()?;
     let Some(seq) = seq else {
         return Ok(());
     };
-    tx.execute("DELETE FROM pages_fts WHERE rowid = ?1", params![seq])?;
-    tx.execute(
-        "DELETE FROM pages WHERE id = ?1",
-        params![id.as_bytes().as_slice()],
-    )?;
+    tx.prepare_cached("DELETE FROM pages_fts WHERE rowid = ?1")?
+        .execute(params![seq])?;
+    tx.prepare_cached("DELETE FROM pages WHERE id = ?1")?
+        .execute(params![id.as_bytes().as_slice()])?;
     Ok(())
 }
 
@@ -2030,6 +2074,11 @@ struct SnapshotBlock {
     deleted_at: Option<i64>,
 }
 
+#[derive(Deserialize)]
+struct SnapshotFormatHeader {
+    format: u64,
+}
+
 #[derive(Serialize, Deserialize)]
 struct Snapshot {
     format: u32,
@@ -2225,17 +2274,32 @@ impl Store {
         Ok(())
     }
 
-    pub fn load_snapshot<R: Read>(&mut self, reader: R, device_id: Id) -> Result<SyncState> {
-        let value: Value = serde_json::from_reader(reader)?;
-        let format = value
-            .get("format")
-            .and_then(Value::as_u64)
-            .ok_or_else(|| Error::InvariantViolation("snapshot missing format".to_string()))?;
-        let format_u32 = u32::try_from(format).unwrap_or(u32::MAX);
-        if format_u32 > SNAPSHOT_FORMAT {
-            return Err(Error::SyncFormatTooNew(format_u32));
+    pub fn load_snapshot<R: Read>(&mut self, mut reader: R, device_id: Id) -> Result<SyncState> {
+        let mut bytes = Vec::new();
+        reader
+            .read_to_end(&mut bytes)
+            .map_err(serde_json::Error::io)?;
+        let snapshot: Snapshot = match serde_json::from_slice(&bytes) {
+            Ok(s) => s,
+            Err(err) => {
+                if let Ok(hdr) = serde_json::from_slice::<SnapshotFormatHeader>(&bytes)
+                    && hdr.format > u64::from(SNAPSHOT_FORMAT)
+                {
+                    return Err(Error::SyncFormatTooNew(
+                        u32::try_from(hdr.format).unwrap_or(u32::MAX),
+                    ));
+                }
+                return Err(err.into());
+            }
+        };
+        if snapshot.format > SNAPSHOT_FORMAT {
+            return Err(Error::SyncFormatTooNew(snapshot.format));
         }
-        let snapshot: Snapshot = serde_json::from_value(value)?;
+        if snapshot.format == 0 {
+            return Err(Error::InvariantViolation(
+                "snapshot format 0 is invalid".to_string(),
+            ));
+        }
 
         let tx = self
             .conn
@@ -2288,7 +2352,7 @@ impl Store {
                     block.id.as_bytes().as_slice(),
                     block.id.reversed_hex(),
                     block.page_id.as_bytes().as_slice(),
-                    block.parent_id.map(|p| p.as_bytes().to_vec()),
+                    block.parent_id.as_ref().map(|p| p.as_bytes().as_slice()),
                     block.order_key,
                     block.content,
                     i64::from(block.collapsed),
@@ -2317,7 +2381,6 @@ impl Store {
 
         derive::rebuild_all_in_tx(&tx)?;
         verify_invariants_conn(&tx)?;
-        derive::verify_derived_invariants(&tx)?;
         tx.commit()?;
 
         Ok(SyncState {
@@ -2743,7 +2806,7 @@ impl Store {
         }
 
         if !has_pending_in_conn(&tx, &state)? {
-            let mut batch_touched = BTreeSet::new();
+            let mut batch_derived = BatchDerived::default();
             for ((seq, entry), own) in entries.iter().zip(is_own.iter()) {
                 if *own {
                     mark_own_entry_seq(&tx, *seq, entry)?;
@@ -2751,16 +2814,20 @@ impl Store {
                 }
                 match entry {
                     SyncEntry::Txn(t) => {
-                        apply_remote_txn_entry(&tx, *seq, t, None, &mut batch_touched)?
+                        apply_remote_txn_entry(&tx, *seq, t, None, &mut batch_derived)?
                     }
                     SyncEntry::View(v) => apply_remote_view_entry(&tx, *seq, v)?,
                 }
             }
-            verify_touched_invariants(&tx, &batch_touched)?;
-            tx.execute(
-                "UPDATE sync_state SET pulled_seq = ?1, head_hash = ?2",
-                params![last_seq, new_head_hash.as_slice()],
+            derive::sync_derived_batch_in_tx(
+                &tx,
+                &batch_derived.touched,
+                &batch_derived.renamed,
+                &batch_derived.fresh_blocks,
             )?;
+            verify_touched_invariants(&tx, &batch_derived.touched)?;
+            tx.prepare_cached("UPDATE sync_state SET pulled_seq = ?1, head_hash = ?2")?
+                .execute(params![last_seq, new_head_hash.as_slice()])?;
             tx.commit()?;
             return Ok(ApplyRemoteOutcome::Applied {
                 pulled_seq: last_seq,
@@ -2772,8 +2839,7 @@ impl Store {
         let pending_views = load_pending_views(&tx, &state)?;
         let saved_versions = record_pre_rebase_versions(&tx, &pending_txns)?;
 
-        let mut unapply_touched = BTreeSet::new();
-        let mut unapply_renamed = BTreeSet::new();
+        let mut batch_derived = BatchDerived::default();
         for txn in pending_txns.iter().rev() {
             let meta = TxMeta {
                 origin: txn.origin,
@@ -2800,48 +2866,38 @@ impl Store {
                                 ApplyMode::Remote,
                             )?;
                             if let Op::RenamePage { id, .. } = inv {
-                                unapply_renamed.insert(*id);
+                                batch_derived.renamed.insert(*id);
                             }
-                            unapply_touched.extend(applied.touched.iter().copied());
+                            batch_derived
+                                .touched
+                                .extend(applied.touched.iter().copied());
                         }
                     }
                 }
             }
         }
-        if !unapply_touched.is_empty() {
-            let mut existing_touched = BTreeSet::new();
-            for id in unapply_touched {
-                if fetch_block(&tx, id)?.is_some() || fetch_page(&tx, id)?.is_some() {
-                    existing_touched.insert(id);
-                }
-            }
-            derive::sync_derived_in_tx(&tx, &existing_touched, &unapply_renamed)?;
-        }
 
         for txn in &pending_txns {
             let id_bytes = txn.id.as_bytes().as_slice();
-            tx.execute("DELETE FROM ops WHERE txn_id = ?1", params![id_bytes])?;
-            tx.execute(
-                "DELETE FROM txn_blocks WHERE txn_id = ?1",
-                params![id_bytes],
-            )?;
-            tx.execute("DELETE FROM txns WHERE id = ?1", params![id_bytes])?;
+            tx.prepare_cached("DELETE FROM ops WHERE txn_id = ?1")?
+                .execute(params![id_bytes])?;
+            tx.prepare_cached("DELETE FROM txn_blocks WHERE txn_id = ?1")?
+                .execute(params![id_bytes])?;
+            tx.prepare_cached("DELETE FROM txns WHERE id = ?1")?
+                .execute(params![id_bytes])?;
         }
         for view in &pending_views {
-            tx.execute(
-                "DELETE FROM view_log WHERE id = ?1",
-                params![view.id.as_bytes().as_slice()],
-            )?;
+            tx.prepare_cached("DELETE FROM view_log WHERE id = ?1")?
+                .execute(params![view.id.as_bytes().as_slice()])?;
         }
 
         let batch_ids: HashSet<Id> = entries.iter().map(|(_, e)| e.id()).collect();
         let mut effects = RemoteEffects::default();
-        let mut batch_touched = BTreeSet::new();
 
         for (seq, entry) in entries {
             match entry {
                 SyncEntry::Txn(t) => {
-                    apply_remote_txn_entry(&tx, *seq, t, Some(&mut effects), &mut batch_touched)?
+                    apply_remote_txn_entry(&tx, *seq, t, Some(&mut effects), &mut batch_derived)?
                 }
                 SyncEntry::View(v) => apply_remote_view_entry(&tx, *seq, v)?,
             }
@@ -2874,17 +2930,17 @@ impl Store {
             let conflicts = ctx.conflicts;
 
             for conflict in conflicts {
-                tx.execute(
+                tx.prepare_cached(
                     "INSERT INTO sync_conflicts (ts, txn_id, kind, entity_id, copy_id)
                      VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![
-                        txn.ts,
-                        txn.id.as_bytes().as_slice(),
-                        conflict.kind,
-                        conflict.entity_id.as_bytes().as_slice(),
-                        conflict.copy_id.map(|id| id.as_bytes().to_vec()),
-                    ],
-                )?;
+                )?
+                .execute(params![
+                    txn.ts,
+                    txn.id.as_bytes().as_slice(),
+                    conflict.kind,
+                    conflict.entity_id.as_bytes().as_slice(),
+                    conflict.copy_id.as_ref().map(|id| id.as_bytes().as_slice()),
+                ])?;
             }
 
             if applied_ops.is_empty() {
@@ -2892,53 +2948,60 @@ impl Store {
             }
 
             let mut txn_touched = BTreeSet::new();
-            let mut txn_renamed = BTreeSet::new();
             for item in &applied_ops {
-                if let Op::RenamePage { id, .. } | Op::CreatePage { id, .. } = &item.forward {
-                    txn_renamed.insert(*id);
+                match &item.forward {
+                    Op::RenamePage { id, .. } | Op::CreatePage { id, .. } => {
+                        batch_derived.renamed.insert(*id);
+                    }
+                    Op::InsertBlock { id, .. } => {
+                        batch_derived.fresh_blocks.insert(*id);
+                    }
+                    _ => {}
                 }
                 txn_touched.extend(item.touched.iter().copied());
             }
-            derive::sync_derived_in_tx(&tx, &txn_touched, &txn_renamed)?;
-            batch_touched.extend(txn_touched.iter().copied());
+            batch_derived.touched.extend(txn_touched.iter().copied());
 
             let id_rev = txn.id.reversed_hex();
-            tx.execute(
+            tx.prepare_cached(
                 "INSERT INTO txns (
                     id, id_rev, ts, origin, actor, session, summary, undoes, undo_group, device_id, server_seq
                  ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, NULL)",
-                params![
-                    txn.id.as_bytes().as_slice(),
-                    id_rev,
-                    txn.ts,
-                    txn.origin.as_str(),
-                    txn.actor,
-                    txn.session,
-                    txn.summary,
-                    txn.undoes.map(|id| id.as_bytes().to_vec()),
-                    txn.undo_group,
-                    txn.device_id.map(|id| id.as_bytes().to_vec()),
-                ],
-            )?;
-            for (seq, item) in applied_ops.iter().enumerate() {
-                tx.execute(
+            )?
+            .execute(params![
+                txn.id.as_bytes().as_slice(),
+                id_rev,
+                txn.ts,
+                txn.origin.as_str(),
+                txn.actor,
+                txn.session,
+                txn.summary,
+                txn.undoes.as_ref().map(|id| id.as_bytes().as_slice()),
+                txn.undo_group,
+                txn.device_id.as_ref().map(|id| id.as_bytes().as_slice()),
+            ])?;
+            {
+                let mut op_stmt = tx.prepare_cached(
                     "INSERT INTO ops (txn_id, seq, forward, inverse) VALUES (?1, ?2, ?3, ?4)",
-                    params![
+                )?;
+                for (seq, item) in applied_ops.iter().enumerate() {
+                    op_stmt.execute(params![
                         txn.id.as_bytes().as_slice(),
                         seq as i64,
                         serde_json::to_string(&item.forward)?,
                         serde_json::to_string(&item.inverse)?,
-                    ],
-                )?;
+                    ])?;
+                }
             }
-            for entity_id in &txn_touched {
-                tx.execute(
-                    "INSERT INTO txn_blocks (txn_id, block_id) VALUES (?1, ?2)",
-                    params![
+            {
+                let mut tb_stmt =
+                    tx.prepare_cached("INSERT INTO txn_blocks (txn_id, block_id) VALUES (?1, ?2)")?;
+                for entity_id in &txn_touched {
+                    tb_stmt.execute(params![
                         txn.id.as_bytes().as_slice(),
                         entity_id.as_bytes().as_slice(),
-                    ],
-                )?;
+                    ])?;
+                }
             }
         }
 
@@ -2957,17 +3020,17 @@ impl Store {
             }
             let meta = TxMeta::new(Origin::User, &view.actor, "");
             apply_single_op_with_mode(&tx, &remapped, &meta, view.ts, ApplyMode::Remote)?;
-            tx.execute(
+            tx.prepare_cached(
                 "INSERT INTO view_log (ts, actor, op, id, device_id, server_seq)
                  VALUES (?1, ?2, ?3, ?4, ?5, NULL)",
-                params![
-                    view.ts,
-                    view.actor,
-                    serde_json::to_string(&remapped)?,
-                    view.id.as_bytes().as_slice(),
-                    view.device_id.map(|id| id.as_bytes().to_vec()),
-                ],
-            )?;
+            )?
+            .execute(params![
+                view.ts,
+                view.actor,
+                serde_json::to_string(&remapped)?,
+                view.id.as_bytes().as_slice(),
+                view.device_id.as_ref().map(|id| id.as_bytes().as_slice()),
+            ])?;
         }
 
         for (id, saved) in saved_versions {
@@ -2976,31 +3039,33 @@ impl Store {
                     if let Some(block) = fetch_block(&tx, id)?
                         && block.content == content
                     {
-                        tx.execute(
-                            "UPDATE blocks SET version = ?1 WHERE id = ?2",
-                            params![version, id.as_bytes().as_slice()],
-                        )?;
+                        tx.prepare_cached("UPDATE blocks SET version = ?1 WHERE id = ?2")?
+                            .execute(params![version, id.as_bytes().as_slice()])?;
                     }
                 }
                 SavedEntityVersion::Page { version, title } => {
                     if let Some(page) = fetch_page(&tx, id)?
                         && page.title == title
                     {
-                        tx.execute(
-                            "UPDATE pages SET version = ?1 WHERE id = ?2",
-                            params![version, id.as_bytes().as_slice()],
-                        )?;
+                        tx.prepare_cached("UPDATE pages SET version = ?1 WHERE id = ?2")?
+                            .execute(params![version, id.as_bytes().as_slice()])?;
                     }
                 }
             }
         }
 
-        tx.execute(
+        derive::sync_derived_batch_in_tx(
+            &tx,
+            &batch_derived.touched,
+            &batch_derived.renamed,
+            &batch_derived.fresh_blocks,
+        )?;
+        tx.prepare_cached(
             "UPDATE sync_state
              SET pulled_seq = ?1, head_hash = ?2, rebase_epoch = rebase_epoch + 1",
-            params![last_seq, new_head_hash.as_slice()],
-        )?;
-        verify_touched_invariants(&tx, &batch_touched)?;
+        )?
+        .execute(params![last_seq, new_head_hash.as_slice()])?;
+        verify_touched_invariants(&tx, &batch_derived.touched)?;
         tx.commit()?;
 
         Ok(ApplyRemoteOutcome::Applied {

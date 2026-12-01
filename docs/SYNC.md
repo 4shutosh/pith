@@ -360,7 +360,7 @@ cycle(store, transport, key):
 
 ### App and proof
 
-- [ ] **T9 — Benchmarks.** Add to `pith-bench`: apply 1,000 remote txns to the 100k-block graph with nothing pending; rebase 50 pending txns over 500 remote and over 5,000 remote (time the write lock is held); write and load a 150k-block snapshot, recording its compressed size; one keystroke save while a 5,000-entry pull is being applied page by page on another connection.
+- [x] **T9 — Benchmarks.** Add to `pith-bench`: apply 1,000 remote txns to the 100k-block graph with nothing pending; rebase 50 pending txns over 500 remote and over 5,000 remote (time the write lock is held); write and load a 150k-block snapshot, recording its compressed size; one keystroke save while a 5,000-entry pull is being applied page by page on another connection.
   *Done when:* numbers are measured and recorded, budgets are set from them with the owner, and `--check` gates on them. The keystroke save must stay inside the existing write budget. If the 5,000-entry rebase holds the lock longer than the owner accepts, stop and raise it: the single-rebase rule in §7 needs a design change, not a tweak.
 
 - [ ] **T10 — FFI and macOS.** FFI for init, join, cycle, status and conflicts. A sync loop on the existing background write queue with the triggers in §7. Key in the Keychain. Settings pane to set up or join (key as text and QR). Quiet status indicator (synced, pending count, offline, needs update, diverged). A conflicts list that jumps to each conflict-copy or re-homed block. Follow DESIGN.md and check with snapshot mode.

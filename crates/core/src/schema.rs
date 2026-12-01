@@ -194,9 +194,15 @@ CREATE TABLE sync_conflicts (
 pub fn configure_and_migrate(conn: &mut Connection) -> Result<()> {
     conn.execute_batch(
         "PRAGMA journal_mode = WAL;
-         PRAGMA busy_timeout = 5000;
          PRAGMA foreign_keys = ON;",
     )?;
+    conn.busy_handler(Some(|attempts| {
+        if attempts >= 5_000 {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        true
+    }))?;
 
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     if version < CURRENT_SCHEMA_VERSION {
