@@ -58,16 +58,28 @@ txns       (seq INTEGER PRIMARY KEY, id BLOB UNIQUE /* uuidv7 */, ts,
             origin TEXT /* user|agent|import|undo|sync */,
             actor TEXT /* 'me' | 'agent:claude' */, session TEXT NULL, summary TEXT,
             undoes BLOB NULL /* txn this one reverts */,
-            undo_group TEXT NULL /* txns undone and redone as one step */)
+            undo_group TEXT NULL /* txns undone and redone as one step */,
+            device_id BLOB NULL /* NULL = local before sync */,
+            server_seq INTEGER NULL /* NULL = not yet pushed */)
   INDEX (undoes)
+  UNIQUE INDEX (server_seq) WHERE server_seq IS NOT NULL
 ops        (txn_id BLOB, seq INTEGER, forward JSON, inverse JSON, PRIMARY KEY (txn_id, seq))
 txn_blocks (txn_id BLOB, block_id BLOB)   -- which blocks/pages each txn touched (page ids share the column)
   INDEX (block_id, txn_id)                -- undo conflict checks, per-block history
-view_log   (seq INTEGER PRIMARY KEY, ts, actor TEXT, op JSON)   -- view-state ops; never undone
+view_log   (seq INTEGER PRIMARY KEY, ts, actor TEXT, op JSON,
+            id BLOB NULL /* uuidv7 */, device_id BLOB NULL, server_seq INTEGER NULL)   -- view-state ops; never undone
+  UNIQUE INDEX (id) WHERE id IS NOT NULL
+  UNIQUE INDEX (server_seq) WHERE server_seq IS NOT NULL
+
+-- sync (local state, never synced directly)
+sync_state     (graph_id BLOB, device_id BLOB, pulled_seq INTEGER, head_hash BLOB,
+                snapshot_seq INTEGER, txn_floor INTEGER, view_floor INTEGER, rebase_epoch INTEGER)
+sync_conflicts (seq INTEGER PRIMARY KEY, ts INTEGER, txn_id BLOB, kind TEXT,
+                entity_id BLOB, copy_id BLOB NULL)
 ```
 
 **Invariants**
-- A block's `page_id` equals its parent's `page_id`. A cross-page move rewrites `page_id` for the whole subtree in the same txn.
+- A block's `page_id` equals its parent's `page_id` for all blocks, tombstones included. A cross-page move rewrites `page_id` for the whole subtree (live and tombstoned) in the same txn.
 - No cycles in `parent_id`.
 - Derived rows (`refs`, `props`, `tasks`, `blocks_fts`) exist exactly for live blocks, and `pages_fts` rows exactly for live pages.
   - Tombstoning a block removes them.
@@ -124,10 +136,10 @@ Markdown export/mirroring runs explicitly (`pith export`) or as a debounced hook
 
 **Undo** applies the `inverse` ops of txn T as a new txn with `origin=undo, undoes=T`. Its checks and its write run in one `BEGIN IMMEDIATE` transaction, so two processes can't both undo T. Only undo can create `origin=undo` txns; `apply_ops` rejects that origin from callers.
 
-- T can't be undone while it is undone. Undoing the undo txn is redo, after which T can be undone again. "Undone" is derived from the append-only `undoes` chain; history rows are never mutated.
-- Undo/redo stacks are per actor and derived from the log. Txns may carry an `undo_group`; all of an actor's txns in one group undo and redo as one step, while each stays its own append-only history row. "Undo last" reverts the actor's newest edit that isn't undone. "Redo last" re-applies the actor's newest undo made after their last edit; a new edit clears redo. Picking the target and applying it happen in one transaction.
+- T can't be undone while it is undone. Undoing the undo txn is redo, after which T can be undone again. "Undone" is derived from the append-only `undoes` chain; history rows are never mutated (except pending, unpushed txns during a sync rebase, §6).
+- Undo/redo stacks are per `(actor, local device)` and derived from the log. Txns may carry an `undo_group`; all of an actor's local txns in one group undo and redo as one step, while each stays its own append-only history row. "Undo last" reverts the actor's newest local edit that isn't undone. "Redo last" re-applies the actor's newest local undo made after their last local edit; a new local edit clears redo. Picking the target and applying it happen in one transaction.
 - Undo reports a conflict (`--force` overrides) instead of clobbering when:
-  - a later txn by a *different* actor touched any block T touched, or
+  - a later txn by a *different* actor or *different* device (NULL device counts as the local device) touched any block T touched, or
   - a restored page's title is now taken by another page.
 
 **Editor input:** keystrokes do not each become a txn.
@@ -204,7 +216,9 @@ One monorepo. A Cargo workspace at the root holds the Rust code, and each native
 
 ```
 crates/        folder → package
-  core/        pith-core    schema+migrations, ops/apply/inverse, parser, queries, undo, search
+  core/        pith-core    schema+migrations, ops/apply/inverse, parser, queries, undo, search, sync state/rebase/snapshot
+  sync/        pith-sync    envelope encryption, transport, sync cycle, in-memory test server
+  server/      pith-server  HTTP API over its own SQLite file of opaque encrypted entries
   bench/       pith-bench   synthetic 100k-block graph; benches gate CI on the README budgets
   cli/         pith-cli     `pith` binary
   mcp/         pith-mcp     MCP server over stdio
@@ -217,7 +231,7 @@ fixtures/      small sample graphs used by tests
 docs/          architecture and research
 ```
 
-Dependency direction is one-way: everything depends on `pith-core`; `pith-core` depends on no other workspace crate; apps depend only on `pith-ffi`.
+Dependency direction is one-way: `pith-core` depends on no other workspace crate; `pith-sync` depends on `pith-core`; `pith-ffi` and `pith-cli` depend on `pith-sync`; apps depend only on `pith-ffi`; `pith-server` depends on neither `pith-core` nor `pith-sync`.
 
 Directories and crates are added when there is code to put in them; empty placeholders are not scaffolded.
 
@@ -225,22 +239,34 @@ Directories and crates are added when there is code to put in them; empty placeh
 
 ## 6. Sync
 
-Sync is a replication layer over the op log. It never adds a second write path: remote changes enter through `apply_ops` with `origin=sync`.
+Sync is a blind ordered log with client-side compare-and-swap push and client-only rebase. All sync state, rebase rules, snapshots, and canonical state encoding live in `pith-core`; encryption, transport, and the cycle driver live in `pith-sync`; native apps only decide when to trigger cycles and where to store the graph key.
 
-**What the core guarantees, so that any sync model can be built on it:**
-- stable UUIDv7 ids and fractional ordering
-- tombstones instead of hard deletes
-- a persisted log of semantic ops (forward and inverse) per user action, with stable txn ids
-- a small canonical op set to replay
+**Decisions:**
+- **Blind ordered log (S1):** the server stores an append-only sequence of encrypted entries per graph and assigns each a monotonic `server_seq`. It never reads content.
+- **Compare-and-swap push (S2):** a client appends only if the server head equals its `pulled_seq`. Otherwise it pulls, rebases its pending entries, and retries. Every entry in the log is valid against the entry before it, so receivers never resolve conflicts.
+- **Client-only conflict resolution (S3):** conflicts are resolved exclusively by the rebasing device rewriting its own pending txns. Replicas converge because they replay identical canonical ops in identical order.
+- **Beside the write path (S4):** local writes commit to SQLite and return immediately. Pending entries are local `txns` (`seq > txn_floor`) and `view_log` rows (`seq > view_floor`) with `server_seq IS NULL`. Offline is the normal state.
+- **Local `version` (S5):** `expected_version` is stripped before ops go on the wire and is never checked for remote ops. D9 continues to protect local writers.
+- **Preserved remote attribution & per-device undo (S6):** remote txns keep their authored `id`, `ts`, `origin`, `actor`, `session`, `summary`, `undoes`, and `undo_group`, and gain `device_id` and `server_seq`. Undo stacks are scoped to the local device, and a later edit from another device is an undo conflict. `Origin::Sync` stays in the enum for txns authored by the sync layer itself.
+- **All sync logic in Rust (S7):** Android and macOS share `pith-core` and `pith-sync` through `pith-ffi`.
+- **Total rebase (S8):** a pending op that cannot be re-applied is rewritten or dropped and recorded in `sync_conflicts`; it never aborts the rebase, and text is never dropped. Only internal errors (SQLite, invariant violations, decoding) roll back the transaction.
+- **Calendar and focus need nothing from the server (S9):** planning data is `key:: value` text in blocks, calendars are read/written via OS APIs, and a running focus timer is synced view state.
 
-**Requirements for any sync design:**
-- Replay intent (canonical ops), never raw row diffs.
-- Remote changes never wipe local undo history. Undo is scoped to the local actor's own txns and uses the normal conflict check (§3).
-- A failed or rejected change is rolled back locally, never left half-applied.
-- Text that loses a conflict is preserved somewhere the user can recover it, not silently dropped.
-- Divergence is detectable (for example, a checksum compared when replicas should match).
-- Correctness is proven by multi-replica simulation tests, not by unit tests alone.
+**Threat model.** The server and network are untrusted for confidentiality and integrity: entries and snapshots are encrypted with XChaCha20-Poly1305 under keys derived via HKDF-SHA256 from a 32-byte graph key, and every entry carries `prev_hash` (SHA-256 of the previous entry's raw encrypted body) so tampering, reordering, splicing, or mid-log removal is detected (`SyncLogTampered`). The server sees entry sizes, timing, and graph/entry ids, and is trusted for availability only; it can withhold the newest entries (a freeze), which checkpoints narrow but cannot eliminate without an external anchor.
 
-**Design options:**
-- **(a) CRDT (e.g. Loro movable tree) with a relay that only stores and forwards.** The server never reads content, so end-to-end encryption can cover everything.
-- **(b) Authoritative server with client rebase.** The server orders and validates ops, and clients replay their pending ops on top of it. This is simpler to reason about, but the server must read the data, which limits end-to-end encryption.
+**Rebase and conflict rules.** When `apply_remote` receives foreign entries while local entries are pending, it runs in one `BEGIN IMMEDIATE` transaction guarded by `pulled_seq == after_seq`:
+1. Record `(id, version, content/title)` for entities touched by pending txns.
+2. Unapply pending txns newest-first (ops in reverse `ops.seq` order; each op's inverse vec in stored order): pending `create_page` and `insert_block` are undone by physically deleting their rows and derived rows; all other ops apply their stored inverses. Pending `txns`, `ops`, `txn_blocks`, and `view_log` rows are deleted and kept in memory (own entries in the pulled batch are treated as remote from here on).
+3. Apply pulled entries in `server_seq` order without canonicalization or version checks, recording remote effects (`content_edited`, `moved`, `deleted`, `created`, `subtree_touched`, `page_touched`, `renamed`). Under sync, view ops (`set_collapsed`, `set_page_favorite`) apply to tombstoned rows as well as live rows so they commute with delete and restore.
+4. Re-apply remaining pending txns oldest-first under composable rules with `page_remap` (colliding `create_page` rewritten to remote page id across all later ops and view entries) and `copy_of` (concurrent `update_block` spawns one sibling conflict copy `<local text>\nconflict-of:: ((<block id>))` that absorbs subsequent pending edits to that block). Restores of tombstoned chains run inside a `SAVEPOINT` and roll back if the op is dropped; unplaceable text-carrying ops go to a last-resort home (the page holding the blocked title/journal day, or the txn day's journal page created explicitly).
+5. Re-apply remaining pending view entries (remapped; drop if target row does not exist), restore recorded `version` on entities whose content/title did not change, bump `rebase_epoch` (so `ChangeCursor` yields `reload_all`), advance `pulled_seq` and `head_hash`, verify invariants, and commit.
+
+**Snapshot and canonical state.**
+- `write_snapshot` serializes all `pages` and `blocks` rows (tombstones included) plus `pulled_seq` and `head_hash`, refusing if any entry is pending. `load_snapshot` bootstraps an empty database, writes the rows, initializes `sync_state`, rebuilds derived tables, and verifies invariants.
+- `write_canonical_state` streams a deterministic byte encoding of all pages and blocks (excluding `version`, `seq`, and timestamps). Idle replicas post and compare `HMAC-SHA256(mac_key, graph_id || seq || canonical_state)` checkpoints to detect divergence; mismatches surface `SyncOutcome::Diverged` without silent repair.
+
+**Explicit exceptions to general rules:**
+1. Remote txns preserve their authored `origin` and metadata (S6) rather than entering with `origin=sync`.
+2. Rebase deletes and re-inserts *pending* (never-pushed) `txns`/`ops`/`txn_blocks`/`view_log` rows.
+3. Rebase physically deletes rows created by *pending* txns during unapply (exception to D7, limited to rows no other replica has seen).
+4. `pith-server` maintains its own SQLite file of opaque encrypted entries (SQL against the graph database remains exclusive to `pith-core`), and `load_snapshot` writes rows into an empty replica without `apply_ops` (exception to D5, limited to an empty database).
