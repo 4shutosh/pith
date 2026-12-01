@@ -224,7 +224,11 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
     case setDefaultTag
     case addTagToSidebar
     case importLogseqGraph
+    case importMarkdown
     case exportMarkdown
+    case convertToDocument
+    case convertToOutline
+    case insertTable
 
     case cycleTask
     case editTaskTags
@@ -278,7 +282,11 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .renamePage: return "Rename Page"
         case .deletePage: return "Delete Page…"
         case .importLogseqGraph: return "Import Logseq Graph…"
+        case .importMarkdown: return "Import Markdown…"
         case .exportMarkdown: return "Export as Markdown…"
+        case .convertToDocument: return "Convert to Document"
+        case .insertTable: return "Insert Table"
+        case .convertToOutline: return "Convert to Outline"
         case .cycleTask: return "Cycle Task Status"
         case .bold: return "Bold"
         case .italic: return "Italic"
@@ -326,7 +334,11 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .renamePage: return "title edit"
         case .deletePage: return "remove trash"
         case .importLogseqGraph: return "import logseq db sqlite graph migrate"
+        case .importMarkdown: return "import markdown md obsidian folder files document"
         case .exportMarkdown: return "export markdown archive mirror files"
+        case .convertToDocument: return "document mode prose writing markdown freeform switch convert"
+        case .insertTable: return "table grid markdown columns rows insert"
+        case .convertToOutline: return "outline mode bullets blocks switch convert"
         case .cycleTask: return "todo doing done"
         case .bold: return "strong format"
         case .italic: return "emphasis format"
@@ -352,8 +364,8 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
              .goBack, .goForward, .previousDay, .nextDay:
             return .navigation
         case .newPage, .focusEditor, .findInPage, .expandAll, .collapseAll, .toggleFavorite, .renamePage, .deletePage,
-             .toggleTrackedTag, .setDefaultTag, .addTagToSidebar, .editTaskTags, .markTaskWaiting, .cancelTask, .importLogseqGraph,
-             .exportMarkdown:
+             .toggleTrackedTag, .setDefaultTag, .addTagToSidebar, .editTaskTags, .markTaskWaiting, .cancelTask,
+             .importLogseqGraph, .importMarkdown, .exportMarkdown, .convertToDocument, .convertToOutline, .insertTable:
             return .page
         case .cycleTask, .bold, .italic, .strikethrough, .highlight,
              .moveBlockUp, .moveBlockDown, .toggleBlockCollapse, .copyBlockMarkdown:
@@ -402,7 +414,11 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .renamePage: return KeyCombo(.character("r"), [.command, .shift])
         case .deletePage: return nil
         case .importLogseqGraph: return nil
+        case .importMarkdown: return nil
         case .exportMarkdown: return nil
+        case .convertToDocument: return nil
+        case .insertTable: return nil
+        case .convertToOutline: return nil
         case .cycleTask: return KeyCombo(.returnKey, [.command])
         case .bold: return KeyCombo(.character("b"), [.command])
         case .italic: return KeyCombo(.character("i"), [.command])
@@ -441,6 +457,14 @@ public extension KeyCombo {
         KeyCombo(.character("h"), [.command]): "Hide",
         KeyCombo(.character("m"), [.command]): "Minimize",
         KeyCombo(.character(","), [.command]): "Settings",
+        KeyCombo(.backspace, [.command]): "Delete to Line Start",
+        KeyCombo(.backspace, [.option]): "Delete Word",
+        KeyCombo(.forwardDelete, [.command]): "Delete to Line End",
+        KeyCombo(.forwardDelete, [.option]): "Delete Word Forward",
+        KeyCombo(.left, [.command]): "Move to Line Start",
+        KeyCombo(.right, [.command]): "Move to Line End",
+        KeyCombo(.left, [.option]): "Move Word Left",
+        KeyCombo(.right, [.option]): "Move Word Right",
     ]
 
     var hasCommandLikeModifier: Bool {
@@ -609,9 +633,11 @@ public final class ShortcutStore: ObservableObject {
         }
         var loaded: [AppAction: KeyCombo?] = [:]
         for (raw, binding) in decoded {
-            if let action = AppAction(rawValue: raw), binding.combo != action.defaultCombo {
-                loaded[action] = .some(binding.combo)
+            guard let action = AppAction(rawValue: raw), binding.combo != action.defaultCombo else { continue }
+            if let combo = binding.combo, problem(with: combo, for: action) != nil {
+                continue
             }
+            loaded[action] = .some(binding.combo)
         }
         overrides = loaded
     }
@@ -629,6 +655,7 @@ public final class ShortcutStore: ObservableObject {
 
 public enum BuiltInContext: String, CaseIterable, Identifiable {
     case writing
+    case document
     case selection
     case allPages
     case tasks
@@ -639,6 +666,7 @@ public enum BuiltInContext: String, CaseIterable, Identifiable {
     public var title: String {
         switch self {
         case .writing: return "While writing"
+        case .document: return "In a document"
         case .selection: return "With blocks selected"
         case .allPages: return "All pages"
         case .tasks: return "Tasks"
@@ -672,6 +700,12 @@ public struct BuiltInKey: Equatable, Identifiable {
         BuiltInKey(keycaps: ["#"], title: "Tag", context: .writing),
         BuiltInKey(keycaps: ["(("], title: "Reference a block", context: .writing),
         BuiltInKey(keycaps: ["/"], title: "Slash commands", context: .writing),
+        BuiltInKey(keycaps: ["↵"], title: "New paragraph, next list item, or a new line inside a code fence", context: .document),
+        BuiltInKey(keycaps: ["⇧", "↵"], title: "Line break inside the paragraph", context: .document),
+        BuiltInKey(keycaps: ["⇥", "⇧⇥"], title: "Indent / outdent list items (three levels)", context: .document),
+        BuiltInKey(keycaps: ["esc"], title: "Stop editing", context: .document),
+        BuiltInKey(keycaps: ["↵", "↓"], title: "Start editing again", context: .document),
+        BuiltInKey(keycaps: ["[["], title: "Link a page", context: .document),
         BuiltInKey(keycaps: ["↑", "↓"], title: "Move the selection", context: .selection),
         BuiltInKey(keycaps: ["⇧", "↑", "↓"], title: "Extend the selection", context: .selection),
         BuiltInKey(keycaps: ["↵"], title: "Edit the selected block", context: .selection),

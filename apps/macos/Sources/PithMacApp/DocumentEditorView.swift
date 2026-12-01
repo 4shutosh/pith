@@ -1,0 +1,855 @@
+import Combine
+import AppKit
+import PithCore
+import PithMacCore
+import SwiftUI
+
+final class DocumentTextView: EditorTextView {
+    var onCompletionKey: ((KeyStroke) -> Bool)?
+    var onStyleActiveParagraph: (() -> Void)?
+    var onReturnInsertion: (() -> String?)?
+    var onEscape: (() -> Void)?
+    var onListIndent: ((_ outdent: Bool) -> Bool)?
+    var shortcuts: ShortcutStore?
+    var activeLineRange: NSRange = NSRange(location: NSNotFound, length: 0)
+    private let hiddenGlyphs = HiddenGlyphs()
+
+    override init(frame frameRect: NSRect, textContainer container: NSTextContainer?) {
+        super.init(frame: frameRect, textContainer: container)
+        layoutManager?.delegate = hiddenGlyphs
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        layoutManager?.delegate = hiddenGlyphs
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        layoutManager?.delegate = hiddenGlyphs
+    }
+
+
+    override var intrinsicContentSize: NSSize {
+        guard let layout = layoutManager, let container = textContainer else {
+            return NSSize(width: NSView.noIntrinsicMetric, height: BlockStyle.lineHeight)
+        }
+        layout.ensureLayout(for: container)
+        let used = layout.usedRect(for: container)
+        let height = max(ceil(used.height), BlockStyle.lineHeight * DocumentLayout.minimumLines)
+        return NSSize(width: NSView.noIntrinsicMetric, height: height)
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        onEscape?()
+    }
+
+    override func insertTab(_ sender: Any?) {
+        if !hasMarkedText(), onListIndent?(false) == true {
+            return
+        }
+        super.insertTab(sender)
+    }
+
+    override func insertBacktab(_ sender: Any?) {
+        if !hasMarkedText(), onListIndent?(true) == true {
+            return
+        }
+        super.insertBacktab(sender)
+    }
+
+    func indentListLines(in paragraph: NSRange, outdent: Bool) -> Bool {
+        let selection = selectedRange()
+        let ns = string as NSString
+        guard NSMaxRange(paragraph) <= ns.length else { return false }
+        let lines = Lines(range: paragraph, text: ns.substring(with: paragraph))
+        let start = max(selection.location, paragraph.location)
+        let end = min(max(NSMaxRange(selection), start), NSMaxRange(paragraph))
+        guard let edit = documentListIndent(
+            paragraph: lines.text,
+            start: UInt32(lines.scalar(start)),
+            end: UInt32(lines.scalar(end)),
+            outdent: outdent
+        ) else { return false }
+        if replaceLines(lines, with: edit.text) {
+            let offsets = TextOffsets.utf16(fromAscendingScalars: [Int(edit.start), Int(edit.end)], in: edit.text)
+            setSelectedRange(NSRange(location: paragraph.location + offsets[0], length: offsets[1] - offsets[0]))
+        }
+        return true
+    }
+
+    override func didChangeText() {
+        super.didChangeText()
+        invalidateIntrinsicContentSize()
+    }
+
+    override func keyDown(with event: NSEvent) {
+        guard isEditable, !hasMarkedText() else {
+            super.keyDown(with: event)
+            return
+        }
+        let stroke = KeyStroke(event: event, isEditingText: true)
+        if onCompletionKey?(stroke) == true {
+            return
+        }
+        if stroke.key == .returnKey, stroke.modifiers.isEmpty || stroke.modifiers == [.shift] {
+            let insertion = stroke.modifiers.isEmpty ? onReturnInsertion?() ?? "\n" : "\n"
+            insertText(insertion, replacementRange: selectedRange())
+            return
+        }
+        if let action = shortcuts?.action(matching: stroke, in: .editor) {
+            switch action {
+            case .bold:
+                applyInlineFormat(.bold)
+                return
+            case .italic:
+                applyInlineFormat(.italic)
+                return
+            case .strikethrough:
+                applyInlineFormat(.strike)
+                return
+            case .highlight:
+                applyInlineFormat(.highlight)
+                return
+            default:
+                break
+            }
+        }
+        super.keyDown(with: event)
+    }
+
+    override func insertText(_ insertString: Any, replacementRange: NSRange) {
+        super.insertText(insertString, replacementRange: replacementRange)
+        guard !hasMarkedText(), let inserted = insertString as? String, inserted.count == 1 else {
+            return
+        }
+        let sel = selectedRange()
+        guard sel.length == 0, let line = linesAround(sel) else { return }
+        let caret = line.scalar(sel.location)
+        guard let paired = autoPair(text: line.text, caret: UInt32(caret)), replaceLines(line, with: paired) else { return }
+        let offset = TextOffsets.utf16(fromAscendingScalars: [caret], in: paired)[0]
+        setSelectedRange(NSRange(location: line.range.location + offset, length: 0))
+    }
+
+    private func applyInlineFormat(_ format: FfiInlineFormat) {
+        let selection = selectedRange()
+        guard let line = linesAround(selection) else { return }
+        let edited = toggleInlineFormat(
+            text: line.text,
+            start: UInt32(line.scalar(selection.location)),
+            end: UInt32(line.scalar(NSMaxRange(selection))),
+            format: format
+        )
+        guard replaceLines(line, with: edited.text) else { return }
+        let offsets = TextOffsets.utf16(fromAscendingScalars: [Int(edited.start), Int(edited.end)], in: edited.text)
+        setSelectedRange(NSRange(location: line.range.location + offsets[0], length: offsets[1] - offsets[0]))
+        onStyleActiveParagraph?()
+    }
+
+    struct Lines {
+        let range: NSRange
+        let text: String
+
+        func scalar(_ utf16Location: Int) -> Int {
+            TextOffsets.scalar(fromUTF16: utf16Location - range.location, in: text)
+        }
+    }
+
+    func linesAround(_ selection: NSRange) -> Lines? {
+        let ns = string as NSString
+        guard selection.location <= ns.length else { return nil }
+        var range = ns.lineRange(for: selection)
+        if range.length > 0, NSMaxRange(range) > selection.location + selection.length, ns.character(at: NSMaxRange(range) - 1) == 0x0A {
+            range.length -= 1
+        }
+        return Lines(range: range, text: ns.substring(with: range))
+    }
+
+    @discardableResult
+    func replaceLines(_ lines: Lines, with newText: String) -> Bool {
+        guard let edit = DocumentEdit.between(lines.text, newText) else { return false }
+        let offsets = TextOffsets.utf16(fromAscendingScalars: [edit.start, edit.end], in: lines.text)
+        let range = NSRange(location: lines.range.location + offsets[0], length: offsets[1] - offsets[0])
+        guard shouldChangeText(in: range, replacementString: edit.replacement) else { return false }
+        textStorage?.replaceCharacters(in: range, with: edit.replacement)
+        didChangeText()
+        return true
+    }
+
+    private func lineFragment(ofLineAt location: Int) -> NSRect {
+        guard let layout = layoutManager, let storage = textStorage, storage.length > 0 else { return .null }
+        let line = (storage.string as NSString).lineRange(for: NSRange(location: min(location, storage.length - 1), length: 0))
+        let lastCharacter = max(NSMaxRange(line) - 1, line.location)
+        return layout.lineFragmentRect(forGlyphAt: layout.glyphIndexForCharacter(at: lastCharacter), effectiveRange: nil)
+    }
+
+    private func lineFragments(covering range: NSRange) -> NSRect {
+        guard let storage = textStorage else { return .null }
+        let text = storage.string as NSString
+        var bounds = NSRect.null
+        var location = range.location
+        while location < NSMaxRange(range) {
+            bounds = bounds.union(lineFragment(ofLineAt: location))
+            location = NSMaxRange(text.lineRange(for: NSRange(location: location, length: 0)))
+        }
+        return bounds
+    }
+
+    override func drawBackground(in rect: NSRect) {
+        super.drawBackground(in: rect)
+        guard let layout = layoutManager, let container = textContainer, let storage = textStorage, storage.length > 0 else {
+            return
+        }
+        let visibleGlyphs = layout.glyphRange(forBoundingRect: rect, in: container)
+        let visibleChars = layout.characterRange(forGlyphRange: visibleGlyphs, actualGlyphRange: nil)
+        let origin = textContainerOrigin
+        let width = container.containerSize.width
+        storage.enumerateAttribute(.pithBlockDecoration, in: visibleChars) { value, range, _ in
+            guard let raw = value as? String, let decoration = BlockDecoration(rawValue: raw) else { return }
+            var effective = range
+            _ = storage.attribute(.pithBlockDecoration, at: range.location, longestEffectiveRange: &effective, in: NSRange(location: 0, length: storage.length))
+            let bounds = lineFragments(covering: effective)
+            guard !bounds.isNull else { return }
+            let indent = (storage.attribute(.paragraphStyle, at: effective.location, effectiveRange: nil) as? NSParagraphStyle)?.firstLineHeadIndent ?? 0
+            switch decoration {
+            case .code:
+                let left = max(indent - DocumentLayout.codeInset, 0)
+                let panel = NSRect(
+                    x: origin.x + left,
+                    y: origin.y + bounds.minY - DocumentLayout.codePanelPadding,
+                    width: width - left,
+                    height: bounds.height + DocumentLayout.codePanelPadding * 2
+                )
+                Theme.nsCodeBg.setFill()
+                NSBezierPath(roundedRect: panel, xRadius: DocumentLayout.codePanelRadius, yRadius: DocumentLayout.codePanelRadius).fill()
+            case .quote:
+                let bar = NSRect(
+                    x: origin.x + max(indent - DocumentLayout.quoteInset, 0),
+                    y: origin.y + bounds.minY + DocumentLayout.codePanelPadding / 2,
+                    width: DocumentLayout.quoteBarWidth,
+                    height: bounds.height - DocumentLayout.codePanelPadding
+                )
+                Theme.nsBullet.setFill()
+                NSBezierPath(roundedRect: bar, xRadius: DocumentLayout.quoteBarWidth / 2, yRadius: DocumentLayout.quoteBarWidth / 2).fill()
+            }
+        }
+        var drawn = Set<ObjectIdentifier>()
+        storage.enumerateAttribute(.pithReplacement, in: visibleChars) { value, range, _ in
+            guard let replacement = value as? BlockReplacement, drawn.insert(ObjectIdentifier(replacement)).inserted else { return }
+            var full = NSRange(location: 0, length: 0)
+            _ = storage.attribute(.pithReplacement, at: range.location, longestEffectiveRange: &full, in: NSRange(location: 0, length: storage.length))
+            var line = lineFragment(ofLineAt: full.location)
+            line.origin.x = origin.x
+            line.origin.y += origin.y
+            line.size.width = width
+            guard line.intersects(rect) else { return }
+            switch replacement.content {
+            case let .table(table, naturalWidths):
+                TableLayout.draw(table, naturalWidths: naturalWidths, in: line)
+            case let .diagram(image):
+                let scale = min(1, width / max(image.size.width, 1))
+                let size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
+                image.draw(
+                    in: NSRect(x: line.minX, y: line.minY + DocumentLayout.codePanelPadding, width: size.width, height: size.height),
+                    from: .zero,
+                    operation: .sourceOver,
+                    fraction: 1,
+                    respectFlipped: true,
+                    hints: nil
+                )
+            case let .diagramError(message):
+                let attributes: [NSAttributedString.Key: Any] = [
+                    .font: BlockStyle.codeAttributes[.font] ?? BlockStyle.font,
+                    .foregroundColor: Theme.nsDanger,
+                ]
+                ("Mermaid: " + message as NSString).draw(
+                    with: line.insetBy(dx: DocumentLayout.codeInset, dy: DocumentLayout.codePanelPadding * 2),
+                    options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                    attributes: attributes
+                )
+            }
+        }
+        storage.enumerateAttribute(.pithBullet, in: visibleChars) { value, range, _ in
+            guard let raw = value as? Int, let shape = BulletShape(rawValue: raw),
+                  let context = NSGraphicsContext.current?.cgContext else { return }
+            let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            let glyphRect = layout.boundingRect(forGlyphRange: glyphs, in: container)
+            context.addPath(shape.path(centredAt: CGPoint(x: origin.x + glyphRect.midX, y: origin.y + glyphRect.midY)))
+            if shape.isStroked {
+                context.setStrokeColor(Theme.nsBullet.cgColor)
+                context.setLineWidth(BulletShape.ringLineWidth)
+                context.strokePath()
+            } else {
+                context.setFillColor(Theme.nsBullet.cgColor)
+                context.fillPath()
+            }
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        dismissHoverPreview()
+        let point = convert(event.locationInWindow, from: nil)
+        if event.modifierFlags.contains(.command) || linksActive(at: point), openLink(at: point) {
+            return
+        }
+        super.mouseDown(with: event)
+    }
+
+    override func linksActive(at point: NSPoint) -> Bool {
+        guard let layout = layoutManager, let container = textContainer else { return true }
+        let containerPoint = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
+        let index = layout.characterIndexForGlyph(at: layout.glyphIndex(for: containerPoint, in: container))
+        return !NSLocationInRange(index, activeLineRange)
+    }
+
+}
+
+struct DocumentPage: View {
+    let controller: OutlinerController
+    @ObservedObject var session: DocumentSession
+    let find: FindState
+    let width: CGFloat
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if let properties = session.view?.properties, !properties.isEmpty {
+                PropertyChipsRow(props: properties, onEdit: nil)
+            }
+            DocumentEditorView(controller: controller, session: session, find: find, width: width)
+        }
+    }
+}
+
+struct DocumentEditorView: NSViewRepresentable {
+    let controller: OutlinerController
+    @ObservedObject var session: DocumentSession
+    @ObservedObject var find: FindState
+    let width: CGFloat
+    @Environment(\.colorScheme) private var colorScheme
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(controller: controller)
+    }
+
+    func makeNSView(context: Context) -> DocumentTextView {
+        let view = DocumentTextView()
+        view.isEditable = true
+        view.isSelectable = true
+        view.isRichText = false
+        view.allowsUndo = false
+        view.drawsBackground = false
+        view.isAutomaticQuoteSubstitutionEnabled = false
+        view.isAutomaticDashSubstitutionEnabled = false
+        view.isAutomaticTextReplacementEnabled = false
+        view.isAutomaticSpellingCorrectionEnabled = false
+        view.textContainerInset = .zero
+        view.textContainer?.lineFragmentPadding = 0
+        view.textContainer?.widthTracksTextView = false
+        view.textContainer?.containerSize = NSSize(width: max(width, 120), height: .greatestFiniteMagnitude)
+        view.isVerticallyResizable = true
+        view.isHorizontallyResizable = false
+        view.insertionPointColor = Theme.nsAccent
+        view.selectedTextAttributes = [.backgroundColor: Theme.nsSelection]
+        view.typingAttributes = BlockStyle.editingAttributes
+        view.delegate = context.coordinator
+        view.shortcuts = controller.shortcuts
+        context.coordinator.textView = view
+        context.coordinator.wire(view)
+        return view
+    }
+
+    func updateNSView(_ view: DocumentTextView, context: Context) {
+        context.coordinator.controller = controller
+        view.shortcuts = controller.shortcuts
+        view.insertionPointColor = Theme.nsAccent
+        view.selectedTextAttributes = [.backgroundColor: Theme.nsSelection]
+
+        let targetWidth = max(width, 120)
+        if let container = view.textContainer, abs(container.containerSize.width - targetWidth) > 0.5 {
+            let stepChanged = OutlineMetrics.indentStep(contentWidth: container.containerSize.width)
+                != OutlineMetrics.indentStep(contentWidth: targetWidth)
+            container.containerSize = NSSize(width: targetWidth, height: .greatestFiniteMagnitude)
+            if stepChanged {
+                context.coordinator.restyleAll(in: view, find: find)
+            } else {
+                context.coordinator.repaintDiagrams(in: view)
+            }
+        }
+
+        let revisionChanged = context.coordinator.lastRevision != controller.document.revision
+        let themeChanged = context.coordinator.lastColorScheme != colorScheme
+        let findSig = FindSignature(
+            query: find.query,
+            matches: find.matches,
+            activeIndex: find.activeIndex,
+            revealSeq: find.revealRequest?.seq ?? 0
+        )
+        let findChanged = context.coordinator.lastFind != findSig
+
+        if revisionChanged, let doc = controller.document.view {
+            context.coordinator.lastRevision = controller.document.revision
+            context.coordinator.lastMapRevision = controller.document.mapRevision
+            context.coordinator.lastColorScheme = colorScheme
+            context.coordinator.lastFind = findSig
+            context.coordinator.loadDocument(doc, into: view, find: find)
+        } else if context.coordinator.lastMapRevision != controller.document.mapRevision, let doc = controller.document.view {
+            context.coordinator.lastMapRevision = controller.document.mapRevision
+            context.coordinator.adoptMap(doc, in: view)
+        }
+        if !revisionChanged, themeChanged || findChanged {
+            context.coordinator.lastColorScheme = colorScheme
+            context.coordinator.lastFind = findSig
+            context.coordinator.restyleAll(in: view, find: find)
+            if findChanged, let active = find.activeMatch, let range = context.coordinator.range(of: active, in: view.string) {
+                view.scrollRangeToVisible(range)
+            }
+        }
+
+        if context.coordinator.lastInsertTableSeq != controller.document.insertTableSeq {
+            context.coordinator.lastInsertTableSeq = controller.document.insertTableSeq
+            context.coordinator.insertTable(in: view)
+        }
+
+        if context.coordinator.lastFocusSeq != controller.document.focusRequestSeq {
+            context.coordinator.lastFocusSeq = controller.document.focusRequestSeq
+            view.window?.makeFirstResponder(view)
+        }
+    }
+
+    struct FindSignature: Equatable {
+        let query: String
+        let matches: [FfiPageMatch]
+        let activeIndex: Int
+        let revealSeq: UInt64
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var controller: OutlinerController
+        weak var textView: DocumentTextView?
+        var lastRevision: UInt64 = 0
+        var lastMapRevision: UInt64 = 0
+        private var looks: [String: DocumentLook] = [:]
+        var lastFocusSeq: UInt64 = 0
+        var lastInsertTableSeq: UInt64 = 0
+        var lastColorScheme: ColorScheme?
+        var lastFind: FindSignature?
+        private var isApplyingProgrammatically = false
+        private var activeSlot: ParagraphSlot?
+        private var activeLineRange: NSRange?
+        private var pendingStructuralEdit = false
+        private var completionPopover: NSPopover?
+        private var completionState: CompletionState?
+        private var paragraphs = ParagraphMap()
+
+        init(controller: OutlinerController) {
+            self.controller = controller
+            lastInsertTableSeq = controller.document.insertTableSeq
+        }
+
+        private var renderSubscription: AnyCancellable?
+
+        func wire(_ view: DocumentTextView) {
+            renderSubscription = NotificationCenter.default
+                .publisher(for: MermaidRenderer.didRender, object: MermaidRenderer.shared)
+                .receive(on: RunLoop.main)
+                .sink { [weak self] _ in
+                    guard let self, let view = self.textView else { return }
+                    self.repaintDiagrams(in: view)
+                }
+            view.onOpenPage = { [weak self] id in
+                self?.controller.openPage(id: id)
+            }
+            view.onRestoreDeletedPage = { [weak self] id, title in
+                self?.controller.pendingPageRestore = (id: id, title: title)
+            }
+            view.onOpenBlockRef = { [weak self] id in
+                self?.controller.openBlock(id: id)
+            }
+            view.onHoverPreview = { [weak self] target in
+                switch target {
+                case let .page(id): return self?.controller.previewPage(id: id)
+                case let .block(id): return self?.controller.previewBlock(id: id)
+                }
+            }
+            view.onStyleActiveParagraph = { [weak self] in
+                guard let self, let view = self.textView else { return }
+                self.updateActive(in: view)
+                if let slot = self.activeSlot {
+                    self.restyle(slot, in: view)
+                }
+            }
+            view.onCompletionKey = { [weak self] stroke in
+                self?.handleCompletionKey(stroke) ?? false
+            }
+            view.onListIndent = { [weak self, weak view] outdent in
+                guard let self, let view,
+                      let paragraph = self.paragraphs.slot(containing: view.selectedRange().location)?.range else { return false }
+                return view.indentListLines(in: paragraph, outdent: outdent)
+            }
+            view.onEscape = { [weak view] in
+                guard let view else { return }
+                view.window?.makeFirstResponder(nil)
+            }
+            view.onReturnInsertion = { [weak self] in
+                guard let self, let view = self.textView else { return nil }
+                let text = view.string
+                let caret = view.selectedRange().location
+                guard let paragraph = self.paragraphs.slot(containing: caret)?.range, caret >= paragraph.location else { return nil }
+                let upToCaret = (text as NSString).substring(with: NSRange(location: paragraph.location, length: caret - paragraph.location))
+                let segment = (text as NSString).substring(with: paragraph)
+                return documentNewline(paragraph: segment, caret: UInt32(TextOffsets.length(upToCaret)))
+            }
+        }
+
+        func insertTable(in view: DocumentTextView) {
+            view.window?.makeFirstResponder(view)
+            let text = view.string
+            let caret = view.selectedRange().location
+            let paragraph = paragraphs.slot(containing: caret)?.range ?? NSRange(location: caret, length: 0)
+            let upToCaret = (text as NSString).substring(with: NSRange(location: paragraph.location, length: caret - paragraph.location))
+            let segment = (text as NSString).substring(with: paragraph)
+            let insertion = documentTableInsertion(paragraph: segment, caret: UInt32(TextOffsets.length(upToCaret)))
+            view.insertText(insertion, replacementRange: view.selectedRange())
+        }
+
+        func loadDocument(_ doc: FfiDocumentView, into view: DocumentTextView, find: FindState) {
+            guard let storage = view.textStorage else { return }
+            isApplyingProgrammatically = true
+            defer { isApplyingProgrammatically = false }
+
+            let restoredRange = mappedSelection(view.selectedRange(), from: storage.string, to: doc.text)
+            storage.beginEditing()
+            storage.replaceCharacters(in: NSRange(location: 0, length: storage.length), with: doc.text)
+            paragraphs = ParagraphMap(doc)
+            looks = Dictionary(doc.paragraphs.map { ($0.blockId, DocumentLook($0)) }, uniquingKeysWith: { _, last in last })
+            storage.setAttributes(BlockStyle.editingAttributes, range: NSRange(location: 0, length: storage.length))
+            let matches = computeFindMatches(find, in: doc.text)
+            for slot in paragraphs.slots {
+                if let look = looks[slot.blockId] {
+                    paint(look, slot: slot, in: view, selection: restoredRange, matches: matches)
+                }
+            }
+            storage.endEditing()
+            view.setSelectedRange(restoredRange)
+            updateActive(in: view)
+            view.invalidateIntrinsicContentSize()
+        }
+
+        func restyleAll(in view: DocumentTextView, find: FindState) {
+            guard let storage = view.textStorage else { return }
+            let matches = computeFindMatches(find, in: storage.string)
+            isApplyingProgrammatically = true
+            defer { isApplyingProgrammatically = false }
+            storage.beginEditing()
+            storage.setAttributes(BlockStyle.editingAttributes, range: NSRange(location: 0, length: storage.length))
+            for slot in paragraphs.slots {
+                if let look = looks[slot.blockId] {
+                    paint(look, slot: slot, in: view, selection: view.selectedRange(), matches: matches)
+                } else {
+                    restyle(slot, in: view, matches: matches)
+                }
+            }
+            storage.endEditing()
+            view.invalidateIntrinsicContentSize()
+        }
+
+        func repaintDiagrams(in view: DocumentTextView) {
+            guard let storage = view.textStorage else { return }
+            let withDiagrams = paragraphs.slots.filter { looks[$0.blockId]?.diagrams.isEmpty == false }
+            guard !withDiagrams.isEmpty else { return }
+            let matches = computeFindMatches(controller.find, in: storage.string)
+            isApplyingProgrammatically = true
+            defer { isApplyingProgrammatically = false }
+            storage.beginEditing()
+            for slot in withDiagrams {
+                if let look = looks[slot.blockId] {
+                    paint(look, slot: slot, in: view, selection: view.selectedRange(), matches: matches)
+                }
+            }
+            storage.endEditing()
+            view.invalidateIntrinsicContentSize()
+        }
+
+        func adoptMap(_ doc: FfiDocumentView, in view: DocumentTextView) {
+            let previous = Dictionary(paragraphs.slots.map { ($0.blockId, $0.range.length) }, uniquingKeysWith: { _, last in last })
+            let text = view.string
+            paragraphs = ParagraphMap(doc)
+            if text != doc.text, let edit = DocumentEdit.between(doc.text, text) {
+                let offsets = TextOffsets.utf16(fromAscendingScalars: [edit.start, edit.end], in: doc.text)
+                paragraphs.shift(
+                    editing: NSRange(location: offsets[0], length: offsets[1] - offsets[0]),
+                    insertedLength: (edit.replacement as NSString).length
+                )
+            }
+            let next = paragraphs.slots
+            for para in doc.paragraphs where text == doc.text {
+                looks[para.blockId] = DocumentLook(para)
+            }
+            let changed = next.filter { previous[$0.blockId] != $0.range.length }
+            guard !changed.isEmpty, let storage = view.textStorage else { return }
+            let matches = computeFindMatches(controller.find, in: storage.string)
+            isApplyingProgrammatically = true
+            defer { isApplyingProgrammatically = false }
+            storage.beginEditing()
+            for slot in changed {
+                if text == doc.text, let look = looks[slot.blockId] {
+                    paint(look, slot: slot, in: view, selection: view.selectedRange(), matches: matches)
+                } else {
+                    restyle(slot, in: view, matches: matches)
+                }
+            }
+            storage.endEditing()
+            updateActive(in: view)
+            view.invalidateIntrinsicContentSize()
+        }
+
+        func textView(_ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString: String?) -> Bool {
+            guard !isApplyingProgrammatically else { return true }
+            let withinOneParagraph = paragraphs.isWithinOneParagraph(range)
+            pendingStructuralEdit = pendingStructuralEdit || !withinOneParagraph || (replacementString ?? "").contains("\n\n")
+            paragraphs.shift(editing: range, insertedLength: (replacementString as NSString?)?.length ?? 0)
+            return true
+        }
+
+        func textDidChange(_ notification: Notification) {
+            guard !isApplyingProgrammatically, let view = textView else { return }
+            guard !view.hasMarkedText() else {
+                controller.document.updateDraft(view.string, isComposing: true)
+                return
+            }
+            let structural = pendingStructuralEdit
+            pendingStructuralEdit = false
+            updateActive(in: view)
+            if let slot = activeSlot {
+                restyle(slot, in: view)
+            }
+            view.needsDisplay = true
+            controller.document.updateDraft(view.string, immediate: structural)
+            updateCompletion(in: view)
+        }
+
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard !isApplyingProgrammatically, let view = textView else { return }
+            let previous = activeSlot
+            let previousLine = activeLineRange
+            updateActive(in: view)
+            guard previous?.range != activeSlot?.range || previousLine != activeLineRange else { return }
+            if let previous, previous.range != activeSlot?.range {
+                restyle(previous, in: view)
+            }
+            if let slot = activeSlot {
+                restyle(slot, in: view)
+            }
+            dismissCompletion()
+        }
+
+        func textDidBeginEditing(_ notification: Notification) {
+            guard let view = textView else { return }
+            updateActive(in: view)
+            if let slot = activeSlot {
+                restyle(slot, in: view)
+            }
+        }
+
+        func textDidEndEditing(_ notification: Notification) {
+            if let view = textView, let slot = activeSlot {
+                restyle(slot, in: view, editing: false)
+            }
+            dismissCompletion()
+            controller.document.flush()
+        }
+
+        private func updateActive(in view: DocumentTextView) {
+            let selection = view.selectedRange()
+            activeSlot = paragraphs.slot(containing: selection.location)
+            activeLineRange = isEditing(view) ? activeLine(for: selection, in: view.string) : nil
+            view.activeLineRange = activeLineRange ?? NSRange(location: NSNotFound, length: 0)
+        }
+
+        private func restyle(
+            _ slot: ParagraphSlot,
+            in view: DocumentTextView,
+            matches: [(startUTF16: Int, lengthUTF16: Int, isActive: Bool)]? = nil,
+            editing: Bool? = nil
+        ) {
+            guard let storage = view.textStorage, slot.range.location + slot.range.length <= storage.length else { return }
+            let segment = (storage.string as NSString).substring(with: slot.range)
+            guard let style = controller.document.style(segment, depth: slot.depth) else { return }
+            let look = DocumentLook(style)
+            looks[slot.blockId] = look
+            isApplyingProgrammatically = true
+            defer { isApplyingProgrammatically = false }
+            storage.beginEditing()
+            paint(
+                look,
+                slot: slot,
+                in: view,
+                selection: view.selectedRange(),
+                matches: matches ?? computeFindMatches(controller.find, in: storage.string),
+                editing: editing
+            )
+            storage.endEditing()
+        }
+
+        private func paint(
+            _ look: DocumentLook,
+            slot: ParagraphSlot,
+            in view: DocumentTextView,
+            selection: NSRange,
+            matches: [(startUTF16: Int, lengthUTF16: Int, isActive: Bool)],
+            editing: Bool? = nil
+        ) {
+            guard let storage = view.textStorage else { return }
+            let range = slot.range
+            let isActive = (editing ?? isEditing(view)) && rangesOverlapOrTouch(range, selection)
+            let appearance = view.effectiveAppearance
+            DocumentStyle.applyParagraph(
+                look,
+                to: storage,
+                paragraphRange: range,
+                activeLine: isActive ? activeLine(for: selection, in: storage.string) : nil,
+                findMatches: matches.filter {
+                    $0.startUTF16 >= range.location && $0.startUTF16 + $0.lengthUTF16 <= range.location + range.length
+                },
+                rendering: DocumentRendering(width: view.textContainer?.containerSize.width ?? 0) { source in
+                    MermaidRenderer.shared.outcome(for: source, appearance: appearance)
+                }
+            )
+        }
+
+        private func updateCompletion(in view: DocumentTextView) {
+            let sel = view.selectedRange()
+            guard sel.length == 0 else {
+                dismissCompletion()
+                return
+            }
+            guard let line = view.linesAround(sel),
+                  let ctx = completionContext(text: line.text, caret: UInt32(line.scalar(sel.location))) else {
+                dismissCompletion()
+                return
+            }
+            let items: [CompletionItem]
+            switch ctx.kind {
+            case .page, .tag:
+                items = controller.pageCompletionItems(query: ctx.query)
+            case .slash, .block:
+                items = []
+            }
+            guard !items.isEmpty else {
+                dismissCompletion()
+                return
+            }
+            let state = CompletionState(context: ctx, items: items, selected: 0)
+            completionState = state
+            presentCompletion(state, in: view)
+        }
+
+        private func presentCompletion(_ state: CompletionState, in view: DocumentTextView) {
+            let anchor = view.caretRectInView()
+            let content = CompletionList(
+                state: state,
+                onPick: { [weak self] index in
+                    guard let items = self?.completionState?.items, index >= 0, index < items.count else { return }
+                    self?.acceptCompletion(items[index])
+                }
+            )
+            if let existing = completionPopover, existing.isShown,
+               let host = existing.contentViewController as? NSHostingController<CompletionList> {
+                host.rootView = content
+                existing.positioningRect = anchor
+                return
+            }
+            let popover = NSPopover()
+            popover.behavior = .transient
+            popover.animates = false
+            popover.appearance = view.effectiveAppearance
+            popover.contentViewController = NSHostingController(rootView: content)
+            popover.show(relativeTo: anchor, of: view, preferredEdge: .maxY)
+            completionPopover = popover
+        }
+
+        private func dismissCompletion() {
+            completionState = nil
+            completionPopover?.close()
+            completionPopover = nil
+        }
+
+        private func handleCompletionKey(_ stroke: KeyStroke) -> Bool {
+            guard var state = completionState, !state.items.isEmpty, let view = textView else {
+                return false
+            }
+            switch (stroke.key, stroke.modifiers) {
+            case (.down, []):
+                state.selected = (state.selected + 1) % state.items.count
+                completionState = state
+                presentCompletion(state, in: view)
+                return true
+            case (.up, []):
+                state.selected = (state.selected - 1 + state.items.count) % state.items.count
+                completionState = state
+                presentCompletion(state, in: view)
+                return true
+            case (.returnKey, []), (.tab, []):
+                acceptCompletion(state.items[state.selected])
+                return true
+            case (.escape, []):
+                dismissCompletion()
+                return true
+            default:
+                return false
+            }
+        }
+
+        private func acceptCompletion(_ item: CompletionItem) {
+            guard let state = completionState, let view = textView,
+                  let line = view.linesAround(view.selectedRange()) else { return }
+            let edited = applyCompletion(text: line.text, context: state.context, value: item.value)
+            view.replaceLines(line, with: edited.text)
+            let caret = TextOffsets.utf16(fromScalar: Int(edited.caret), in: edited.text)
+            view.setSelectedRange(NSRange(location: line.range.location + caret, length: 0))
+            dismissCompletion()
+        }
+
+        private func computeFindMatches(_ find: FindState, in text: String) -> [(startUTF16: Int, lengthUTF16: Int, isActive: Bool)] {
+            guard find.isOpen else { return [] }
+            return find.matches.enumerated().compactMap { ordinal, match in
+                range(of: match, in: text).map { (startUTF16: $0.location, lengthUTF16: $0.length, isActive: ordinal == find.activeIndex) }
+            }
+        }
+
+        func range(of match: FfiPageMatch, in text: String) -> NSRange? {
+            guard let slot = paragraphs.slot(for: match.blockId),
+                  slot.range.location + slot.range.length <= (text as NSString).length else { return nil }
+            let segment = (text as NSString).substring(with: slot.range)
+            let start = TextOffsets.utf16(fromScalar: Int(match.start), in: segment)
+            let end = TextOffsets.utf16(fromScalar: Int(match.start + match.len), in: segment)
+            guard end > start, end <= slot.range.length else { return nil }
+            return NSRange(location: slot.range.location + start, length: end - start)
+        }
+
+        private func mappedSelection(_ selection: NSRange, from old: String, to new: String) -> NSRange {
+            let startScalar = TextOffsets.scalar(fromUTF16: selection.location, in: old)
+            let endScalar = TextOffsets.scalar(fromUTF16: selection.location + selection.length, in: old)
+            let start = TextOffsets.utf16(fromScalar: DocumentEdit.mapOffset(startScalar, from: old, to: new), in: new)
+            let end = TextOffsets.utf16(fromScalar: DocumentEdit.mapOffset(endScalar, from: old, to: new), in: new)
+            return NSRange(location: start, length: max(end - start, 0))
+        }
+
+        private func activeLine(for selection: NSRange, in text: String) -> NSRange {
+            let first = DocumentStyle.caretLine(at: selection.location, in: text)
+            let last = DocumentStyle.caretLine(at: selection.location + selection.length, in: text)
+            return NSUnionRange(first, last)
+        }
+
+        private func isEditing(_ view: NSTextView) -> Bool {
+            view.window?.firstResponder === view
+        }
+
+        private func rangesOverlapOrTouch(_ a: NSRange, _ b: NSRange) -> Bool {
+            let aEnd = a.location + a.length
+            let bEnd = b.location + b.length
+            return b.location <= aEnd && bEnd >= a.location
+        }
+    }
+}

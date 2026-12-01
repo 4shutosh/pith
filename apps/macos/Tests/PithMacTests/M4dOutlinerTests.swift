@@ -122,7 +122,7 @@ final class M4dOutlinerTests: XCTestCase {
         XCTAssertEqual(controller.selectedPageId, home)
     }
 
-    func testUnlinkedReferencesLoadLazilyAndLinkConvertsToBacklink() throws {
+    func testUnlinkedReferencesLoadWithThePageAndLinkingEmptiesThem() async throws {
         let graph = try PithGraph.openInMemory()
         let rustPage = newId()
         let notesPage = newId()
@@ -135,16 +135,14 @@ final class M4dOutlinerTests: XCTestCase {
 
         let controller = try OutlinerController(graph: graph)
         controller.selectPage(rustPage)
-        XCTAssertFalse(controller.unlinkedRefsLoaded)
-        XCTAssertTrue(controller.unlinkedRefs.isEmpty)
-
-        controller.loadUnlinkedReferences()
-        XCTAssertTrue(controller.unlinkedRefsLoaded)
-        XCTAssertEqual(controller.unlinkedRefs.count, 1)
+        await controller.refreshUnlinkedReferences().value
+        XCTAssertTrue(controller.unlinked.isLoaded(for: rustPage))
+        XCTAssertEqual(controller.unlinked.refs(for: rustPage).count, 1)
         XCTAssertEqual(controller.backlinks.count, 0)
 
         controller.linkUnlinkedReference(blockId: blockId)
-        XCTAssertEqual(controller.unlinkedRefs.count, 0)
+        await controller.refreshUnlinkedReferences().value
+        XCTAssertEqual(controller.unlinked.refs(for: rustPage).count, 0)
         XCTAssertEqual(controller.backlinks.count, 1)
     }
 

@@ -270,3 +270,48 @@ fn cli_history_lists_all_actors_and_enforces_agent_version_and_suffix_min_len() 
     );
     Ok(())
 }
+
+#[test]
+fn cli_document_mode_convert_show_and_markdown_import() -> Result<()> {
+    let db = TempDb::new();
+    let md_dir = std::env::temp_dir().join(format!("pith-cli-md-{}", pith_core::Id::new()));
+    std::fs::create_dir_all(&md_dir)?;
+    std::fs::write(
+        md_dir.join("Guide.md"),
+        "# Guide\n\nFirst paragraph.\n\nSecond paragraph.\n",
+    )?;
+
+    let import_json = run_json(
+        db.path(),
+        &["import", "markdown", md_dir.to_str().context("path")?],
+    )?;
+    assert_eq!(import_json["pages_imported"], 1);
+    assert_eq!(import_json["blocks_imported"], 4);
+
+    let doc_json = run_json(db.path(), &["show", "Guide", "--document"])?;
+    assert_eq!(doc_json["title"], "Guide");
+    assert_eq!(doc_json["document_mode"], true);
+    assert_eq!(
+        doc_json["text"],
+        "# Guide\n\nFirst paragraph.\n\nSecond paragraph."
+    );
+    assert_eq!(doc_json["properties"][0]["key"], "pith-source");
+    assert_eq!(doc_json["properties"][0]["value"], "Guide.md");
+
+    let to_outline = run_json(db.path(), &["convert", "Guide", "--to", "outline"])?;
+    assert_eq!(to_outline["ops"].as_array().context("ops")?.len(), 1);
+
+    let after_outline = run_json(db.path(), &["show", "Guide", "--document"])?;
+    assert_eq!(after_outline["document_mode"], false);
+    assert_eq!(
+        after_outline["text"],
+        "# Guide\n\nFirst paragraph.\n\nSecond paragraph."
+    );
+
+    let _ = run_json(db.path(), &["convert", "Guide", "--to", "document"])?;
+    let after_doc = run_json(db.path(), &["show", "Guide", "--document"])?;
+    assert_eq!(after_doc["document_mode"], true);
+
+    let _ = std::fs::remove_dir_all(&md_dir);
+    Ok(())
+}

@@ -118,6 +118,20 @@ enum DesignSnapshot {
                 window.setContentSize(NSSize(width: 1280, height: 820))
             }
 
+            if let docPageId = try? seedDocumentScene(controller) {
+                _ = await MermaidRenderer.shared.render(documentSceneDiagram, appearance: window.effectiveAppearance)
+                controller.selectPage(docPageId)
+                for width in [1280, 520, 380] {
+                    window.setContentSize(NSSize(width: width, height: 820))
+                    await capture(window, directory, "\(mode.rawValue)-20-document-\(width)")
+                    if width == 1280 {
+                        scrollLongestToBottom(in: window)
+                        await capture(window, directory, "\(mode.rawValue)-20-document-\(width)-end")
+                    }
+                }
+                window.setContentSize(NSSize(width: 1280, height: 820))
+            }
+
             controller.createNewBlankPage()
             await capture(window, directory, "\(mode.rawValue)-10-new-page")
 
@@ -139,6 +153,65 @@ enum DesignSnapshot {
             window.setContentSize(NSSize(width: 1280, height: 820))
         }
         NSApp.terminate(nil)
+    }
+
+    private static let documentSceneTitle = "Writing sample"
+    private static let documentSceneText = """
+    # Quiet tools
+
+    Good tools **disappear** while you work. They keep *state* out of the way and let ~~friction~~ thought lead, as in [[Reading list]].
+
+    - Write first
+      - edit later, once the first draft has settled and the shape of the argument is clear enough to cut
+        - third level
+    - Keep `notes` close
+
+    Notes on a later line
+    ## Second level
+    ### Third level
+    #### Fourth level
+
+    > Attention is the scarce part. 日本語 🙂
+
+    | Tool | Mode | Notes |
+    | :--- | :---: | ---: |
+    | pith | **local** | 12 |
+    | sync | later | 3 |
+
+    ```swift
+    let focus = true
+
+    print(focus)
+    ```
+    """
+
+    @MainActor
+    private static let documentSceneDiagram = """
+    sequenceDiagram
+      Writer->>pith: types a paragraph
+      pith-->>Writer: renders live
+    """
+
+    private static func seedDocumentScene(_ controller: OutlinerController) throws -> String {
+        let meta = FfiTxMeta(writer: .user, actor: "snapshot", session: nil, summary: "seed document scene", undoGroup: nil)
+        if let existing = try controller.graph.getPageByTitle(title: documentSceneTitle) {
+            return existing.id
+        }
+        _ = try controller.graph.startPage(title: documentSceneTitle, meta: meta)
+        let page = try controller.graph.getPageByTitle(title: documentSceneTitle)
+        guard let page else { throw CocoaError(.fileNoSuchFile) }
+        _ = try controller.graph.setPageDocumentMode(pageId: page.id, documentMode: true, meta: meta)
+        let empty = try controller.graph.readDocument(pageId: page.id)
+        _ = try controller.graph.applyDocumentEdit(
+            pageId: page.id,
+            base: empty.paragraphs,
+            editStart: 0,
+            editEnd: 0,
+            replacement: "status:: draft\nsource:: [[Reading list]]\n\n" + documentSceneText + "\n\n```mermaid\n" + documentSceneDiagram + "\n```",
+            meta: meta
+        )
+        controller.applyChanges()
+        return page.id
     }
 
     private static func scrollLongestToBottom(in window: NSWindow) {

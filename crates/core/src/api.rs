@@ -9,6 +9,7 @@ use crate::id::Id;
 use crate::journal::resolve_journal_date;
 use crate::ops::Op;
 use crate::order;
+use crate::parser::{self, Fence};
 use crate::store::Store;
 use crate::tasks::{TaskFilter, TaskState};
 use crate::types::{Origin, Page, SearchHit, TxMeta};
@@ -133,6 +134,22 @@ pub struct WriteOutcome {
     pub ops: Vec<Op>,
     pub created_ids: Vec<Id>,
     pub created_short_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DocumentTextResult {
+    pub id: Id,
+    pub short_id: String,
+    pub title: String,
+    pub document_mode: bool,
+    pub properties: Vec<DocumentProperty>,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DocumentProperty {
+    pub key: String,
+    pub value: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -498,6 +515,39 @@ impl<'a> Api<'a> {
         self.execute_write(ops, meta, dry_run)
     }
 
+    pub fn set_page_document_mode(
+        &mut self,
+        target: &str,
+        document_mode: bool,
+        meta: &TxMeta,
+        dry_run: bool,
+    ) -> Result<WriteOutcome> {
+        let page_id = self.resolve_live_page(target)?;
+        let ops = self.store.document_mode_ops(page_id, document_mode)?;
+        self.execute_write(ops, meta, dry_run)
+    }
+
+    pub fn read_document_text(&self, target: &str) -> Result<DocumentTextResult> {
+        let page_id = self.resolve_live_page(target)?;
+        let view = self.store.read_document(page_id)?;
+        let short_id = self.store.short_id(page_id)?;
+        Ok(DocumentTextResult {
+            id: view.page.id,
+            short_id,
+            title: view.page.title,
+            document_mode: view.page.document_mode,
+            properties: view
+                .properties
+                .into_iter()
+                .map(|prop| DocumentProperty {
+                    key: prop.key,
+                    value: prop.value,
+                })
+                .collect(),
+            text: view.text,
+        })
+    }
+
     fn resolve_live_page(&self, input: &str) -> Result<Id> {
         match self.resolve_live_target(input)? {
             ResolvedTarget::Page(id) => Ok(id),
@@ -797,7 +847,7 @@ pub fn parse_markdown_tree(markdown: &str) -> Result<Vec<MarkdownNode>> {
     let has_bullets = lines
         .iter()
         .find(|l| !l.trim().is_empty())
-        .is_some_and(|l| strip_bullet(l.trim_start()).is_some());
+        .is_some_and(|l| parser::bullet_content(l.trim_start()).is_some());
 
     if !has_bullets {
         return Ok(vec![MarkdownNode {
@@ -811,14 +861,12 @@ pub fn parse_markdown_tree(markdown: &str) -> Result<Vec<MarkdownNode>> {
 
     for line in lines {
         if let Some(open) = stack.last_mut()
-            && open.in_fence
+            && open.fence.is_some()
         {
             let current = node_at_path_mut(&mut roots, &open.path);
             current.content.push('\n');
             current.content.push_str(dedent(line, open.content_column));
-            if closes_fence(line) {
-                open.in_fence = false;
-            }
+            Fence::track(&mut open.fence, line);
             continue;
         }
         if line.trim().is_empty() {
@@ -826,7 +874,7 @@ pub fn parse_markdown_tree(markdown: &str) -> Result<Vec<MarkdownNode>> {
         }
         let indent = leading_indent(line);
         let trimmed = line.trim_start();
-        if let Some(body) = strip_bullet(trimmed) {
+        if let Some(body) = parser::bullet_content(trimmed) {
             while stack.last().is_some_and(|open| open.indent >= indent) {
                 stack.pop();
             }
@@ -850,15 +898,13 @@ pub fn parse_markdown_tree(markdown: &str) -> Result<Vec<MarkdownNode>> {
                 indent,
                 content_column: indent + (trimmed.len() - body.len()),
                 path,
-                in_fence: opens_fence(body),
+                fence: Fence::open(body),
             });
         } else if let Some(open) = stack.last_mut() {
             let current = node_at_path_mut(&mut roots, &open.path);
             current.content.push('\n');
             current.content.push_str(dedent(line, open.content_column));
-            if opens_fence(line) {
-                open.in_fence = true;
-            }
+            Fence::track(&mut open.fence, line);
         } else {
             let idx = roots.len();
             roots.push(MarkdownNode {
@@ -869,7 +915,7 @@ pub fn parse_markdown_tree(markdown: &str) -> Result<Vec<MarkdownNode>> {
                 indent,
                 content_column: indent,
                 path: vec![idx],
-                in_fence: opens_fence(trimmed),
+                fence: Fence::open(trimmed),
             });
         }
     }
@@ -919,17 +965,7 @@ struct OpenNode {
     indent: usize,
     content_column: usize,
     path: Vec<usize>,
-    in_fence: bool,
-}
-
-fn opens_fence(line: &str) -> bool {
-    let trimmed = line.trim_start();
-    trimmed.starts_with("```") && !trimmed.trim_start_matches('`').contains("```")
-}
-
-fn closes_fence(line: &str) -> bool {
-    let trimmed = line.trim();
-    trimmed.len() >= 3 && trimmed.bytes().all(|b| b == b'`')
+    fence: Option<Fence>,
 }
 
 fn dedent(line: &str, column: usize) -> &str {
@@ -958,12 +994,6 @@ fn leading_indent(line: &str) -> usize {
         }
     }
     count
-}
-
-fn strip_bullet(trimmed: &str) -> Option<&str> {
-    trimmed
-        .strip_prefix("- ")
-        .or_else(|| trimmed.strip_prefix("* "))
 }
 
 fn is_hex_suffix(s: &str) -> bool {

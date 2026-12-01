@@ -65,6 +65,10 @@ pub enum Op {
         id: Id,
         is_default: bool,
     },
+    SetPageDocumentMode {
+        id: Id,
+        document_mode: bool,
+    },
 }
 
 impl Op {

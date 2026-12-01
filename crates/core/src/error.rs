@@ -60,6 +60,7 @@ pub enum Error {
     TagNotTracked(Id),
     NotATask(Id),
     JournalCannotBeTag(Id),
+    JournalCannotBeDocument(Id),
 }
 
 impl Error {
@@ -136,6 +137,9 @@ impl Error {
             Self::JournalCannotBeTag(id) => {
                 format!("a journal page cannot be a tag: {}", show_id(*id))
             }
+            Self::JournalCannotBeDocument(id) => {
+                format!("a journal page cannot be a document: {}", show_id(*id))
+            }
         }
     }
 
@@ -166,6 +170,7 @@ impl Error {
             Self::TagNotTracked(_) => "tag_not_tracked",
             Self::NotATask(_) => "not_a_task",
             Self::JournalCannotBeTag(_) => "journal_cannot_be_tag",
+            Self::JournalCannotBeDocument(_) => "journal_cannot_be_document",
         }
     }
 

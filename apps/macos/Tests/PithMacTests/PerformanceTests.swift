@@ -1,6 +1,9 @@
 import Foundation
 import PithCore
 import PithMacCore
+@testable import PithMacApp
+import SwiftUI
+import AppKit
 import XCTest
 
 @MainActor
@@ -28,6 +31,20 @@ final class PerformanceTests: XCTestCase {
             name: name,
             p50: samples[samples.count / 2],
             p95: samples[min(samples.count - 1, Int(Double(samples.count) * 0.95))],
+            budget: budget
+        )
+    }
+
+    private func milliseconds(_ duration: Duration) -> Double {
+        Double(duration.components.attoseconds) / 1e15 + Double(duration.components.seconds) * 1000
+    }
+
+    private func stat(_ name: String, budget: Double, _ samples: [Double]) -> Stat {
+        let sorted = samples.sorted()
+        return Stat(
+            name: name,
+            p50: sorted[sorted.count / 2],
+            p95: sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.95))],
             budget: budget
         )
     }
@@ -166,6 +183,116 @@ final class PerformanceTests: XCTestCase {
         }
     }
 
+    func testDocumentLatenciesOnA2000ParagraphPage() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PITH_PERF"] == "1", "set PITH_PERF=1 to run")
+        let graph = try PithGraph.openInMemory()
+        _ = try graph.startPage(title: "Long document", meta: setup)
+        let page = try XCTUnwrap(try graph.getPageByTitle(title: "Long document"))
+        _ = try graph.setPageDocumentMode(pageId: page.id, documentMode: true, meta: setup)
+        let text = (0..<2000).map { "Paragraph \($0) with **bold** and `code` text." }.joined(separator: "\n\n")
+        let empty = try graph.readDocument(pageId: page.id)
+        _ = try graph.applyDocumentEdit(pageId: page.id, base: empty.paragraphs, editStart: 0, editEnd: 0, replacement: text, meta: setup)
+        var doc = try graph.readDocument(pageId: page.id)
+        let middle = doc.paragraphs[1000]
+        var stats: [Stat] = []
+        stats.append(try measure("style the edited paragraph", budget: 16) { run in
+            _ = try graph.styleDocumentParagraph(segment: "Paragraph 1000 with **bold** \(run)", depth: 0)
+        })
+        var applySamples: [Double] = []
+        for _ in 0..<20 {
+            let end = doc.paragraphs[1000].end
+            let start = ContinuousClock.now
+            _ = try graph.applyDocumentEdit(pageId: page.id, base: doc.paragraphs, editStart: end, editEnd: end, replacement: "a", meta: setup)
+            applySamples.append(milliseconds(ContinuousClock.now - start))
+            doc = try graph.readDocument(pageId: page.id)
+        }
+        stats.append(stat("apply a keystroke edit", budget: 16, applySamples))
+        stats.append(try measure("read the document (background)", budget: 50, runs: 10) { _ in
+            doc = try graph.readDocument(pageId: page.id)
+        })
+        let controller = try OutlinerController(graph: graph)
+        controller.selectPage(page.id)
+        var draft = controller.document.draftText
+        var saveSamples: [Double] = []
+        for _ in 0..<20 {
+            await controller.document.refreshTask?.value
+            draft += "x"
+            let start = ContinuousClock.now
+            controller.document.updateDraft(draft, immediate: true)
+            saveSamples.append(milliseconds(ContinuousClock.now - start))
+        }
+        stats.append(stat("save a keystroke (main thread)", budget: 16, saveSamples))
+        XCTAssertEqual(doc.paragraphs[1000].blockId, middle.blockId)
+        for stat in stats {
+            print(String(format: "%@ p50 %.2f ms p95 %.2f ms (< %.0f)", stat.name, stat.p50, stat.p95, stat.budget))
+            XCTAssertLessThan(stat.p95, stat.budget, stat.name)
+        }
+    }
+
+    func testDocumentEditorTypingOnA2000ParagraphPage() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PITH_PERF"] == "1", "set PITH_PERF=1 to run")
+        let graph = try PithGraph.openInMemory()
+        _ = try graph.startPage(title: "Long document", meta: setup)
+        let page = try XCTUnwrap(try graph.getPageByTitle(title: "Long document"))
+        _ = try graph.setPageDocumentMode(pageId: page.id, documentMode: true, meta: setup)
+        let text = (0..<2000).map { "Paragraph \($0) with **bold**, [[Link \($0 % 40)]] and `code` text." }.joined(separator: "\n\n")
+        let empty = try graph.readDocument(pageId: page.id)
+        _ = try graph.applyDocumentEdit(pageId: page.id, base: empty.paragraphs, editStart: 0, editEnd: 0, replacement: text, meta: setup)
+        let controller = try OutlinerController(graph: graph)
+        controller.selectPage(page.id)
+
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 800), styleMask: [.titled], backing: .buffered, defer: false)
+        let openStart = ContinuousClock.now
+        window.contentView = NSHostingView(rootView: ScrollView {
+            DocumentEditorView(controller: controller, session: controller.document, find: controller.find, width: 680)
+                .frame(width: 680)
+        }.frame(width: 1000, height: 800))
+        window.makeKeyAndOrderFront(nil)
+        window.contentView?.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        let openTime = milliseconds(ContinuousClock.now - openStart)
+
+        func find(_ view: NSView) -> DocumentTextView? {
+            if let match = view as? DocumentTextView { return match }
+            return view.subviews.lazy.compactMap(find).first
+        }
+        let editor = try XCTUnwrap(find(try XCTUnwrap(window.contentView)))
+        window.makeFirstResponder(editor)
+        let middle = (editor.string as NSString).range(of: "Paragraph 1000 with").location
+        editor.setSelectedRange(NSRange(location: middle, length: 0))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+
+        var samples: [Double] = []
+        for step in 0..<30 {
+            let start = ContinuousClock.now
+            editor.insertText("a", replacementRange: editor.selectedRange())
+            window.contentView?.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            if step >= 3 {
+                samples.append(milliseconds(ContinuousClock.now - start))
+            }
+        }
+        editor.setSelectedRange(NSRange(location: 0, length: 0))
+        var startSamples: [Double] = []
+        for step in 0..<20 {
+            let start = ContinuousClock.now
+            editor.insertText("a", replacementRange: editor.selectedRange())
+            window.contentView?.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            if step >= 3 {
+                startSamples.append(milliseconds(ContinuousClock.now - start))
+            }
+        }
+        let atStart = stat("editor keystroke at the top", budget: 16, startSamples)
+        print(String(format: "PERF %@ p50 %.2f ms p95 %.2f ms", atStart.name, atStart.p50, atStart.p95))
+        XCTAssertLessThan(atStart.p95, atStart.budget)
+        let typing = stat("editor keystroke (insert, style, layout, draw)", budget: 16, samples)
+        print(String(format: "PERF open 2,000-paragraph document %.2f ms", openTime))
+        print(String(format: "PERF %@ p50 %.2f ms p95 %.2f ms", typing.name, typing.p50, typing.p95))
+        window.orderOut(nil)
+        XCTAssertLessThan(typing.p95, typing.budget)
+    }
+
     func testLibraryScaleLatencies() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PITH_PERF"] == "1", "set PITH_PERF=1 to run")
         let path = NSTemporaryDirectory() + "pith-scale-\(UUID().uuidString).db"
@@ -221,8 +348,8 @@ final class PerformanceTests: XCTestCase {
         stats.append(await measureAsync("palette search", budget: 30, runs: 20) { run in
             await controller.runSearch("Library \(run * 431)").value
         })
-        stats.append(measure("unlinked references", budget: 50, runs: 10) { _ in
-            controller.loadUnlinkedReferences()
+        stats.append(await measureAsync("unlinked references (background)", budget: 50, runs: 10) { _ in
+            await controller.refreshUnlinkedReferences().value
         })
         stats.append(measure("open All pages (main thread)", budget: 16, runs: 5) { _ in
             controller.showAllPages()

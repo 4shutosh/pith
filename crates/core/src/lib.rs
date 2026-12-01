@@ -2,6 +2,7 @@ pub mod api;
 pub mod changes;
 pub mod derive;
 pub mod display;
+pub mod document;
 pub mod editor;
 pub mod error;
 pub mod id;
@@ -17,11 +18,15 @@ pub mod tasks;
 pub mod types;
 
 pub use api::{
-    Api, BacklinkItem, BacklinksResult, HistoryEntry, MarkdownNode, OutlineBlock, OutlinePage,
-    SearchResultItem, ShowResult, TagItem, TaskListItem, WriteOutcome,
+    Api, BacklinkItem, BacklinksResult, DocumentTextResult, HistoryEntry, MarkdownNode,
+    OutlineBlock, OutlinePage, SearchResultItem, ShowResult, TagItem, TaskListItem, WriteOutcome,
 };
 
 pub use changes::{ChangeCursor, GraphChanges};
+pub use document::{
+    DocumentBaseParagraph, DocumentDiagram, DocumentLine, DocumentParagraph,
+    DocumentParagraphStyle, DocumentRun, DocumentTable, DocumentView, LineKind,
+};
 pub use error::{Error, Result};
 pub use id::Id;
 pub use ops::Op;

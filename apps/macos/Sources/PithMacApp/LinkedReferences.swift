@@ -121,62 +121,66 @@ private struct ReferenceRow: View {
 }
 
 struct UnlinkedReferences: View {
-    @ObservedObject var controller: OutlinerController
+    let controller: OutlinerController
+    @ObservedObject var model: UnlinkedReferencesModel
+    let pageId: String
+    let topPadding: CGFloat
     @State private var isExpanded = false
 
+    private var refs: [FfiUnlinkedRef] {
+        model.refs(for: pageId)
+    }
+
     var body: some View {
+        if !refs.isEmpty {
+            section
+                .padding(.top, topPadding)
+        }
+    }
+
+    private var section: some View {
         VStack(alignment: .leading, spacing: 0) {
             Rectangle().fill(Theme.divider).frame(height: 1)
             UnlinkedSectionToggle(
-                count: controller.unlinkedRefsLoaded ? controller.unlinkedRefs.count : nil,
+                count: refs.count,
                 isExpanded: $isExpanded
             ) {
                 isExpanded.toggle()
-                if isExpanded && !controller.unlinkedRefsLoaded {
-                    controller.loadUnlinkedReferences()
-                }
             }
             .padding(.top, 16)
 
             if isExpanded {
-                if controller.unlinkedRefs.isEmpty {
-                    Text("No unlinked mentions")
-                        .font(Typography.ui(TypeScale.meta))
-                        .foregroundColor(Theme.textTertiary)
-                        .padding(.top, 10)
-                } else {
-                    LazyVStack(alignment: .leading, spacing: 16) {
-                        ForEach(BacklinkGroups.groupUnlinked(controller.unlinkedRefs), id: \.pageId) { group in
-                            VStack(alignment: .leading, spacing: 2) {
-                                SourcePageLabel(title: group.pageTitle) {
-                                    controller.selectPage(group.pageId)
-                                }
-                                ForEach(group.refs, id: \.blockId) { ref in
-                                    UnlinkedReferenceRow(
-                                        ref: ref,
-                                        onOpen: {
-                                            controller.openBlock(id: ref.blockId)
-                                        },
-                                        onLink: {
-                                            controller.linkUnlinkedReference(blockId: ref.blockId)
-                                        }
-                                    )
-                                }
+                LazyVStack(alignment: .leading, spacing: 16) {
+                    ForEach(BacklinkGroups.groupUnlinked(refs), id: \.pageId) { group in
+                        VStack(alignment: .leading, spacing: 2) {
+                            SourcePageLabel(title: group.pageTitle) {
+                                controller.selectPage(group.pageId)
+                            }
+                            ForEach(group.refs, id: \.blockId) { ref in
+                                UnlinkedReferenceRow(
+                                    ref: ref,
+                                    onOpen: {
+                                        controller.openBlock(id: ref.blockId)
+                                    },
+                                    onLink: {
+                                        controller.linkUnlinkedReference(blockId: ref.blockId)
+                                    }
+                                )
                             }
                         }
                     }
-                    .padding(.top, 12)
                 }
+                .padding(.top, 12)
             }
         }
-        .onChange(of: controller.selectedPageId) { _ in
+        .onChange(of: pageId) { _ in
             isExpanded = false
         }
     }
 }
 
 private struct UnlinkedSectionToggle: View {
-    let count: Int?
+    let count: Int
     @Binding var isExpanded: Bool
     let action: () -> Void
     @State private var isHovered = false
@@ -188,12 +192,10 @@ private struct UnlinkedSectionToggle: View {
                 Text("Unlinked references")
                     .font(Typography.ui(TypeScale.meta, .medium))
                     .foregroundColor(isHovered ? Theme.textSecondary : Theme.textTertiary)
-                if let count {
-                    Text("\(count)")
-                        .font(Typography.ui(TypeScale.meta))
-                        .foregroundColor(Theme.textTertiary)
-                        .contentTransition(reduceMotion ? .identity : .numericText())
-                }
+                Text("\(count)")
+                    .font(Typography.ui(TypeScale.meta))
+                    .foregroundColor(Theme.textTertiary)
+                    .contentTransition(reduceMotion ? .identity : .numericText())
                 ChevronIcon(expanded: isExpanded)
                     .foregroundColor(Theme.textTertiary)
             }
@@ -204,7 +206,7 @@ private struct UnlinkedSectionToggle: View {
         .cursor(.pointingHand)
         .animation(Motion.hover, value: isHovered)
         .onHover { isHovered = $0 }
-        .help(isExpanded ? "Hide unlinked references" : "Search for unlinked mentions")
+        .help(isExpanded ? "Hide unlinked references" : "Show unlinked references")
     }
 }
 

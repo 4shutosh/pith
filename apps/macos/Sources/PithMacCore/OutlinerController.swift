@@ -47,8 +47,6 @@ public final class OutlinerController: ObservableObject {
     @Published public private(set) var editingTitleOf: DisplayedView?
     @Published public var pendingPageDelete: FfiPage?
     @Published public var pendingPageRestore: (id: String, title: String)?
-    @Published public var unlinkedRefs: [FfiUnlinkedRef] = []
-    @Published public private(set) var unlinkedRefsLoaded: Bool = false
     @Published public private(set) var isJournalStream: Bool = false
     @Published public private(set) var journalSections: [JournalSection] = []
     @Published public private(set) var hasOlderJournals: Bool = false
@@ -59,6 +57,7 @@ public final class OutlinerController: ObservableObject {
     @Published public private(set) var pendingPage: PendingPage?
     @Published public var rows: [FfiFlatBlockRow] = []
     @Published public var totalVisible: UInt64 = 0
+    public let document: DocumentSession
     @Published public private(set) var earlierRowsAnchor: EarlierRowsAnchor?
     @Published public var backlinks: [FfiBacklink] = []
     @Published public var focusedBlockId: String?
@@ -91,6 +90,7 @@ public final class OutlinerController: ObservableObject {
     public let search = PaletteSearch()
     public let find = FindState()
     public let directory = PageDirectoryModel()
+    public let unlinked = UnlinkedReferencesModel()
     public let transfer = TransferState()
     public let tags = TaskTagsModel()
     public let tasks = TasksModel()
@@ -115,6 +115,15 @@ public final class OutlinerController: ObservableObject {
         guard let self else { return }
         do {
             directory.show(try await background.run { try $0.listPageSummaries() })
+        } catch {
+            report(error)
+        }
+    }
+    private lazy var unlinkedFlight: SingleFlight<String> = SingleFlight { [weak self] pageId in
+        guard let self else { return }
+        do {
+            let refs = try await worker.run { try $0.unlinkedReferences(pageId: pageId, limit: 50) }
+            self.unlinked.show(refs, for: pageId)
         } catch {
             report(error)
         }
@@ -175,12 +184,23 @@ public final class OutlinerController: ObservableObject {
         self.graph = graph
         self.worker = worker ?? GraphWorker(graph: graph)
         self.background = background ?? GraphWorker(graph: graph, qos: .utility)
+        self.document = DocumentSession(graph: graph, worker: self.worker)
         self.shortcuts = shortcuts ?? ShortcutStore.shared
         self.actor = actor
         self.todayTitle = try journalTitle(date: nil)
         self.lastDataVersion = try graph.dataVersion()
         self.changeCursor = try graph.changeCursor()
         self.isJournalStream = true
+        document.host = DocumentSession.Host(
+            meta: { [weak self] summary, group in
+                FfiTxMeta(writer: .user, actor: self?.actor ?? actor, session: nil, summary: summary, undoGroup: group)
+            },
+            isShowing: { [weak self] pageId in self?.selectedPageId == pageId && self?.isDocumentPage == true },
+            didSave: { [weak self] in self?.applyChanges() },
+            report: { [weak self] error in self?.report(error) },
+            notice: { [weak self] message in self?.errorMessage = message },
+            debounceNanoseconds: { [weak self] in self?.debounceNanoseconds ?? 0 }
+        )
         try showTodayJournal()
         refreshTags()
     }
@@ -229,6 +249,11 @@ public final class OutlinerController: ObservableObject {
     public var isShowingJournal: Bool {
         listScreen == nil && (pendingJournalTitle != nil || currentPage?.journalDay != nil)
     }
+
+    public var isDocumentPage: Bool {
+        listScreen == nil && !isJournalStream && zoomedBlockId == nil && currentPage?.documentMode == true
+    }
+
 
     public var currentJournalDate: String? {
         if let pending = pendingJournalTitle { return pending }
@@ -326,7 +351,7 @@ public final class OutlinerController: ObservableObject {
     public func applyChanges() {
         do {
             let changes = try graph.changesAfter(cursor: changeCursor)
-            let plan = RefreshPlan.make(changes, visiblePages: visiblePageIds, loadedRows: Set(rows.map(\.id)))
+            let plan = RefreshPlan.make(changes, visiblePages: visiblePageIds, loadedRows: loadedRowIds)
             changeCursor = changes.cursor
             if changes.reloadAll || changes.tasksChanged {
                 refreshTags()
@@ -358,6 +383,8 @@ public final class OutlinerController: ObservableObject {
             }
             if reloadVisible {
                 try loadVisible()
+            } else if !plan.patchRows.isEmpty, isDocumentPage, let pageId = selectedPageId {
+                document.refresh(pageId: pageId)
             } else if !plan.patchRows.isEmpty {
                 try patchRows(plan.patchRows)
             }
@@ -634,12 +661,27 @@ public final class OutlinerController: ObservableObject {
         guard let pageId = selectedPageId else {
             update(\.rows, to: [])
             update(\.totalVisible, to: 0)
+            document.close()
             endEditing()
             return
         }
         if let zoomed = zoomedBlockId, try graph.blockRow(blockId: zoomed) == nil {
             zoomedBlockId = nil
         }
+        if isDocumentPage {
+            let doc: FfiDocumentView
+            if let current = document.view, current.page.id == pageId {
+                doc = current
+                document.refresh(pageId: pageId)
+            } else {
+                doc = try document.open(pageId: pageId)
+            }
+            update(\.rows, to: [])
+            update(\.totalVisible, to: UInt64(doc.paragraphs.count))
+            update(\.breadcrumb, to: [])
+            return
+        }
+        document.close()
         let window: FfiPageWindow
         let limit = max(pageWindowLimit, UInt64(rows.count))
         if let zoomed = zoomedBlockId {
@@ -671,8 +713,9 @@ public final class OutlinerController: ObservableObject {
         }
         let targetId = zoomedBlockId ?? pageId
         update(\.backlinks, to: try graph.backlinks(targetId: targetId))
-        if zoomedBlockId == nil && unlinked && unlinkedRefsLoaded {
-            update(\.unlinkedRefs, to: try graph.unlinkedReferences(pageId: pageId, limit: 50))
+        guard zoomedBlockId == nil, currentPage?.journalDay == nil else { return }
+        if unlinked || !self.unlinked.isLoaded(for: pageId) {
+            refreshUnlinkedReferences()
         }
     }
 
@@ -773,8 +816,6 @@ public final class OutlinerController: ObservableObject {
         windowOffset = 0
         pendingJournalTitle = nil
         selectedPageId = pageId
-        unlinkedRefs = []
-        unlinkedRefsLoaded = false
         closeFind()
         rows = []
         loadView()
@@ -957,7 +998,10 @@ public final class OutlinerController: ObservableObject {
         let inOutliner = listScreen == nil && (!rows.isEmpty || selectedPageId != nil)
         switch action {
         case .findInPage: return inOutliner
-        case .expandAll, .collapseAll: return inOutliner && selectedPageId != nil
+        case .expandAll, .collapseAll: return inOutliner && selectedPageId != nil && !isDocumentPage
+        case .convertToDocument: return editablePage && currentPage?.documentMode == false
+        case .insertTable: return isDocumentPage
+        case .convertToOutline: return editablePage && currentPage?.documentMode == true
         case .toggleFavorite: return onPage && currentPage != nil
         case .renamePage: return editablePage || isNewUnsavedPage
         case .deletePage: return editablePage
@@ -972,12 +1016,13 @@ public final class OutlinerController: ObservableObject {
         case .addTagToSidebar: return true
         case .editTaskTags: return !tags.tags.isEmpty && actionTaskId != nil
         case .markTaskWaiting, .cancelTask: return actionTaskId != nil
-        case .importLogseqGraph, .exportMarkdown:
+        case .importLogseqGraph, .importMarkdown, .exportMarkdown:
             return !transfer.isRunning
         case .focusEditor: return listScreen == nil
         case .newPage: return true
-        case .cycleTask, .bold, .italic, .strikethrough, .highlight, .moveBlockUp, .moveBlockDown,
-             .toggleBlockCollapse, .copyBlockMarkdown:
+        case .bold, .italic, .strikethrough, .highlight:
+            return focusedBlockId != nil || isDocumentPage
+        case .cycleTask, .moveBlockUp, .moveBlockDown, .toggleBlockCollapse, .copyBlockMarkdown:
             return focusedBlockId != nil
         case .moveSelectionUp, .moveSelectionDown, .cycleSelectedTasks, .expandSelection:
             return hasBlockSelection
@@ -990,6 +1035,9 @@ public final class OutlinerController: ObservableObject {
         case .findInPage: openFind()
         case .expandAll: setAllCollapsed(false)
         case .collapseAll: setAllCollapsed(true)
+        case .convertToDocument: convertCurrentPage(toDocument: true)
+        case .insertTable: document.requestInsertTable()
+        case .convertToOutline: convertCurrentPage(toDocument: false)
         case .toggleFavorite:
             if let page = currentPage { toggleFavorite(page.id) }
         case .renamePage:
@@ -1022,7 +1070,7 @@ public final class OutlinerController: ObservableObject {
         case .expandSelection: expandSelection()
         case .openPalette, .searchShortcuts, .toggleSidebar, .toggleTheme, .cycleTask, .bold, .italic, .strikethrough,
              .highlight, .moveBlockUp, .moveBlockDown, .toggleBlockCollapse, .copyBlockMarkdown,
-             .importLogseqGraph, .exportMarkdown:
+             .importLogseqGraph, .importMarkdown, .exportMarkdown:
             break
         }
     }
@@ -1061,6 +1109,59 @@ public final class OutlinerController: ObservableObject {
                 self.transfer.fail(.importLogseq, message: error.localizedDescription)
             }
         }
+    }
+
+    public func startMarkdownImport(sourcePath: String) {
+        guard !transfer.isRunning else { return }
+        let cancelFlag = transfer.begin(.importMarkdown)
+        let actor = self.actor
+        let bridge = ProgressBridge(cancelFlag: cancelFlag) { [weak self] done, total in
+            Task { @MainActor [weak self] in
+                self?.transfer.updateProgress(kind: .importMarkdown, done: done, total: total)
+            }
+        }
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let report = try await self.background.run { graph in
+                    try graph.importMarkdown(
+                        sourcePath: sourcePath,
+                        dryRun: false,
+                        actor: actor,
+                        progress: bridge
+                    )
+                }
+                self.applyChanges()
+                self.transfer.finish(TransferState.summarizeMarkdownImport(report))
+            } catch let error as FfiError {
+                self.applyChanges()
+                if case let .Core(code, _) = error, code == "cancelled" {
+                    self.transfer.markCancelled(.importMarkdown)
+                } else {
+                    self.transfer.fail(.importMarkdown, message: error.localizedDescription)
+                }
+            } catch {
+                self.applyChanges()
+                self.transfer.fail(.importMarkdown, message: error.localizedDescription)
+            }
+        }
+    }
+
+    public func convertCurrentPage(toDocument: Bool) {
+        flushDraft()
+        guard let page = currentPage, page.journalDay == nil, page.documentMode != toDocument else { return }
+        run {
+            _ = try graph.setPageDocumentMode(
+                pageId: page.id,
+                documentMode: toDocument,
+                meta: meta(toDocument ? "convert to document" : "convert to outline")
+            )
+            applyChanges()
+        }
+    }
+
+    private var loadedRowIds: Set<String> {
+        Set(rows.map(\.id)).union(document.blockIds)
     }
 
     public func startMarkdownExport(outDir: String) {
@@ -1204,6 +1305,9 @@ public final class OutlinerController: ObservableObject {
                         found.append(contentsOf: try graph.findInPage(pageId: pid, rootBlockId: nil, query: trimmed))
                     }
                 }
+            } else if isDocumentPage, let pageId = selectedPageId {
+                document.flush()
+                found = try graph.findInDocument(pageId: pageId, query: trimmed)
             } else if let pageId = selectedPageId {
                 found = try graph.findInPage(pageId: pageId, rootBlockId: zoomedBlockId, query: trimmed)
             }
@@ -1221,6 +1325,10 @@ public final class OutlinerController: ObservableObject {
 
     private func scrollToActiveFindMatch() {
         guard let match = find.activeMatch else { return }
+        if isDocumentPage {
+            find.reveal(match.blockId)
+            return
+        }
         if !rows.contains(where: { $0.id == match.blockId }) {
             run {
                 let index = try graph.revealBlock(blockId: match.blockId, meta: meta("reveal match"))
@@ -1241,16 +1349,12 @@ public final class OutlinerController: ObservableObject {
         try? graph.previewBlock(blockId: id, maxLines: 5)
     }
 
-    public func loadUnlinkedReferences() {
-        guard let pageId = selectedPageId, !isJournalStream else {
-            unlinkedRefs = []
-            unlinkedRefsLoaded = true
-            return
+    @discardableResult
+    public func refreshUnlinkedReferences() -> Task<Void, Never> {
+        guard let pageId = selectedPageId, !isJournalStream, zoomedBlockId == nil else {
+            return Task {}
         }
-        run {
-            unlinkedRefs = try graph.unlinkedReferences(pageId: pageId, limit: 50)
-            unlinkedRefsLoaded = true
-        }
+        return unlinkedFlight.submit(pageId)
     }
 
     public func linkUnlinkedReference(blockId: String) {
@@ -1472,6 +1576,10 @@ public final class OutlinerController: ObservableObject {
     }
 
     public func focusEditor() {
+        if isDocumentPage {
+            document.requestFocus()
+            return
+        }
         guard focusedBlockId == nil else { return }
         if let last = lastEditedBlockId, let row = rows.first(where: { $0.id == last }) {
             focusBlock(row.id, cursorOffset: TextOffsets.length(BlockPresentation.editable(row).text))
@@ -1676,6 +1784,10 @@ public final class OutlinerController: ObservableObject {
     }
 
     public func ensureFirstBlockAndFocus() {
+        if isDocumentPage {
+            focusEditor()
+            return
+        }
         let pageRows = isJournalStream ? Array(rows[journalSections.first?.rowRange ?? 0..<0]) : rows
         if let first = pageRows.first {
             focusBlock(first.id, cursorOffset: TextOffsets.length(BlockPresentation.editable(first).text))
@@ -1742,6 +1854,7 @@ public final class OutlinerController: ObservableObject {
     }
 
     public func flushDraft() {
+        document.flush()
         debounceTask?.cancel()
         debounceTask = nil
         guard !isComposingIME, let blockId = focusedBlockId, isDirty else { return }
@@ -2096,12 +2209,7 @@ public final class OutlinerController: ObservableObject {
         var items: [CompletionItem] = []
         switch context.kind {
         case .page, .tag:
-            let pages = (try? graph.suggestPages(query: context.query, limit: 8)) ?? []
-            items = pages.map { CompletionItem(label: $0.title, detail: nil, value: $0.title, isNew: false) }
-            let query = context.query.trimmingCharacters(in: .whitespaces)
-            if !query.isEmpty, !pages.contains(where: { $0.title.caseInsensitiveCompare(query) == .orderedSame }) {
-                items.append(CompletionItem(label: query, detail: "New page", value: query, isNew: true))
-            }
+            items = pageCompletionItems(query: context.query)
         case .block:
             guard context.query.count >= 3 else {
                 clearCompletion()
@@ -2142,9 +2250,31 @@ public final class OutlinerController: ObservableObject {
         update(\.completion, to: items.isEmpty ? nil : CompletionState(context: job.context, items: items, selected: 0))
     }
 
+    public func pageCompletionItems(query: String) -> [CompletionItem] {
+        let pages: [FfiPage]
+        do {
+            pages = try graph.suggestPages(query: query, limit: 8)
+        } catch {
+            report(error)
+            return []
+        }
+        var items = pages.map { CompletionItem(label: $0.title, detail: nil, value: $0.title, isNew: false) }
+        let trimmed = query.trimmingCharacters(in: .whitespaces)
+        if !trimmed.isEmpty, !pages.contains(where: { $0.title.caseInsensitiveCompare(trimmed) == .orderedSame }) {
+            items.append(CompletionItem(label: trimmed, detail: "New page", value: trimmed, isNew: true))
+        }
+        return items
+    }
+
     private func slashCommands(matching query: String) -> [CompletionItem] {
-        let commands = (try? PithCore.slashCommands(query: query)) ?? []
-        return commands.map { CompletionItem(label: $0.label, detail: $0.detail, value: $0.label, isNew: false, slash: $0.command) }
+        do {
+            return try PithCore.slashCommands(query: query).map {
+                CompletionItem(label: $0.label, detail: $0.detail, value: $0.label, isNew: false, slash: $0.command)
+            }
+        } catch {
+            report(error)
+            return []
+        }
     }
 
     private func runSlashCommand(_ command: FfiSlashCommand, context: FfiCompletionContext) {

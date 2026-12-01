@@ -565,6 +565,8 @@ struct AppCommands: Commands {
         CommandGroup(replacing: .importExport) {
             Button(AppAction.importLogseqGraph.title) { performer.perform(.importLogseqGraph) }
                 .dynamicShortcut(.importLogseqGraph, in: shortcuts)
+            Button(AppAction.importMarkdown.title) { performer.perform(.importMarkdown) }
+                .dynamicShortcut(.importMarkdown, in: shortcuts)
             Button(AppAction.exportMarkdown.title) { performer.perform(.exportMarkdown) }
                 .dynamicShortcut(.exportMarkdown, in: shortcuts)
         }

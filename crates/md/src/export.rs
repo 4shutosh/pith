@@ -89,7 +89,23 @@ where
         };
 
         let mut buf = String::new();
-        if let Some(tree) = blocks_by_page.get(&page.id) {
+        if page.document_mode {
+            let document = store.read_document(page.id)?;
+            report.blocks_exported += document.paragraphs.len();
+            let front_matter: Vec<String> = document
+                .properties
+                .iter()
+                .filter(|prop| prop.key != crate::markdown::SOURCE_PROP_KEY)
+                .map(|prop| format!("{}: {}", prop.key, prop.value))
+                .collect();
+            if !front_matter.is_empty() {
+                buf.push_str(&format!("---\n{}\n---\n\n", front_matter.join("\n")));
+            }
+            if !document.text.is_empty() {
+                buf.push_str(&document.text);
+                buf.push('\n');
+            }
+        } else if let Some(tree) = blocks_by_page.get(&page.id) {
             let count = render_subtree(tree, None, 0, &page_titles, &referenced_blocks, &mut buf)?;
             report.blocks_exported += count;
         }

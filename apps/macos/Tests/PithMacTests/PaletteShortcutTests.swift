@@ -6,7 +6,7 @@ import XCTest
 @MainActor
 final class PaletteShortcutTests: XCTestCase {
     private func freshStore() throws -> ShortcutStore {
-        ShortcutStore(defaults: try XCTUnwrap(UserDefaults(suiteName: "palette-shortcuts-\(UUID().uuidString)")))
+        ShortcutStore(defaults: try TestDefaults.make(self))
     }
 
     private func stroke(_ keyCode: UInt16, _ characters: String?, _ modifiers: NSEvent.ModifierFlags = []) -> KeyStroke {

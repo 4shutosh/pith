@@ -6,6 +6,15 @@ public extension NSAttributedString.Key {
     static let pithDeletedPageTitle = NSAttributedString.Key("pithDeletedPageTitle")
     static let pithBlockRefId = NSAttributedString.Key("pithBlockRefId")
     static let pithExternalURL = NSAttributedString.Key("pithExternalURL")
+    static let pithBullet = NSAttributedString.Key("pithBullet")
+    static let pithHidden = NSAttributedString.Key("pithHidden")
+    static let pithBlockDecoration = NSAttributedString.Key("pithBlockDecoration")
+    static let pithReplacement = NSAttributedString.Key("pithReplacement")
+}
+
+public enum BlockDecoration: String {
+    case code
+    case quote
 }
 
 public enum BlockStyle {
@@ -26,6 +35,8 @@ public enum BlockStyle {
     }()
 
     public static let glyphHeight: CGFloat = ceil(font.ascender - font.descender + font.leading)
+    public static let maximumCaretHeight: CGFloat = 28
+    public static let caretWidth: CGFloat = 2
 
     public static let baselineOffset: CGFloat = ((lineHeight - glyphHeight) / 2).rounded()
 
@@ -93,7 +104,7 @@ public enum BlockStyle {
         .underlineColor: Theme.nsLink.withAlphaComponent(0.45),
     ]
 
-    static let codeAttributes: [NSAttributedString.Key: Any] = [
+    public static let codeAttributes: [NSAttributedString.Key: Any] = [
         .font: NSFontManager.shared.font(withFamily: Typography.monoFamily, traits: [], weight: 5, size: 13.5)
             ?? NSFont.monospacedSystemFont(ofSize: 13.5, weight: .regular),
         .foregroundColor: Theme.nsCodeText,
@@ -108,6 +119,8 @@ public enum BlockStyle {
     static let h1Font: NSFont = NSFontManager.shared.convert(Typography.nsSans(TypeScale.sectionTitle), toHaveTrait: .boldFontMask)
     static let h2Font: NSFont = NSFontManager.shared.convert(Typography.nsSans(TypeScale.searchInput), toHaveTrait: .boldFontMask)
     static let h3Font: NSFont = NSFontManager.shared.convert(Typography.nsSans(TypeScale.block), toHaveTrait: .boldFontMask)
+    static let h4Font: NSFont = NSFontManager.shared.font(withFamily: Typography.sansFamily, traits: [], weight: 8, size: TypeScale.block)
+        ?? h3Font
 
     static let h1Paragraph: NSParagraphStyle = {
         let style = NSMutableParagraphStyle()
@@ -141,10 +154,17 @@ public enum BlockStyle {
                     .paragraphStyle: h2Paragraph,
                     .kern: -0.2,
                 ]
-            default:
+            case 3:
                 return [
                     .font: h3Font,
                     .foregroundColor: Theme.nsTextStrong,
+                    .paragraphStyle: paragraph,
+                    .baselineOffset: baselineOffset,
+                ]
+            default:
+                return [
+                    .font: h4Font,
+                    .foregroundColor: Theme.nsTextSecondary,
                     .paragraphStyle: paragraph,
                     .baselineOffset: baselineOffset,
                 ]
@@ -172,64 +192,7 @@ public enum BlockStyle {
         let base = baseAttributes(for: kind)
         let isHeading: Bool = if case .heading = kind { true } else { false }
         for run in runs {
-            var attributes = base
-            switch run.style {
-            case .plain:
-                break
-            case .code:
-                attributes.merge(codeAttributes) { $1 }
-            case .bracket:
-                attributes.merge(BlockStyle.attributes(for: .bracket)) { $1 }
-            case .bold:
-                if !isHeading {
-                    attributes.merge(boldAttributes) { $1 }
-                }
-            case .italic:
-                if !isHeading {
-                    attributes.merge(italicAttributes) { $1 }
-                }
-            case .strike:
-                attributes.merge(strikeAttributes) { $1 }
-            case .highlight:
-                attributes.merge(highlightAttributes) { $1 }
-            case let .externalLink(url):
-                attributes.merge(externalLinkAttributes) { $1 }
-                attributes[.pithExternalURL] = url
-            case let .link(pageId, deleted):
-                if deleted {
-                    attributes[.foregroundColor] = Theme.nsClosedText
-                    attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
-                    attributes[.strikethroughColor] = Theme.nsClosedStrike
-                    if let pageId {
-                        attributes[.pithPageId] = pageId
-                        attributes[.pithDeletedPageTitle] = run.display
-                    }
-                } else {
-                    attributes[.foregroundColor] = Theme.nsLink
-                    attributes[.pithPageId] = pageId
-                }
-            case let .tag(pageId, deleted):
-                if deleted {
-                    attributes[.foregroundColor] = Theme.nsClosedText
-                    attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
-                    attributes[.strikethroughColor] = Theme.nsClosedStrike
-                    if let pageId {
-                        attributes[.pithPageId] = pageId
-                        attributes[.pithDeletedPageTitle] = run.display
-                    }
-                } else {
-                    attributes[.foregroundColor] = Theme.nsTag
-                    attributes[.pithPageId] = pageId
-                }
-            case let .blockRef(blockId):
-                attributes.merge(blockRefAttributes) { $1 }
-                attributes[.pithBlockRefId] = blockId
-            }
-            if closed {
-                attributes[.foregroundColor] = Theme.nsClosedText
-                attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
-                attributes[.strikethroughColor] = Theme.nsClosedStrike
-            }
+            let attributes = base.merging(runAttributes(run.style, display: run.display, inHeading: isHeading, closed: closed)) { $1 }
             result.append(NSAttributedString(string: run.display, attributes: attributes))
         }
         let shown = result.string
@@ -237,17 +200,398 @@ public enum BlockStyle {
             let start = TextOffsets.utf16(fromScalar: Int(match.start), in: shown)
             let end = TextOffsets.utf16(fromScalar: Int(match.start + match.len), in: shown)
             guard end > start, end <= (shown as NSString).length else { continue }
-            let range = NSRange(location: start, length: end - start)
-            let isActive = activeFindOrdinal == ordinal
-            result.addAttribute(
-                .backgroundColor,
-                value: isActive ? Theme.nsAccent.withAlphaComponent(0.45) : Theme.nsSelection,
-                range: range
-            )
-            if isActive {
-                result.addAttribute(.foregroundColor, value: Theme.nsTextStrong, range: range)
-            }
+            result.addAttributes(findAttributes(isActive: activeFindOrdinal == ordinal), range: NSRange(location: start, length: end - start))
         }
         return result
+    }
+
+    static func runAttributes(_ style: RunStyle, display: String, inHeading: Bool, closed: Bool) -> [NSAttributedString.Key: Any] {
+        var attributes: [NSAttributedString.Key: Any] = [:]
+        switch style {
+        case .plain:
+            break
+        case .code:
+            attributes.merge(codeAttributes) { $1 }
+        case .bracket:
+            attributes.merge(BlockStyle.attributes(for: .bracket)) { $1 }
+        case .bold:
+            if !inHeading {
+                attributes.merge(boldAttributes) { $1 }
+            }
+        case .italic:
+            if !inHeading {
+                attributes.merge(italicAttributes) { $1 }
+            }
+        case .strike:
+            attributes.merge(strikeAttributes) { $1 }
+        case .highlight:
+            attributes.merge(highlightAttributes) { $1 }
+        case let .externalLink(url):
+            attributes.merge(externalLinkAttributes) { $1 }
+            attributes[.pithExternalURL] = url
+        case let .link(pageId, deleted), let .tag(pageId, deleted):
+            if deleted {
+                attributes.merge(closedAttributes) { $1 }
+                if let pageId {
+                    attributes[.pithPageId] = pageId
+                    attributes[.pithDeletedPageTitle] = display
+                }
+            } else {
+                attributes[.foregroundColor] = style.isTag ? Theme.nsTag : Theme.nsLink
+                attributes[.pithPageId] = pageId
+            }
+        case let .blockRef(blockId):
+            attributes.merge(blockRefAttributes) { $1 }
+            attributes[.pithBlockRefId] = blockId
+        }
+        if closed {
+            attributes.merge(closedAttributes) { $1 }
+        }
+        return attributes
+    }
+
+    static func findAttributes(isActive: Bool) -> [NSAttributedString.Key: Any] {
+        guard isActive else { return [.backgroundColor: Theme.nsSelection] }
+        return [.backgroundColor: Theme.nsAccent.withAlphaComponent(0.45), .foregroundColor: Theme.nsTextStrong]
+    }
+
+    static let closedAttributes: [NSAttributedString.Key: Any] = [
+        .foregroundColor: Theme.nsClosedText,
+        .strikethroughStyle: NSUnderlineStyle.single.rawValue,
+        .strikethroughColor: Theme.nsClosedStrike,
+    ]
+}
+
+public struct DocumentLook: Equatable {
+    public let kind: FfiBlockKind
+    public let closed: Bool
+    public let depth: UInt32
+    public let runs: [FfiDocumentRun]
+    public let lines: [FfiDocumentLine]
+    public let tables: [FfiDocumentTable]
+    public let diagrams: [FfiDocumentDiagram]
+
+    public init(_ paragraph: FfiDocumentParagraph) {
+        self.init(
+            kind: paragraph.kind, taskState: paragraph.taskState, depth: paragraph.depth,
+            runs: paragraph.runs, lines: paragraph.lines, tables: paragraph.tables, diagrams: paragraph.diagrams
+        )
+    }
+
+    public init(_ style: FfiDocumentParagraphStyle) {
+        self.init(
+            kind: style.kind, taskState: style.taskState, depth: style.depth,
+            runs: style.runs, lines: style.lines, tables: style.tables, diagrams: style.diagrams
+        )
+    }
+
+    private init(
+        kind: FfiBlockKind, taskState: String?, depth: UInt32, runs: [FfiDocumentRun],
+        lines: [FfiDocumentLine], tables: [FfiDocumentTable], diagrams: [FfiDocumentDiagram]
+    ) {
+        self.kind = kind
+        closed = taskState.flatMap(TaskStatus.init(state:))?.isClosed == true
+        self.depth = depth
+        self.runs = runs
+        self.lines = lines
+        self.tables = tables
+        self.diagrams = diagrams
+    }
+}
+
+public enum DocumentLayout {
+    public static let nestIndent: CGFloat = 16
+    public static let wrapIndent: CGFloat = 12
+    public static let quoteInset: CGFloat = 16
+    public static let quoteBarWidth: CGFloat = 3
+    public static let codeInset: CGFloat = 12
+    public static let codePanelPadding: CGFloat = 4
+    public static let codePanelRadius: CGFloat = 6
+    public static let codeLineHeight: CGFloat = 20
+    public static let bulletDiameter = OutlineMetrics.bulletDiameter
+    public static let minimumLines: CGFloat = 3
+    public static let tableRowHeight: CGFloat = 32
+    public static let tableCellPadding: CGFloat = 10
+    public static let tableMinimumColumn: CGFloat = 48
+    public static let collapsedLineHeight: CGFloat = 0.01
+}
+
+public struct DocumentRendering {
+    public let width: CGFloat
+    public let diagram: (String) -> MermaidRenderer.Outcome?
+
+    public init(width: CGFloat, diagram: @escaping (String) -> MermaidRenderer.Outcome?) {
+        self.width = width
+        self.diagram = diagram
+    }
+}
+
+public enum DocumentStyle {
+    private static let quoteParagraph: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle()
+        style.minimumLineHeight = BlockStyle.lineHeight
+        style.maximumLineHeight = BlockStyle.lineHeight
+        style.firstLineHeadIndent = DocumentLayout.quoteInset
+        style.headIndent = DocumentLayout.quoteInset
+        return style
+    }()
+
+    private static let codeParagraph: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle()
+        style.minimumLineHeight = DocumentLayout.codeLineHeight
+        style.maximumLineHeight = DocumentLayout.codeLineHeight
+        style.firstLineHeadIndent = DocumentLayout.codeInset
+        style.headIndent = DocumentLayout.codeInset
+        return style
+    }()
+
+    private static func indentedParagraph(base: NSParagraphStyle, depth: UInt32) -> NSParagraphStyle {
+        guard depth > 0 else { return base }
+        let mutable = (base.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
+        let indent = CGFloat(depth) * DocumentLayout.nestIndent
+        mutable.firstLineHeadIndent = indent
+        mutable.headIndent = indent + DocumentLayout.wrapIndent
+        return mutable
+    }
+
+    public static func baseAttributes(for kind: FfiBlockKind, depth: UInt32) -> [NSAttributedString.Key: Any] {
+        var attrs = BlockStyle.baseAttributes(for: .paragraph)
+        switch kind {
+        case .codeBlock:
+            attrs = [
+                .font: BlockStyle.codeAttributes[.font] ?? BlockStyle.font,
+                .foregroundColor: Theme.nsCodeText,
+                .paragraphStyle: indentedParagraph(base: codeParagraph, depth: depth),
+                .pithBlockDecoration: BlockDecoration.code.rawValue,
+            ]
+        case .paragraph, .heading, .quote, .divider:
+            if depth > 0, let baseStyle = attrs[.paragraphStyle] as? NSParagraphStyle {
+                attrs[.paragraphStyle] = indentedParagraph(base: baseStyle, depth: depth)
+            }
+        }
+        return attrs
+    }
+
+    static func lineAttributes(for kind: FfiLineKind, depth: UInt32) -> [NSAttributedString.Key: Any] {
+        switch kind {
+        case let .heading(level):
+            var attrs = BlockStyle.baseAttributes(for: .heading(level: level))
+            if depth > 0, let baseStyle = attrs[.paragraphStyle] as? NSParagraphStyle {
+                attrs[.paragraphStyle] = indentedParagraph(base: baseStyle, depth: depth)
+            }
+            return attrs
+        case .quote:
+            var attrs = BlockStyle.baseAttributes(for: .quote)
+            attrs[.paragraphStyle] = indentedParagraph(base: quoteParagraph, depth: depth)
+            attrs[.pithBlockDecoration] = BlockDecoration.quote.rawValue
+            return attrs
+        case .listItem:
+            return [:]
+        }
+    }
+
+    struct ListMarkerLayout: Equatable {
+        let firstLineIndent: CGFloat
+        let textIndent: CGFloat
+        let gapKern: CGFloat
+    }
+
+    static func listMarkerLayout(level: UInt8, step: CGFloat, glyphWidth: CGFloat, markerWidth: CGFloat, ordered: Bool) -> ListMarkerLayout {
+        let start = CGFloat(level) * step
+        let markerStart = ordered ? start : start + (OutlineMetrics.markerWidth - glyphWidth) / 2
+        let textIndent = max(start + OutlineMetrics.textInset, markerStart + markerWidth)
+        return ListMarkerLayout(firstLineIndent: markerStart, textIndent: textIndent, gapKern: textIndent - markerStart - markerWidth)
+    }
+
+    private static func applyListItem(
+        line: NSRange,
+        level: UInt8,
+        indent: Int,
+        marker: Int,
+        ordered: Bool,
+        step: CGFloat,
+        in storage: NSTextStorage
+    ) {
+        let text = storage.string as NSString
+        guard marker > 0, indent + marker <= line.length else { return }
+        if indent > 0 {
+            storage.addAttribute(.pithHidden, value: true, range: NSRange(location: line.location, length: indent))
+        }
+        let markerRange = NSRange(location: line.location + indent, length: marker)
+        let font = BlockStyle.font
+        let markerWidth = text.substring(with: markerRange).size(withAttributes: [.font: font]).width
+        let glyphWidth = ordered ? markerWidth : text.substring(with: NSRange(location: markerRange.location, length: 1)).size(withAttributes: [.font: font]).width
+        let layout = listMarkerLayout(level: level, step: step, glyphWidth: glyphWidth, markerWidth: markerWidth, ordered: ordered)
+        let style = (BlockStyle.paragraph.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
+        style.firstLineHeadIndent = layout.firstLineIndent
+        style.headIndent = layout.textIndent
+        storage.addAttribute(.paragraphStyle, value: style, range: line)
+        storage.addAttribute(.kern, value: layout.gapKern, range: NSRange(location: NSMaxRange(markerRange) - 1, length: 1))
+        if !ordered {
+            storage.addAttributes(
+                [.foregroundColor: NSColor.clear, .pithBullet: BulletShape(level: Int(level)).rawValue],
+                range: NSRange(location: markerRange.location, length: 1)
+            )
+        }
+    }
+
+    public static func applyParagraph(
+        _ look: DocumentLook,
+        to storage: NSTextStorage,
+        paragraphRange: NSRange,
+        activeLine: NSRange?,
+        findMatches: [(startUTF16: Int, lengthUTF16: Int, isActive: Bool)] = [],
+        rendering: DocumentRendering? = nil
+    ) {
+        guard paragraphRange.location >= 0,
+              paragraphRange.location + paragraphRange.length <= storage.length else { return }
+
+        let depth = look.depth
+        let closed = look.closed
+        let base = baseAttributes(for: look.kind, depth: depth)
+
+        storage.setAttributes(base, range: paragraphRange)
+        if paragraphRange.length == 0 {
+            return
+        }
+
+        let segment = (storage.string as NSString).substring(with: paragraphRange)
+        let utf16 = utf16Offsets(for: look, in: segment)
+        var headingRanges: [NSRange] = []
+        for line in look.lines {
+            let start = utf16(line.start)
+            let end = utf16(line.start + line.len)
+            let lineRange = NSRange(location: paragraphRange.location + start, length: max(end - start, 0))
+            guard lineRange.location + lineRange.length <= storage.length else { continue }
+            switch line.kind {
+            case let .listItem(level, indent, marker, ordered):
+                let markerEnd = utf16(line.start + indent + marker)
+                let indentEnd = utf16(line.start + indent)
+                applyListItem(
+                    line: lineRange,
+                    level: level,
+                    indent: indentEnd - start,
+                    marker: markerEnd - indentEnd,
+                    ordered: ordered,
+                    step: rendering.map { OutlineMetrics.indentStep(contentWidth: $0.width) } ?? OutlineMetrics.indent,
+                    in: storage
+                )
+            case .heading:
+                storage.addAttributes(lineAttributes(for: line.kind, depth: depth), range: lineRange)
+                headingRanges.append(lineRange)
+            case .quote:
+                storage.addAttributes(lineAttributes(for: line.kind, depth: depth), range: lineRange)
+            }
+        }
+        for run in look.runs {
+            let localStart = utf16(run.start)
+            let localEnd = utf16(run.start + run.len)
+            guard localEnd > localStart else { continue }
+            let runRange = NSRange(location: paragraphRange.location + localStart, length: localEnd - localStart)
+            guard runRange.location + runRange.length <= storage.length else { continue }
+
+            if case .bullet = run.style {
+                continue
+            }
+            if run.hiddenWhenInactive && !reveals(activeLine, runRange) {
+                storage.addAttribute(.pithHidden, value: true, range: runRange)
+                continue
+            }
+
+            let isHeading = headingRanges.contains { NSIntersectionRange($0, runRange).length > 0 }
+            let display = (storage.string as NSString).substring(with: runRange)
+            let attrs = BlockStyle.runAttributes(RunStyle(run.style), display: display, inHeading: isHeading, closed: closed)
+            if !attrs.isEmpty {
+                storage.addAttributes(attrs, range: runRange)
+            }
+        }
+
+        for match in findMatches {
+            let matchRange = NSRange(location: match.startUTF16, length: match.lengthUTF16)
+            guard matchRange.location >= paragraphRange.location,
+                  matchRange.location + matchRange.length <= paragraphRange.location + paragraphRange.length,
+                  matchRange.length > 0 else { continue }
+            storage.addAttributes(BlockStyle.findAttributes(isActive: match.isActive), range: matchRange)
+        }
+
+        guard let rendering else { return }
+        func storageRange(start: UInt32, len: UInt32) -> NSRange? {
+            let from = utf16(start)
+            let to = utf16(start + len)
+            let range = NSRange(location: paragraphRange.location + from, length: to - from)
+            return range.length > 0 && !reveals(activeLine, range) ? range : nil
+        }
+        for table in look.tables {
+            if let range = storageRange(start: table.start, len: table.len) {
+                replace(range, with: .table(table), in: storage)
+            }
+        }
+        for diagram in look.diagrams {
+            if let range = storageRange(start: diagram.start, len: diagram.len),
+               let outcome = rendering.diagram(diagram.source) {
+                replace(range, with: .diagram(outcome, width: rendering.width), in: storage)
+            }
+        }
+    }
+
+    private static func utf16Offsets(for look: DocumentLook, in segment: String) -> (UInt32) -> Int {
+        var scalars: Set<UInt32> = []
+        for line in look.lines {
+            scalars.formUnion([line.start, line.start + line.len])
+            if case let .listItem(_, indent, marker, _) = line.kind {
+                scalars.formUnion([line.start + indent, line.start + indent + marker])
+            }
+        }
+        for run in look.runs { scalars.formUnion([run.start, run.start + run.len]) }
+        for table in look.tables { scalars.formUnion([table.start, table.start + table.len]) }
+        for diagram in look.diagrams { scalars.formUnion([diagram.start, diagram.start + diagram.len]) }
+        let sorted = scalars.sorted()
+        let converted = TextOffsets.utf16(fromAscendingScalars: sorted.map(Int.init), in: segment)
+        let table = Dictionary(uniqueKeysWithValues: zip(sorted, converted))
+        return { scalar in table[scalar] ?? TextOffsets.utf16(fromScalar: Int(scalar), in: segment) }
+    }
+
+    private static func replace(_ range: NSRange, with replacement: BlockReplacement, in storage: NSTextStorage) {
+        storage.removeAttribute(.backgroundColor, range: range)
+        storage.addAttribute(.pithReplacement, value: replacement, range: range)
+        let text = storage.string as NSString
+        var location = range.location
+        var first = true
+        while location < NSMaxRange(range) {
+            let line = text.lineRange(for: NSRange(location: location, length: 0))
+            var contentEnd = NSMaxRange(line)
+            if contentEnd > line.location, text.character(at: contentEnd - 1) == 0x0A {
+                contentEnd -= 1
+            }
+            let content = NSIntersectionRange(NSRange(location: line.location, length: contentEnd - line.location), range)
+            if content.length > 0 {
+                storage.addAttribute(.pithHidden, value: true, range: content)
+            }
+            let style = NSMutableParagraphStyle()
+            style.minimumLineHeight = first ? replacement.height : DocumentLayout.collapsedLineHeight
+            style.maximumLineHeight = first ? replacement.height : DocumentLayout.collapsedLineHeight
+            storage.addAttribute(.paragraphStyle, value: style, range: line)
+            first = false
+            location = NSMaxRange(line)
+        }
+    }
+
+    public static func reveals(_ activeLine: NSRange?, _ run: NSRange) -> Bool {
+        guard let activeLine else { return false }
+        return run.location <= activeLine.location + activeLine.length && run.location + run.length >= activeLine.location
+    }
+
+    public static func caretLine(at location: Int, in text: String) -> NSRange {
+        let ns = text as NSString
+        let clamped = min(max(location, 0), ns.length)
+        var start = clamped
+        while start > 0, ns.character(at: start - 1) != 0x0A {
+            start -= 1
+        }
+        var end = clamped
+        while end < ns.length, ns.character(at: end) != 0x0A {
+            end += 1
+        }
+        return NSRange(location: start, length: end - start)
     }
 }

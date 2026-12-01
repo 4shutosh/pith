@@ -129,3 +129,44 @@ fn ffi_editor_commands_split_indent_and_merge() -> Result<()> {
     assert_eq!(rows[0].rendered_content, "Hello world");
     Ok(())
 }
+
+#[test]
+fn ffi_document_mode_read_edit_find_and_convert() -> Result<()> {
+    let graph = PithGraph::open_in_memory()?;
+    let started = graph.start_page("Essay".to_string(), user_meta("start"))?;
+    let page = graph
+        .get_page_by_title("Essay".to_string())?
+        .expect("page exists");
+    assert!(!page.document_mode);
+
+    graph.set_page_document_mode(page.id.clone(), true, user_meta("to doc"))?;
+    let empty = graph.read_document(page.id.clone())?;
+    graph.apply_document_edit(
+        page.id.clone(),
+        empty.paragraphs,
+        0,
+        0,
+        "# Intro\n\nHello **world**".to_string(),
+        user_meta("write"),
+    )?;
+
+    let doc = graph.read_document(page.id.clone())?;
+    assert!(doc.page.document_mode);
+    assert_eq!(doc.text, "# Intro\n\nHello **world**");
+    assert_eq!(doc.paragraphs.len(), 2);
+    assert_eq!(doc.paragraphs[0].block_id, started.focus_block_id);
+
+    let matches = graph.find_in_document(page.id.clone(), "world".to_string())?;
+    assert_eq!(matches.len(), 1);
+    assert_eq!(matches[0].block_id, doc.paragraphs[1].block_id);
+    assert_eq!(matches[0].start, 8);
+    assert_eq!(matches[0].len, 5);
+
+    let styled = graph.style_document_paragraph("Hello **world**".to_string(), 0)?;
+    assert_eq!(styled.runs.len(), 4);
+
+    graph.set_page_document_mode(page.id.clone(), false, user_meta("to outline"))?;
+    let page_after = graph.get_page(page.id)?.expect("page");
+    assert!(!page_after.document_mode);
+    Ok(())
+}

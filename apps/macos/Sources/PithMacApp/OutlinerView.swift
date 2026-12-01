@@ -174,6 +174,9 @@ struct OutlinerView: View {
 
             if controller.isJournalStream {
                 journalStream
+            } else if controller.isDocumentPage {
+                DocumentPage(controller: controller, session: controller.document, find: find, width: contentWidth)
+                    .frame(width: contentWidth, alignment: .leading)
             } else if controller.rows.isEmpty {
                 startWriting
             } else {
@@ -216,12 +219,16 @@ struct OutlinerView: View {
                     .padding(.top, 52)
             }
 
-            if controller.selectedPageId != nil,
+            if let pageId = controller.selectedPageId,
                !controller.isJournalStream,
                controller.zoomedBlockId == nil,
                controller.currentPage?.journalDay == nil {
-                UnlinkedReferences(controller: controller)
-                    .padding(.top, controller.backlinks.isEmpty ? 52 : 24)
+                UnlinkedReferences(
+                    controller: controller,
+                    model: controller.unlinked,
+                    pageId: pageId,
+                    topPadding: controller.backlinks.isEmpty ? 52 : 24
+                )
             }
         }
     }
@@ -295,7 +302,7 @@ struct OutlinerView: View {
             accent: settings.accent,
             showLinkBrackets: settings.showLinkBrackets,
             taskMarkStyle: settings.taskMarkStyle,
-            compactIndent: contentWidth < 460,
+            compactIndent: OutlineMetrics.isCompact(contentWidth: contentWidth),
             controller: controller
         )
         .equatable()
@@ -387,11 +394,11 @@ private struct OutlineRow: View, Equatable {
     @State private var isHovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    static let indent: CGFloat = 24
-    static let compactIndentStep: CGFloat = 16
+    static let indent = OutlineMetrics.indent
+    static let compactIndentStep = OutlineMetrics.compactIndentStep
     static let disclosureWidth: CGFloat = 14
-    static let markerWidth: CGFloat = 18
-    static let textGap: CGFloat = 8
+    static let markerWidth = OutlineMetrics.markerWidth
+    static let textGap = OutlineMetrics.textGap
     static let gutter: CGFloat = disclosureWidth + markerWidth + textGap
     private static let guideX: CGFloat = 22.5
     private static let rowPadding: CGFloat = 4
@@ -643,13 +650,11 @@ private struct OutlineRow: View, Equatable {
                         .fill(Theme.bullet.opacity(row.hasChildren && row.collapsed ? 0.35 : (isHovered ? 0.18 : 0)))
                         .frame(width: 14, height: 14)
                         .scaleEffect(reduceMotion || (row.hasChildren && row.collapsed) || isHovered ? 1 : 0.4)
-                    Circle()
-                        .fill(isHovered ? Theme.textSecondary : Theme.bullet)
-                        .frame(width: 5, height: 5)
+                    BulletMark(shape: BulletShape(level: Int(row.depth)), color: isHovered ? Theme.textSecondary : Theme.bullet)
                 }
                 .animation(Motion.morph, value: row.collapsed)
                 .animation(Motion.hover, value: isHovered)
-                .frame(width: 18, height: BlockStyle.lineHeight)
+                .frame(width: OutlineMetrics.markerWidth, height: BlockStyle.lineHeight)
                 .contentShape(Rectangle())
             }
             .buttonStyle(PressButtonStyle(scale: 0.90))

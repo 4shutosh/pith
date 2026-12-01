@@ -6,11 +6,10 @@ import XCTest
 
 @MainActor
 final class ShortcutsTests: XCTestCase {
-    private func freshStore() -> (ShortcutStore, UserDefaults, String) {
-        let suite = "pith.shortcuts.test.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+    private func freshStore() throws -> (ShortcutStore, UserDefaults) {
+        let defaults = try TestDefaults.make(self)
         let store = ShortcutStore(defaults: defaults, storageKey: "bindings")
-        return (store, defaults, suite)
+        return (store, defaults)
     }
 
     func testKeyComboFormatsModifiersInMacOrderAndMatchesKeyStroke() {
@@ -32,9 +31,8 @@ final class ShortcutsTests: XCTestCase {
         XCTAssertEqual(KeyCombo(stroke: modified), KeyCombo(.character("a"), [.command]))
     }
 
-    func testCustomBindingsPersistUnbindAndReset() {
-        let (store, defaults, suite) = freshStore()
-        defer { defaults.removePersistentDomain(forName: suite) }
+    func testCustomBindingsPersistUnbindAndReset() throws {
+        let (store, defaults) = try freshStore()
 
         XCTAssertEqual(store.displayString(for: .openPalette), "⌘K")
         XCTAssertFalse(store.isCustomized(.openPalette))
@@ -62,8 +60,7 @@ final class ShortcutsTests: XCTestCase {
     }
 
     func testConflictsRespectScopeOverlapAndClearConflictsReplacesCleanly() throws {
-        let (store, defaults, suite) = freshStore()
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let (store, defaults) = try freshStore()
 
         let journalsCombo = try XCTUnwrap(AppAction.openJournals.defaultCombo)
         XCTAssertEqual(store.conflicts(for: journalsCombo, assigning: .openAllPages), [.openJournals])
@@ -78,8 +75,7 @@ final class ShortcutsTests: XCTestCase {
     }
 
     func testControllerShowsShortcutsScreenAndReflectsLiveBindingsInPalette() throws {
-        let (store, defaults, suite) = freshStore()
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let (store, defaults) = try freshStore()
 
         let graph = try PithGraph.openInMemory()
         let controller = try OutlinerController(graph: graph, shortcuts: store)

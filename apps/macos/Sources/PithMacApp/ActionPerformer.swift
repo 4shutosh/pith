@@ -49,6 +49,8 @@ struct ActionPerformer {
             themeMode.wrappedValue = ThemeMode.toggled(currentlyDark: ThemeMode.isDark(NSApp.effectiveAppearance))
         case .importLogseqGraph:
             pickLogseqExport()
+        case .importMarkdown:
+            pickMarkdownSource()
         case .exportMarkdown:
             pickExportDirectory()
         default:
@@ -68,6 +70,21 @@ struct ActionPerformer {
         }
         present(panel) { url in
             controller.startLogseqImport(sourcePath: url.path)
+        }
+    }
+
+    private func pickMarkdownSource() {
+        let panel = NSOpenPanel()
+        panel.title = "Import Markdown"
+        panel.prompt = "Import"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        if let mdType = UTType(filenameExtension: "md") {
+            panel.allowedContentTypes = [mdType, .folder]
+        }
+        present(panel) { url in
+            controller.startMarkdownImport(sourcePath: url.path)
         }
     }
 

@@ -72,7 +72,7 @@ fn delete_page_with_subtree_inverse_restores_state() -> Result<()> {
             Op::CreatePage {
                 id: page_id,
                 title: "Notes".to_string(),
-                journal_day: Some(20261125),
+                journal_day: None,
                 document_mode: true,
             },
             Op::InsertBlock {

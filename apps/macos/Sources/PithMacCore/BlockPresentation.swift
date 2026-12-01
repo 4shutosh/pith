@@ -79,6 +79,10 @@ public enum RunStyle: Equatable {
     case link(pageId: String?, deleted: Bool)
     case tag(pageId: String?, deleted: Bool)
     case blockRef(blockId: String)
+
+    var isTag: Bool {
+        if case .tag = self { true } else { false }
+    }
 }
 
 public struct DisplayRun: Equatable {
@@ -143,7 +147,7 @@ extension RunStyle {
     init(_ style: FfiRunStyle) {
         switch style {
         case .plain: self = .plain
-        case .marker: self = .bracket
+        case .marker, .bullet: self = .bracket
         case .code: self = .code
         case .bold: self = .bold
         case .italic: self = .italic

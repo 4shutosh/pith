@@ -147,6 +147,10 @@ fn classify(
         Op::CreatePage { id, .. } | Op::SetPageFavorite { id, .. } => {
             into.pages.insert(*id);
         }
+        Op::SetPageDocumentMode { id, .. } => {
+            into.pages.insert(*id);
+            into.restructured.insert(*id);
+        }
         Op::SetPageTracked { id, .. } | Op::SetPageDefaultTag { id, .. } => {
             into.pages.insert(*id);
             for undo in inverse {

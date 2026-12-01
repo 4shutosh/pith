@@ -29,7 +29,7 @@ final class TransferTests: XCTestCase {
 
         let controller = try OutlinerController(
             graph: graph,
-            shortcuts: ShortcutStore(defaults: UserDefaults(suiteName: "pith.transfer.\(UUID().uuidString)")!),
+            shortcuts: ShortcutStore(defaults: try TestDefaults.make(self)),
             worker: try GraphWorker(path: dbPath),
             background: try GraphWorker(path: dbPath, qos: .utility)
         )

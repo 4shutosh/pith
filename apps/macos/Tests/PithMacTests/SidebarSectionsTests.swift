@@ -5,11 +5,10 @@ import XCTest
 
 @MainActor
 final class SidebarSectionsTests: XCTestCase {
-    private func freshStore() -> (SidebarStore, UserDefaults, String) {
-        let suite = "pith.sidebar.test.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+    private func freshStore() throws -> (SidebarStore, UserDefaults) {
+        let defaults = try TestDefaults.make(self)
         let store = SidebarStore(defaults: defaults)
-        return (store, defaults, suite)
+        return (store, defaults)
     }
 
     private func page(
@@ -32,9 +31,8 @@ final class SidebarSectionsTests: XCTestCase {
         )
     }
 
-    func testCreateRenameReorderCollapseAndDeleteSectionsPersistAcrossReload() {
-        let (store, defaults, suite) = freshStore()
-        defer { defaults.removePersistentDomain(forName: suite) }
+    func testCreateRenameReorderCollapseAndDeleteSectionsPersistAcrossReload() throws {
+        let (store, defaults) = try freshStore()
 
         XCTAssertNil(store.createSection(title: "   "))
 
@@ -59,9 +57,8 @@ final class SidebarSectionsTests: XCTestCase {
         XCTAssertEqual(reloaded.sections.map(\.title), ["Books"])
     }
 
-    func testAddRemoveDeduplicateAndResolveLivePagesOnly() {
-        let (store, defaults, suite) = freshStore()
-        defer { defaults.removePersistentDomain(forName: suite) }
+    func testAddRemoveDeduplicateAndResolveLivePagesOnly() throws {
+        let (store, defaults) = try freshStore()
 
         let projects = store.createSection(title: "Projects")!
         store.addPage("p1", to: projects.id)
@@ -83,9 +80,8 @@ final class SidebarSectionsTests: XCTestCase {
         XCTAssertFalse(store.sectionContains(projects.id, pageId: "p1"))
     }
 
-    func testMergeSectionAppendsUniquePagesInOrderAndRemovesSource() {
-        let (store, defaults, suite) = freshStore()
-        defer { defaults.removePersistentDomain(forName: suite) }
+    func testMergeSectionAppendsUniquePagesInOrderAndRemovesSource() throws {
+        let (store, defaults) = try freshStore()
 
         let target = store.createSection(title: "Active")!
         store.addPage("p1", to: target.id)
@@ -105,9 +101,8 @@ final class SidebarSectionsTests: XCTestCase {
         XCTAssertEqual(store.sections[0].pageIds, ["p1", "p2", "p3", "p4"])
     }
 
-    func testRecentPagesExcludesJournalsFavoritesAndSectionPagesAndRespectsSettings() {
-        let (store, defaults, suite) = freshStore()
-        defer { defaults.removePersistentDomain(forName: suite) }
+    func testRecentPagesExcludesJournalsFavoritesAndSectionPagesAndRespectsSettings() throws {
+        let (store, defaults) = try freshStore()
 
         let work = store.createSection(title: "Work", initialPageId: "sec1")!
         XCTAssertEqual(work.pageIds, ["sec1"])

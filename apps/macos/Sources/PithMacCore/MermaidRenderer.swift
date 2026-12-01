@@ -1,0 +1,208 @@
+import AppKit
+import WebKit
+
+@MainActor
+public final class MermaidRenderer: NSObject, WKNavigationDelegate {
+    public enum Outcome: Equatable {
+        case image(NSImage)
+        case failure(String)
+    }
+
+    public struct Key: Hashable {
+        public let source: String
+        public let dark: Bool
+        public let background: String
+    }
+
+    public static let shared = MermaidRenderer()
+    public static let didRender = Notification.Name("MermaidRendererDidRender")
+    public static let maximumWidth: CGFloat = 1600
+    public static let maximumHeight: CGFloat = 4000
+
+    public let cacheLimit: Int
+    public let idleTimeout: Duration
+    public private(set) var isWebViewLoaded = false
+
+    private var outcomes: [Key: Outcome] = [:]
+    private var recency: [Key] = []
+    private var queued: Set<Key> = []
+    private var tail: Task<Void, Never>?
+    private var idleTeardown: Task<Void, Never>?
+    private var webView: WKWebView?
+    private var window: NSWindow?
+    private var pageLoaded: CheckedContinuation<Void, Error>?
+
+    public init(cacheLimit: Int = 64, idleTimeout: Duration = .seconds(60)) {
+        self.cacheLimit = cacheLimit
+        self.idleTimeout = idleTimeout
+        super.init()
+    }
+
+    public var cachedCount: Int {
+        outcomes.count
+    }
+
+    public func outcome(for source: String, appearance: NSAppearance) -> Outcome? {
+        let key = Self.key(source, appearance: appearance)
+        if let outcome = cached(key) {
+            return outcome
+        }
+        guard queued.insert(key).inserted else { return nil }
+        Task {
+            _ = await serialized { await self.produce(key) }
+            self.queued.remove(key)
+            NotificationCenter.default.post(name: Self.didRender, object: self)
+        }
+        return nil
+    }
+
+    public func render(_ source: String, appearance: NSAppearance) async -> Outcome {
+        let key = Self.key(source, appearance: appearance)
+        return await serialized { await self.produce(key) }
+    }
+
+    private func cached(_ key: Key) -> Outcome? {
+        guard let outcome = outcomes[key] else { return nil }
+        recency.removeAll { $0 == key }
+        recency.append(key)
+        return outcome
+    }
+
+    private func store(_ outcome: Outcome, for key: Key) {
+        outcomes[key] = outcome
+        recency.removeAll { $0 == key }
+        recency.append(key)
+        while recency.count > cacheLimit {
+            outcomes.removeValue(forKey: recency.removeFirst())
+        }
+    }
+
+    private func produce(_ key: Key) async -> Outcome {
+        if let outcome = cached(key) {
+            return outcome
+        }
+        let outcome = await renderNow(key)
+        store(outcome, for: key)
+        return outcome
+    }
+
+    private func serialized<Value>(_ work: @escaping @MainActor () async -> Value) async -> Value {
+        idleTeardown?.cancel()
+        let previous = tail
+        let task = Task { @MainActor in
+            await previous?.value
+            return await work()
+        }
+        tail = Task { @MainActor in
+            _ = await task.value
+        }
+        let value = await task.value
+        scheduleTeardown()
+        return value
+    }
+
+    private func scheduleTeardown() {
+        idleTeardown?.cancel()
+        let timeout = idleTimeout
+        let chain = tail
+        idleTeardown = Task { @MainActor [weak self] in
+            await chain?.value
+            try? await Task.sleep(for: timeout)
+            guard !Task.isCancelled else { return }
+            self?.tearDown()
+        }
+    }
+
+    private func tearDown() {
+        webView?.navigationDelegate = nil
+        window?.contentView = nil
+        webView = nil
+        window = nil
+        isWebViewLoaded = false
+    }
+
+    private func renderNow(_ key: Key) async -> Outcome {
+        do {
+            let view = try await preparedWebView()
+            let result = try await view.callAsyncJavaScript(
+                "return await renderDiagram(source, dark, background, font)",
+                arguments: ["source": key.source, "dark": key.dark, "background": key.background, "font": Typography.sansFamily],
+                contentWorld: .page
+            )
+            guard let fields = result as? [String: Any] else {
+                return .failure("The diagram could not be rendered.")
+            }
+            guard fields["ok"] as? Bool == true,
+                  let width = fields["width"] as? Double,
+                  let height = fields["height"] as? Double,
+                  width > 0, height > 0 else {
+                return .failure(fields["message"] as? String ?? "The diagram could not be rendered.")
+            }
+            let size = NSSize(width: min(CGFloat(width), Self.maximumWidth), height: min(CGFloat(height), Self.maximumHeight))
+            let configuration = WKSnapshotConfiguration()
+            configuration.rect = NSRect(origin: .zero, size: size)
+            configuration.afterScreenUpdates = true
+            let image = try await view.takeSnapshot(configuration: configuration)
+            image.size = size
+            return .image(image)
+        } catch {
+            return .failure(error.localizedDescription)
+        }
+    }
+
+    static func key(_ source: String, appearance: NSAppearance) -> Key {
+        var background = "transparent"
+        appearance.performAsCurrentDrawingAppearance {
+            if let rgb = Theme.nsCodeBg.usingColorSpace(.sRGB) {
+                background = String(
+                    format: "#%02X%02X%02X",
+                    Int((rgb.redComponent * 255).rounded()),
+                    Int((rgb.greenComponent * 255).rounded()),
+                    Int((rgb.blueComponent * 255).rounded())
+                )
+            }
+        }
+        return Key(source: source, dark: ThemeMode.isDark(appearance), background: background)
+    }
+
+    private func preparedWebView() async throws -> WKWebView {
+        if let webView, isWebViewLoaded {
+            return webView
+        }
+        guard let page = Bundle.module.url(forResource: "renderer", withExtension: "html", subdirectory: "Mermaid") else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        let view = WKWebView(frame: NSRect(x: 0, y: 0, width: Self.maximumWidth, height: Self.maximumHeight))
+        view.navigationDelegate = self
+        let host = NSWindow(
+            contentRect: NSRect(x: -10_000, y: -10_000, width: Self.maximumWidth, height: Self.maximumHeight),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        host.contentView = view
+        webView = view
+        window = host
+        try await withCheckedThrowingContinuation { continuation in
+            pageLoaded = continuation
+            view.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
+        }
+        isWebViewLoaded = true
+        return view
+    }
+
+    public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        pageLoaded?.resume()
+        pageLoaded = nil
+    }
+
+    public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        pageLoaded?.resume(throwing: error)
+        pageLoaded = nil
+    }
+
+    public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        pageLoaded?.resume(throwing: error)
+        pageLoaded = nil
+    }
+}

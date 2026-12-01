@@ -388,6 +388,28 @@ impl Store {
         Ok(out)
     }
 
+    pub fn pages_by_prop(&self, key: &str) -> Result<HashMap<String, Id>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT pr.value, b.page_id
+             FROM props pr
+             JOIN blocks b ON b.id = pr.block_id
+             JOIN pages p ON p.id = b.page_id
+             WHERE pr.key = ?1 AND b.deleted_at IS NULL AND p.deleted_at IS NULL",
+        )?;
+        let rows = stmt.query_map(params![key], |row| {
+            let value: String = row.get(0)?;
+            let page_bytes: Vec<u8> = row.get(1)?;
+            let page_id = Id::from_slice(&page_bytes).ok_or(rusqlite::Error::InvalidQuery)?;
+            Ok((value, page_id))
+        })?;
+        let mut out = HashMap::new();
+        for row in rows {
+            let (value, page_id) = row?;
+            out.insert(value, page_id);
+        }
+        Ok(out)
+    }
+
     pub fn list_live_blocks(&self, page_id: Id) -> Result<Vec<Block>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, page_id, parent_id, order_key, content, collapsed,
@@ -1083,7 +1105,7 @@ impl Store {
         self.walk_tree(page_id, root, false)
     }
 
-    fn walk_tree(
+    pub(crate) fn walk_tree(
         &self,
         page_id: Id,
         root: Option<Id>,
@@ -1823,6 +1845,9 @@ fn apply_single_op(tx: &Transaction<'_>, op: &Op, meta: &TxMeta, now: i64) -> Re
             let title_lower = title.to_lowercase();
             ensure_page_title_available(tx, *id, &title_lower, None, title)?;
             if let Some(day) = journal_day {
+                if *document_mode {
+                    return Err(Error::JournalCannotBeDocument(*id));
+                }
                 ensure_journal_day_available(tx, *id, *day, None)?;
             }
 
@@ -2248,6 +2273,25 @@ fn apply_single_op(tx: &Transaction<'_>, op: &Op, meta: &TxMeta, now: i64) -> Re
                 forward: op.clone(),
                 inverse,
                 touched,
+            })
+        }
+
+        Op::SetPageDocumentMode { id, document_mode } => {
+            let page = require_live_page(tx, *id)?;
+            if *document_mode && page.journal_day.is_some() {
+                return Err(Error::JournalCannotBeDocument(*id));
+            }
+            tx.execute(
+                "UPDATE pages SET document_mode = ?1 WHERE id = ?2",
+                params![i64::from(*document_mode), id.as_bytes().as_slice()],
+            )?;
+            Ok(AppliedOp {
+                forward: op.clone(),
+                inverse: vec![Op::SetPageDocumentMode {
+                    id: *id,
+                    document_mode: page.document_mode,
+                }],
+                touched: vec![*id],
             })
         }
 

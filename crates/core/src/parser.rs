@@ -274,6 +274,243 @@ pub fn parse_content(content: &str) -> ParsedContent {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Fence {
+    ch: char,
+    len: usize,
+}
+
+impl Fence {
+    pub fn open(line: &str) -> Option<Fence> {
+        let trimmed = line.trim_start();
+        let ch = trimmed.chars().next()?;
+        if ch != '`' && ch != '~' {
+            return None;
+        }
+        let len = trimmed.chars().take_while(|&c| c == ch).count();
+        if len < 3 || (ch == '`' && trimmed[len..].contains('`')) {
+            return None;
+        }
+        Some(Fence { ch, len })
+    }
+
+    pub fn closes(self, line: &str) -> bool {
+        let trimmed = line.trim();
+        let count = trimmed.chars().take_while(|&c| c == self.ch).count();
+        count >= self.len && count == trimmed.chars().count()
+    }
+
+    pub fn track(state: &mut Option<Fence>, line: &str) {
+        *state = match *state {
+            Some(fence) if fence.closes(line) => None,
+            Some(fence) => Some(fence),
+            None => Fence::open(line),
+        };
+    }
+
+    pub fn ch(self) -> char {
+        self.ch
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineMarker {
+    Heading { level: u8 },
+    Quote,
+    Bullet,
+    Numbered { number: u64 },
+}
+
+impl LineMarker {
+    pub fn of(line: &str) -> Option<(LineMarker, usize)> {
+        let hashes = line.chars().take_while(|&c| c == '#').count();
+        if (1..=4).contains(&hashes) && line[hashes..].starts_with(' ') {
+            return Some((
+                LineMarker::Heading {
+                    level: hashes as u8,
+                },
+                hashes + 1,
+            ));
+        }
+        if line.starts_with("> ") {
+            return Some((LineMarker::Quote, 2));
+        }
+        if line == ">" {
+            return Some((LineMarker::Quote, 1));
+        }
+        let indent = line.len() - line.trim_start_matches(' ').len();
+        let rest = &line[indent..];
+        if bullet_content(rest).is_some() {
+            return Some((LineMarker::Bullet, indent + 2));
+        }
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        if digits > 0 && rest[digits..].starts_with(". ") {
+            let number = rest[..digits].parse().ok()?;
+            return Some((LineMarker::Numbered { number }, indent + digits + 2));
+        }
+        None
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColumnAlign {
+    Default,
+    Left,
+    Center,
+    Right,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableBlock {
+    pub start: usize,
+    pub len: usize,
+    pub alignments: Vec<ColumnAlign>,
+    pub rows: Vec<Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiagramBlock {
+    pub start: usize,
+    pub len: usize,
+    pub language: String,
+    pub source: String,
+}
+
+pub const DIAGRAM_LANGUAGES: [&str; 1] = ["mermaid"];
+
+pub fn rich_blocks(content: &str) -> (Vec<TableBlock>, Vec<DiagramBlock>) {
+    let lines: Vec<&str> = content.split('\n').collect();
+    let mut starts = Vec::with_capacity(lines.len());
+    let mut offset = 0;
+    for line in &lines {
+        starts.push(offset);
+        offset += line.chars().count() + 1;
+    }
+    let line_end = |index: usize| starts[index] + lines[index].chars().count();
+    let mut tables = Vec::new();
+    let mut diagrams = Vec::new();
+    let mut index = 0;
+    while index < lines.len() {
+        if let Some(fence) = Fence::open(lines[index]) {
+            let language = fence_language(lines[index]);
+            let close = (index + 1..lines.len()).find(|&i| fence.closes(lines[i]));
+            let Some(close) = close else { break };
+            if DIAGRAM_LANGUAGES.contains(&language.as_str()) {
+                diagrams.push(DiagramBlock {
+                    start: starts[index],
+                    len: line_end(close) - starts[index],
+                    language,
+                    source: lines[index + 1..close].join("\n"),
+                });
+            }
+            index = close + 1;
+            continue;
+        }
+        if let Some(alignments) = lines.get(index + 1).and_then(|next| table_delimiter(next))
+            && lines[index].contains('|')
+            && table_cells(lines[index]).len() == alignments.len()
+        {
+            let mut rows = vec![table_cells(lines[index])];
+            let mut last = index + 1;
+            while let Some(line) = lines.get(last + 1) {
+                if !line.contains('|') || line.trim().is_empty() || Fence::open(line).is_some() {
+                    break;
+                }
+                let mut cells = table_cells(line);
+                cells.resize(alignments.len(), String::new());
+                rows.push(cells);
+                last += 1;
+            }
+            tables.push(TableBlock {
+                start: starts[index],
+                len: line_end(last) - starts[index],
+                alignments,
+                rows,
+            });
+            index = last + 1;
+            continue;
+        }
+        index += 1;
+    }
+    (tables, diagrams)
+}
+
+fn fence_language(line: &str) -> String {
+    let trimmed = line.trim_start();
+    trimmed
+        .trim_start_matches(['`', '~'])
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .to_lowercase()
+}
+
+fn table_cells(line: &str) -> Vec<String> {
+    let trimmed = line.trim();
+    let trimmed = trimmed.strip_prefix('|').unwrap_or(trimmed);
+    let trimmed = match trimmed.strip_suffix('|') {
+        Some(rest) if !rest.ends_with('\\') => rest,
+        _ => trimmed,
+    };
+    let mut cells = Vec::new();
+    let mut current = String::new();
+    let mut chars = trimmed.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if chars.peek() == Some(&'|') => {
+                current.push('|');
+                chars.next();
+            }
+            '|' => cells.push(std::mem::take(&mut current).trim().to_string()),
+            _ => current.push(c),
+        }
+    }
+    cells.push(current.trim().to_string());
+    cells
+}
+
+fn table_delimiter(line: &str) -> Option<Vec<ColumnAlign>> {
+    if !line.contains('-') {
+        return None;
+    }
+    table_cells(line)
+        .iter()
+        .map(|cell| {
+            let left = cell.starts_with(':');
+            let right = cell.ends_with(':');
+            let dashes = cell.trim_matches(':');
+            if dashes.is_empty() || !dashes.chars().all(|c| c == '-') {
+                return None;
+            }
+            Some(match (left, right) {
+                (true, true) => ColumnAlign::Center,
+                (true, false) => ColumnAlign::Left,
+                (false, true) => ColumnAlign::Right,
+                (false, false) => ColumnAlign::Default,
+            })
+        })
+        .collect()
+}
+
+pub fn table_template(columns: usize, body_rows: usize) -> String {
+    let columns = columns.max(1);
+    let header: Vec<String> = (1..=columns).map(|i| format!("Column {i}")).collect();
+    let mut lines = vec![
+        format!("| {} |", header.join(" | ")),
+        format!("| {} |", vec!["---"; columns].join(" | ")),
+    ];
+    for _ in 0..body_rows {
+        lines.push(format!("| {} |", vec![" "; columns].join(" | ")));
+    }
+    lines.join("\n")
+}
+
+pub fn bullet_content(trimmed: &str) -> Option<&str> {
+    ["- ", "* ", "+ "]
+        .iter()
+        .find_map(|marker| trimmed.strip_prefix(marker))
+}
+
 pub fn parse_task_state(content: &str) -> Option<String> {
     let first_line = content.lines().next()?.trim_start();
     let token = first_line.split_whitespace().next().unwrap_or(first_line);
@@ -1195,22 +1432,14 @@ fn parse_prop_line(line: &str) -> Option<(&str, &str)> {
 fn scan_fenced_code(content: &str, start: usize) -> Option<usize> {
     let rest = &content[start..];
     let first_line_end = rest.find('\n').map_or(rest.len(), |pos| pos + 1);
-    let first_line = &rest[..first_line_end];
-    let trimmed = first_line.trim_start();
-    if !trimmed.starts_with("```") {
-        return None;
-    }
-    let fence_ticks = trimmed.bytes().take_while(|&b| b == b'`').count();
-
+    let fence = Fence::open(&rest[..first_line_end])?;
     let mut pos = start + first_line_end;
     while pos < content.len() {
         let line_rest = &content[pos..];
         let line_len = line_rest.find('\n').map_or(line_rest.len(), |p| p + 1);
         let line = &line_rest[..line_len];
-        let t = line.trim();
-        let ticks = t.bytes().take_while(|&b| b == b'`').count();
         pos += line_len;
-        if ticks >= fence_ticks && t.bytes().all(|b| b == b'`') {
+        if fence.closes(line) {
             return Some(pos);
         }
     }
@@ -1302,9 +1531,12 @@ pub fn classify_block(rendered: &str) -> crate::types::BlockKind {
     {
         return crate::types::BlockKind::Divider;
     }
-    if trimmed.starts_with("```") && scan_fenced_code(trimmed, 0) == Some(trimmed.len()) {
+    if let Some(fence) = Fence::open(trimmed.lines().next().unwrap_or_default())
+        && scan_fenced_code(trimmed, 0) == Some(trimmed.len())
+    {
+        let fence_char = fence.ch();
         let first_end = trimmed.find('\n').unwrap_or(trimmed.len());
-        let opening = trimmed[..first_end].trim_start_matches('`').trim();
+        let opening = trimmed[..first_end].trim_start_matches(fence_char).trim();
         let language = if opening.is_empty() {
             None
         } else {
@@ -1313,15 +1545,13 @@ pub fn classify_block(rendered: &str) -> crate::types::BlockKind {
         let body = if first_end < trimmed.len() {
             let after_open = &trimmed[first_end + 1..];
             if let Some(last_nl) = after_open.rfind('\n') {
-                let last_line = after_open[last_nl + 1..].trim();
-                if last_line.len() >= 3 && last_line.bytes().all(|b| b == b'`') {
+                if fence.closes(&after_open[last_nl + 1..]) {
                     &after_open[..last_nl]
                 } else {
                     after_open
                 }
             } else {
-                let last_line = after_open.trim();
-                if last_line.len() >= 3 && last_line.bytes().all(|b| b == b'`') {
+                if fence.closes(after_open) {
                     ""
                 } else {
                     after_open
@@ -1335,39 +1565,23 @@ pub fn classify_block(rendered: &str) -> crate::types::BlockKind {
             code: body.to_string(),
         };
     }
-    let first_line = rendered.lines().next().unwrap_or_default();
-    let hashes = first_line.bytes().take_while(|&b| b == b'#').count();
-    if (1..=3).contains(&hashes) && first_line.as_bytes().get(hashes) == Some(&b' ') {
-        return crate::types::BlockKind::Heading {
-            level: hashes as u8,
-        };
+    match LineMarker::of(rendered.lines().next().unwrap_or_default()) {
+        Some((LineMarker::Heading { level }, _)) => crate::types::BlockKind::Heading { level },
+        Some((LineMarker::Quote, _)) => crate::types::BlockKind::Quote,
+        _ => crate::types::BlockKind::Paragraph,
     }
-    if first_line.starts_with("> ") || first_line == ">" {
-        return crate::types::BlockKind::Quote;
-    }
-    crate::types::BlockKind::Paragraph
 }
 
 pub fn split_body_and_prop_lines(content: &str) -> (String, Vec<(String, String)>) {
     let mut body_lines: Vec<&str> = Vec::new();
     let mut props: Vec<(String, String)> = Vec::new();
-    let mut in_fence = false;
-    let mut fence_ticks = 0usize;
+    let mut fence: Option<Fence> = None;
 
     for line in content.split('\n') {
-        let trimmed = line.trim();
-        if !in_fence && trimmed.starts_with("```") {
-            in_fence = true;
-            fence_ticks = trimmed.bytes().take_while(|&b| b == b'`').count();
+        let was_fenced = fence.is_some();
+        Fence::track(&mut fence, line);
+        if was_fenced || fence.is_some() {
             body_lines.push(line);
-            continue;
-        }
-        if in_fence {
-            body_lines.push(line);
-            let ticks = trimmed.bytes().take_while(|&b| b == b'`').count();
-            if ticks >= fence_ticks && trimmed.bytes().all(|b| b == b'`') {
-                in_fence = false;
-            }
             continue;
         }
         if let Some((key, value)) = parse_prop_line(line) {

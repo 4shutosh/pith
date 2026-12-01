@@ -5,6 +5,22 @@ public enum TextOffsets {
         text.unicodeScalars.count
     }
 
+    public static func utf16(fromAscendingScalars offsets: [Int], in text: String) -> [Int] {
+        var result: [Int] = []
+        result.reserveCapacity(offsets.count)
+        var scalarPosition = 0
+        var utf16Position = 0
+        var scalars = text.unicodeScalars.makeIterator()
+        for offset in offsets {
+            while scalarPosition < offset, let scalar = scalars.next() {
+                scalarPosition += 1
+                utf16Position += scalar.utf16.count
+            }
+            result.append(utf16Position)
+        }
+        return result
+    }
+
     public static func split(_ text: String, atScalar offset: Int) -> (before: String, after: String) {
         let index = scalarIndex(offset, in: text)
         return (String(text.unicodeScalars[..<index]), String(text.unicodeScalars[index...]))

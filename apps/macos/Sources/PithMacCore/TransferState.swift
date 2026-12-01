@@ -3,25 +3,27 @@ import PithCore
 
 public enum TransferKind: Equatable, Sendable {
     case importLogseq
+    case importMarkdown
     case exportMarkdown
 
     public var runningTitle: String {
         switch self {
         case .importLogseq: return "Importing Logseq graph…"
+        case .importMarkdown: return "Importing Markdown…"
         case .exportMarkdown: return "Exporting Markdown…"
         }
     }
 
     public var finishedTitle: String {
         switch self {
-        case .importLogseq: return "Import complete"
+        case .importLogseq, .importMarkdown: return "Import complete"
         case .exportMarkdown: return "Export complete"
         }
     }
 
     public var failedTitle: String {
         switch self {
-        case .importLogseq: return "Import failed"
+        case .importLogseq, .importMarkdown: return "Import failed"
         case .exportMarkdown: return "Export failed"
         }
     }
@@ -167,6 +169,27 @@ public final class TransferState: ObservableObject {
             }
         }
         return TransferSummary(kind: .importLogseq, headline: headline, details: lines.joined(separator: "\n"))
+    }
+
+    public static func summarizeMarkdownImport(_ report: FfiMarkdownImportReport) -> TransferSummary {
+        let headline = "Imported \(report.pagesImported) documents (\(report.blocksImported) blocks)"
+        var lines = [
+            "Files scanned: \(report.filesScanned)",
+            "Pages imported: \(report.pagesImported) (\(report.pagesAlreadyPresent) already present)",
+            "Blocks imported: \(report.blocksImported)",
+            "Skipped files: \(report.skippedFiles)",
+            "Txns written: \(report.txnsWritten)",
+        ]
+        for (label, entries) in [
+            ("Title collisions", report.titleCollisions),
+            ("Frontmatter warnings", report.frontmatterWarnings),
+            ("Rewritten links", report.rewrittenLinks),
+        ] where !entries.isEmpty {
+            lines.append("")
+            lines.append("\(label):")
+            lines.append(contentsOf: entries.map { "  \($0)" })
+        }
+        return TransferSummary(kind: .importMarkdown, headline: headline, details: lines.joined(separator: "\n"))
     }
 
     public static func summarizeExport(_ report: FfiExportReport, outDir: String) -> TransferSummary {

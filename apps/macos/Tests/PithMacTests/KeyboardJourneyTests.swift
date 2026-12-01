@@ -47,9 +47,11 @@ private final class AppKeyboardHarness {
     private let defaults: UserDefaults
     private let suiteName: String
 
-    init() throws {
-        suiteName = "pith.journey.test.\(UUID().uuidString)"
-        defaults = UserDefaults(suiteName: suiteName)!
+    init(_ testCase: XCTestCase) throws {
+        suiteName = try TestDefaults.suiteName()
+        defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        let name = suiteName
+        testCase.addTeardownBlock { try TestDefaults.remove(name) }
         shortcuts = ShortcutStore(defaults: defaults, storageKey: "bindings")
         graph = try PithGraph.openInMemory()
         controller = try OutlinerController(graph: graph, shortcuts: shortcuts)
@@ -79,7 +81,6 @@ private final class AppKeyboardHarness {
     func tearDown() {
         window.contentView = nil
         pump()
-        defaults.removePersistentDomain(forName: suiteName)
     }
 
     func pump(_ seconds: TimeInterval = 0.04) {
@@ -137,10 +138,8 @@ private final class AppKeyboardHarness {
 final class KeyboardJourneyTests: XCTestCase {
     private let setupMeta = FfiTxMeta(writer: .user, actor: "me", session: nil, summary: "seed", undoGroup: nil)
 
-    func testNoDefaultShortcutsConflictInOverlappingScopes() {
-        let suite = "pith.defaults.check.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+    func testNoDefaultShortcutsConflictInOverlappingScopes() throws {
+        let defaults = try TestDefaults.make(self)
         let store = ShortcutStore(defaults: defaults, storageKey: "bindings")
 
         for action in AppAction.allCases {
@@ -151,7 +150,7 @@ final class KeyboardJourneyTests: XCTestCase {
     }
 
     func testRealWindowNavigatesAllScreensRebindsShortcutAndRespectsHistory() throws {
-        let harness = try AppKeyboardHarness()
+        let harness = try AppKeyboardHarness(self)
         defer { harness.tearDown() }
 
         let pageId = newId()
@@ -214,7 +213,7 @@ final class KeyboardJourneyTests: XCTestCase {
     }
 
     func testFindInPageOverlayBlocksLowerLayersAndExpandCollapseAllWorkByKeyboard() throws {
-        let harness = try AppKeyboardHarness()
+        let harness = try AppKeyboardHarness(self)
         defer { harness.tearDown() }
 
         let pageId = newId()
@@ -249,7 +248,7 @@ final class KeyboardJourneyTests: XCTestCase {
     }
 
     func testWindowShortcutsAndIMESafetyInRealWindow() throws {
-        let harness = try AppKeyboardHarness()
+        let harness = try AppKeyboardHarness(self)
         defer { harness.tearDown() }
 
         let toggleSidebar = try XCTUnwrap(AppAction.toggleSidebar.defaultCombo)
@@ -261,5 +260,199 @@ final class KeyboardJourneyTests: XCTestCase {
 
         XCTAssertFalse(harness.press(try XCTUnwrap(AppAction.openPalette.defaultCombo), editing: true, ime: true))
         XCTAssertFalse(harness.state.showSearch)
+    }
+}
+
+@MainActor
+final class DocumentKeyboardJourneyTests: XCTestCase {
+    private let meta = FfiTxMeta(writer: .user, actor: "me", session: nil, summary: "seed", undoGroup: nil)
+
+    private func documentView(in view: NSView?) -> DocumentTextView? {
+        guard let view else { return nil }
+        if let found = view as? DocumentTextView { return found }
+        return view.subviews.lazy.compactMap { self.documentView(in: $0) }.first
+    }
+
+    private func send(
+        _ harness: AppKeyboardHarness,
+        _ characters: String,
+        keyCode: UInt16 = 0,
+        modifiers: NSEvent.ModifierFlags = []
+    ) throws {
+        let event = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
+            windowNumber: harness.window.windowNumber, context: nil,
+            characters: characters, charactersIgnoringModifiers: characters,
+            isARepeat: false, keyCode: keyCode
+        ))
+        let editing = harness.window.firstResponder is NSTextView
+        if !harness.keyRouter.dispatch(KeyStroke(event: event, isEditingText: editing)) {
+            harness.window.sendEvent(event)
+        }
+        harness.pump()
+    }
+
+    private func type(_ harness: AppKeyboardHarness, _ text: String) throws {
+        for character in text {
+            try send(harness, String(character))
+        }
+    }
+
+    private func openDocument(_ harness: AppKeyboardHarness, text: String) throws -> (String, DocumentTextView) {
+        _ = try harness.graph.startPage(title: "Doc", meta: meta)
+        let page = try XCTUnwrap(try harness.graph.getPageByTitle(title: "Doc"))
+        _ = try harness.graph.setPageDocumentMode(pageId: page.id, documentMode: true, meta: meta)
+        let empty = try harness.graph.readDocument(pageId: page.id)
+        _ = try harness.graph.applyDocumentEdit(pageId: page.id, base: empty.paragraphs, editStart: 0, editEnd: 0, replacement: text, meta: meta)
+        harness.controller.applyChanges()
+        harness.controller.selectPage(page.id)
+        harness.window.makeKeyAndOrderFront(nil)
+        harness.pump(0.2)
+        harness.controller.focusEditor()
+        harness.pump(0.2)
+        let view = try XCTUnwrap(documentView(in: harness.window.contentView))
+        XCTAssertTrue(harness.window.firstResponder === view)
+        view.setSelectedRange(NSRange(location: (view.string as NSString).length, length: 0))
+        return (page.id, view)
+    }
+
+    private func stored(_ harness: AppKeyboardHarness, _ pageId: String) throws -> String {
+        try harness.graph.readDocument(pageId: pageId).text
+    }
+
+    private func attribute(_ key: NSAttributedString.Key, at location: Int, in view: DocumentTextView) -> Any? {
+        view.textStorage?.attribute(key, at: location, effectiveRange: nil)
+    }
+
+    func testListsShowBulletsAsTypedAndTabMovesThemBetweenThreeLevels() throws {
+        let harness = try AppKeyboardHarness(self)
+        defer { harness.tearDown() }
+        let (pageId, view) = try openDocument(harness, text: "Intro")
+        try send(harness, "\r", keyCode: 36)
+
+        try type(harness, "- ")
+        XCTAssertEqual(view.string, "Intro\n\n- ")
+        XCTAssertEqual(attribute(.pithBullet, at: 7, in: view) as? Int, BulletShape.disc.rawValue)
+
+        try type(harness, "one")
+        try send(harness, "\t", keyCode: 48)
+        XCTAssertEqual(view.string, "Intro\n\n  - one")
+        XCTAssertEqual(view.selectedRange(), NSRange(location: 14, length: 0))
+        XCTAssertEqual(attribute(.pithHidden, at: 7, in: view) as? Bool, true)
+        XCTAssertEqual(attribute(.pithBullet, at: 9, in: view) as? Int, BulletShape.ring.rawValue)
+        let levelOne = try XCTUnwrap(attribute(.paragraphStyle, at: 7, in: view) as? NSParagraphStyle)
+        XCTAssertEqual(levelOne.headIndent, 24 + 26)
+
+        try send(harness, "\t", keyCode: 48)
+        try send(harness, "\t", keyCode: 48)
+        XCTAssertEqual(view.string, "Intro\n\n    - one")
+        let levelTwo = try XCTUnwrap(attribute(.paragraphStyle, at: 7, in: view) as? NSParagraphStyle)
+        XCTAssertEqual(levelTwo.headIndent, 48 + 26)
+        XCTAssertEqual(attribute(.pithBullet, at: 11, in: view) as? Int, BulletShape.square.rawValue)
+
+        try send(harness, "\u{19}", keyCode: 48, modifiers: .shift)
+        XCTAssertEqual(view.string, "Intro\n\n  - one")
+        try send(harness, "\r", keyCode: 36)
+        try type(harness, "two")
+        XCTAssertEqual(view.string, "Intro\n\n  - one\n  - two")
+
+        try send(harness, "\u{19}", keyCode: 48, modifiers: .shift)
+        try send(harness, "\u{19}", keyCode: 48, modifiers: .shift)
+        XCTAssertEqual(view.string, "Intro\n\n  - one\n- two")
+
+        view.setSelectedRange(NSRange(location: 0, length: 0))
+        try send(harness, "\t", keyCode: 48)
+        XCTAssertEqual(view.string, "\tIntro\n\n  - one\n- two")
+
+        harness.controller.document.flush()
+        XCTAssertEqual(try stored(harness, pageId), "\tIntro\n\n  - one\n- two")
+    }
+
+    func testWritingKeysInADocument() throws {
+        let harness = try AppKeyboardHarness(self)
+        defer { harness.tearDown() }
+        let (pageId, view) = try openDocument(harness, text: "Intro")
+
+        try type(harness, " text")
+        XCTAssertEqual(view.string, "Intro text")
+
+        try send(harness, "\r", keyCode: 36)
+        XCTAssertEqual(view.string, "Intro text\n\n")
+        XCTAssertEqual(try stored(harness, pageId), "Intro text\n\n")
+
+        try type(harness, "- one")
+        try send(harness, "\r", keyCode: 36)
+        try type(harness, "two")
+        XCTAssertEqual(view.string, "Intro text\n\n- one\n- two")
+
+        try send(harness, "\r", keyCode: 36, modifiers: .shift)
+        try type(harness, "soft")
+        XCTAssertEqual(view.string, "Intro text\n\n- one\n- two\nsoft")
+
+        try send(harness, "\u{7f}", keyCode: 51, modifiers: .command)
+        XCTAssertEqual(view.string, "Intro text\n\n- one\n- two\n")
+
+        view.setSelectedRange(NSRange(location: 0, length: 5))
+        try send(harness, "b", keyCode: 11, modifiers: .command)
+        XCTAssertTrue(view.string.hasPrefix("**Intro** text"))
+
+        view.setSelectedRange(NSRange(location: (view.string as NSString).length, length: 0))
+        try type(harness, "see [[")
+        XCTAssertEqual(view.string, "**Intro** text\n\n- one\n- two\nsee [[]]")
+        XCTAssertEqual(view.selectedRange().location, (view.string as NSString).length - 2)
+    }
+
+    func testEscapeLeavesEditingAndReturnComesBackWithoutAddingBlocks() throws {
+        let harness = try AppKeyboardHarness(self)
+        defer { harness.tearDown() }
+        let (pageId, view) = try openDocument(harness, text: "Intro")
+        try type(harness, "!")
+
+        try send(harness, "\u{1b}", keyCode: 53)
+        XCTAssertFalse(harness.window.firstResponder === view)
+        XCTAssertEqual(try stored(harness, pageId), "Intro!")
+
+        try send(harness, "", keyCode: 125)
+        XCTAssertTrue(harness.window.firstResponder === view)
+
+        try send(harness, "\u{1b}", keyCode: 53)
+        try send(harness, "\r", keyCode: 36)
+        XCTAssertTrue(harness.window.firstResponder === view)
+        XCTAssertEqual(try harness.graph.readDocument(pageId: pageId).paragraphs.count, 1)
+        XCTAssertEqual(try stored(harness, pageId), "Intro!")
+    }
+
+    func testInsertTableAddsATableAsItsOwnParagraph() throws {
+        let harness = try AppKeyboardHarness(self)
+        defer { harness.tearDown() }
+        let (_, view) = try openDocument(harness, text: "Intro")
+        harness.controller.perform(.insertTable)
+        harness.pump()
+        XCTAssertEqual(view.string, "Intro\n\n| Column 1 | Column 2 |\n| --- | --- |\n|   |   |\n|   |   |")
+    }
+
+    func testAReturnInsideACodeFenceStaysInTheFence() throws {
+        let harness = try AppKeyboardHarness(self)
+        defer { harness.tearDown() }
+        let (_, view) = try openDocument(harness, text: "```\nlet a = 1")
+        try send(harness, "\r", keyCode: 36)
+        try type(harness, "b")
+        XCTAssertEqual(view.string, "```\nlet a = 1\nb")
+    }
+
+    func testADiagramReplacesItsSourceOnceItHasRendered() throws {
+        let harness = try AppKeyboardHarness(self)
+        defer { harness.tearDown() }
+        let source = "graph LR\n  Journey\(UUID().uuidString.prefix(6)) --> Done"
+        let (_, view) = try openDocument(harness, text: "Intro\n\n```mermaid\n\(source)\n```")
+        try send(harness, "\u{1b}", keyCode: 53)
+        let storage = try XCTUnwrap(view.textStorage)
+        let fence = (storage.string as NSString).range(of: "```mermaid").location
+        let deadline = Date().addingTimeInterval(10)
+        while storage.attribute(.pithReplacement, at: fence, effectiveRange: nil) == nil, Date() < deadline {
+            harness.pump(0.1)
+        }
+        let replacement = try XCTUnwrap(storage.attribute(.pithReplacement, at: fence, effectiveRange: nil) as? BlockReplacement)
+        guard case .diagram = replacement.content else { return XCTFail("expected a rendered diagram") }
     }
 }

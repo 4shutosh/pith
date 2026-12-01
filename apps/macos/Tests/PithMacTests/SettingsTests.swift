@@ -6,11 +6,10 @@ import XCTest
 
 @MainActor
 final class SettingsTests: XCTestCase {
-    private func freshSettings() -> (AppSettings, UserDefaults, String) {
-        let suite = "pith.settings.test.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+    private func freshSettings() throws -> (AppSettings, UserDefaults) {
+        let defaults = try TestDefaults.make(self)
         let settings = AppSettings(defaults: defaults)
-        return (settings, defaults, suite)
+        return (settings, defaults)
     }
 
     override func tearDown() {
@@ -29,9 +28,8 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(JournalDateFormat.medium.format("2026-02-30"), "2026-02-30")
     }
 
-    func testSettingsPersistAccentDateFormatAndLinkBracketsAndResetCleanly() {
-        let (settings, defaults, suite) = freshSettings()
-        defer { defaults.removePersistentDomain(forName: suite) }
+    func testSettingsPersistAccentDateFormatAndLinkBracketsAndResetCleanly() throws {
+        let (settings, defaults) = try freshSettings()
 
         XCTAssertEqual(settings.accent, .amber)
         XCTAssertEqual(settings.dateFormat, .iso)

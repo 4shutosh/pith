@@ -96,7 +96,7 @@ struct CodeBlockCard: View {
 
 struct PropertyChipsRow: View {
     let props: [FfiBlockProp]
-    let onEdit: () -> Void
+    let onEdit: (() -> Void)?
 
     var body: some View {
         ChipFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
@@ -109,31 +109,37 @@ struct PropertyChipsRow: View {
 
 private struct PropertyChip: View {
     let prop: FfiBlockProp
-    let onEdit: () -> Void
+    let onEdit: (() -> Void)?
     @State private var isHovered = false
 
     var body: some View {
-        Button(action: onEdit) {
-            HStack(spacing: 4) {
-                Text(prop.key)
-                    .font(Typography.ui(TypeScale.meta, .medium))
-                    .foregroundColor(Theme.textTertiary)
-                Text(InlineFormatter.format(prop.valueSpans))
-                    .font(Typography.ui(TypeScale.meta))
-                    .foregroundColor(Theme.textSecondary)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(isHovered ? Theme.selected : Theme.hover)
-            )
-            .contentShape(Rectangle())
+        if let onEdit {
+            Button(action: onEdit) { chip(highlighted: isHovered) }
+                .buttonStyle(.plain)
+                .cursor(.pointingHand)
+                .animation(Motion.hover, value: isHovered)
+                .onHover { isHovered = $0 }
+        } else {
+            chip(highlighted: false)
         }
-        .buttonStyle(.plain)
-        .cursor(.pointingHand)
-        .animation(Motion.hover, value: isHovered)
-        .onHover { isHovered = $0 }
+    }
+
+    private func chip(highlighted: Bool) -> some View {
+        HStack(spacing: 4) {
+            Text(prop.key)
+                .font(Typography.ui(TypeScale.meta, .medium))
+                .foregroundColor(Theme.textTertiary)
+            Text(InlineFormatter.format(prop.valueSpans))
+                .font(Typography.ui(TypeScale.meta))
+                .foregroundColor(Theme.textSecondary)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(
+            RoundedRectangle(cornerRadius: 6)
+                .fill(highlighted ? Theme.selected : Theme.hover)
+        )
+        .contentShape(Rectangle())
     }
 }
 
@@ -178,5 +184,31 @@ private struct ChipFlowLayout: Layout {
             rowHeight = max(rowHeight, size.height)
             x += size.width + horizontalSpacing
         }
+    }
+}
+
+struct BulletMark: View {
+    let shape: BulletShape
+    let color: Color
+
+    var body: some View {
+        let outline = BulletOutline(shape: shape)
+        Group {
+            if shape.isStroked {
+                outline.stroke(color, lineWidth: BulletShape.ringLineWidth)
+            } else {
+                outline.fill(color)
+            }
+        }
+        .frame(width: BulletShape.ringDiameter + 2, height: BulletShape.ringDiameter + 2)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct BulletOutline: Shape {
+    let shape: BulletShape
+
+    func path(in rect: CGRect) -> Path {
+        Path(shape.path(centredAt: CGPoint(x: rect.midX, y: rect.midY)))
     }
 }

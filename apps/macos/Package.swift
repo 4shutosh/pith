@@ -16,7 +16,7 @@ let package = Package(
                 .product(name: "PithCore", package: "PithCore")
             ],
             path: "Sources/PithMacCore",
-            resources: [.copy("Resources/Fonts")]
+            resources: [.copy("Resources/Fonts"), .copy("Resources/Mermaid")]
         ),
         .executableTarget(
             name: "PithMacApp",

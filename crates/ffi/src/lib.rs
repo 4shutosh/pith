@@ -4,6 +4,7 @@ use pith_core::display::{BlockDisplay, RunStyle};
 use pith_core::journal::{
     format_journal_day, local_time_of_day, parse_iso_date, resolve_journal_date, shift_journal_date,
 };
+use pith_core::parser::ColumnAlign;
 use pith_core::parser::{
     self, CompletionContext, CompletionKind, HighlightKind, InlineFormat, SlashClock, SlashCommand,
     highlight_ranges,
@@ -11,10 +12,11 @@ use pith_core::parser::{
 use pith_core::snippet::Segment;
 use pith_core::{
     ApplyResult, Backlink, BlockContext, BlockKind, BlockLocation, BlockProp, ChangeCursor,
-    ChangeEntry, ChangeFeed, ContextLine, EditOutcome, Error, FlatBlockRow, GraphChanges, Id,
-    LinkPreview, Op, Origin, Page, PageMatch, PageSummary, PageWindow, PreviewLine, RenderedSpan,
-    SearchHit, Store, TaskCounts, TaskFilter, TaskItem, TaskRollup, TaskState, TrackedTag, TxMeta,
-    UnlinkedRef, order,
+    ChangeEntry, ChangeFeed, ContextLine, DocumentBaseParagraph, DocumentDiagram, DocumentLine,
+    DocumentParagraph, DocumentParagraphStyle, DocumentRun, DocumentTable, DocumentView,
+    EditOutcome, Error, FlatBlockRow, GraphChanges, Id, LineKind, LinkPreview, Op, Origin, Page,
+    PageMatch, PageSummary, PageWindow, PreviewLine, RenderedSpan, SearchHit, Store, TaskCounts,
+    TaskFilter, TaskItem, TaskRollup, TaskState, TrackedTag, TxMeta, UnlinkedRef, order,
 };
 use thiserror::Error;
 use uuid::Uuid;
@@ -387,6 +389,7 @@ impl From<FlatBlockRow> for FfiFlatBlockRow {
 pub enum FfiRunStyle {
     Plain,
     Marker,
+    Bullet,
     Code,
     Bold,
     Italic,
@@ -413,6 +416,7 @@ impl From<RunStyle> for FfiRunStyle {
         match style {
             RunStyle::Plain => Self::Plain,
             RunStyle::Marker => Self::Marker,
+            RunStyle::Bullet => Self::Bullet,
             RunStyle::Code => Self::Code,
             RunStyle::Bold => Self::Bold,
             RunStyle::Italic => Self::Italic,
@@ -1169,6 +1173,239 @@ impl From<pith_md::DowngradeSample> for FfiDowngradeSample {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiDocumentRun {
+    pub start: u32,
+    pub len: u32,
+    pub style: FfiRunStyle,
+    pub hidden_when_inactive: bool,
+}
+
+impl From<DocumentRun> for FfiDocumentRun {
+    fn from(r: DocumentRun) -> Self {
+        Self {
+            start: r.start,
+            len: r.len,
+            style: r.style.into(),
+            hidden_when_inactive: r.hidden_when_inactive,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiColumnAlign {
+    Default,
+    Left,
+    Center,
+    Right,
+}
+
+impl From<ColumnAlign> for FfiColumnAlign {
+    fn from(align: ColumnAlign) -> Self {
+        match align {
+            ColumnAlign::Default => Self::Default,
+            ColumnAlign::Left => Self::Left,
+            ColumnAlign::Center => Self::Center,
+            ColumnAlign::Right => Self::Right,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiDocumentTable {
+    pub start: u32,
+    pub len: u32,
+    pub alignments: Vec<FfiColumnAlign>,
+    pub rows: Vec<Vec<String>>,
+}
+
+impl From<DocumentTable> for FfiDocumentTable {
+    fn from(table: DocumentTable) -> Self {
+        Self {
+            start: table.start,
+            len: table.len,
+            alignments: table.alignments.into_iter().map(Into::into).collect(),
+            rows: table.rows,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiDocumentDiagram {
+    pub start: u32,
+    pub len: u32,
+    pub language: String,
+    pub source: String,
+}
+
+impl From<DocumentDiagram> for FfiDocumentDiagram {
+    fn from(diagram: DocumentDiagram) -> Self {
+        Self {
+            start: diagram.start,
+            len: diagram.len,
+            language: diagram.language,
+            source: diagram.source,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiLineKind {
+    Heading {
+        level: u8,
+    },
+    Quote,
+    ListItem {
+        level: u8,
+        indent: u32,
+        marker: u32,
+        ordered: bool,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiDocumentLine {
+    pub start: u32,
+    pub len: u32,
+    pub kind: FfiLineKind,
+}
+
+impl From<DocumentLine> for FfiDocumentLine {
+    fn from(line: DocumentLine) -> Self {
+        Self {
+            start: line.start,
+            len: line.len,
+            kind: match line.kind {
+                LineKind::Heading { level } => FfiLineKind::Heading { level },
+                LineKind::Quote => FfiLineKind::Quote,
+                LineKind::ListItem {
+                    level,
+                    indent,
+                    marker,
+                    ordered,
+                } => FfiLineKind::ListItem {
+                    level,
+                    indent,
+                    marker,
+                    ordered,
+                },
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiDocumentParagraph {
+    pub block_id: String,
+    pub depth: u32,
+    pub version: i64,
+    pub start: u32,
+    pub end: u32,
+    pub prefix_len: u32,
+    pub kind: FfiBlockKind,
+    pub task_state: Option<String>,
+    pub runs: Vec<FfiDocumentRun>,
+    pub lines: Vec<FfiDocumentLine>,
+    pub tables: Vec<FfiDocumentTable>,
+    pub diagrams: Vec<FfiDocumentDiagram>,
+}
+
+impl From<DocumentParagraph> for FfiDocumentParagraph {
+    fn from(p: DocumentParagraph) -> Self {
+        Self {
+            block_id: p.block_id.to_string(),
+            depth: p.depth,
+            version: p.version,
+            start: p.start,
+            end: p.end,
+            prefix_len: p.prefix_len,
+            kind: p.kind.into(),
+            task_state: p.task_state,
+            runs: p.runs.into_iter().map(Into::into).collect(),
+            lines: p.lines.into_iter().map(Into::into).collect(),
+            tables: p.tables.into_iter().map(Into::into).collect(),
+            diagrams: p.diagrams.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiDocumentView {
+    pub page: FfiPage,
+    pub properties: Vec<FfiBlockProp>,
+    pub text: String,
+    pub paragraphs: Vec<FfiDocumentParagraph>,
+}
+
+impl From<DocumentView> for FfiDocumentView {
+    fn from(v: DocumentView) -> Self {
+        Self {
+            page: v.page.into(),
+            properties: v.properties.into_iter().map(Into::into).collect(),
+            text: v.text,
+            paragraphs: v.paragraphs.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiDocumentParagraphStyle {
+    pub kind: FfiBlockKind,
+    pub task_state: Option<String>,
+    pub depth: u32,
+    pub prefix_len: u32,
+    pub runs: Vec<FfiDocumentRun>,
+    pub lines: Vec<FfiDocumentLine>,
+    pub tables: Vec<FfiDocumentTable>,
+    pub diagrams: Vec<FfiDocumentDiagram>,
+}
+
+impl From<DocumentParagraphStyle> for FfiDocumentParagraphStyle {
+    fn from(s: DocumentParagraphStyle) -> Self {
+        Self {
+            kind: s.kind.into(),
+            task_state: s.task_state,
+            depth: s.depth,
+            prefix_len: s.prefix_len,
+            runs: s.runs.into_iter().map(Into::into).collect(),
+            lines: s.lines.into_iter().map(Into::into).collect(),
+            tables: s.tables.into_iter().map(Into::into).collect(),
+            diagrams: s.diagrams.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiMarkdownImportReport {
+    pub files_scanned: u64,
+    pub pages_imported: u64,
+    pub pages_already_present: u64,
+    pub blocks_imported: u64,
+    pub txns_written: u64,
+    pub skipped_files: u64,
+    pub title_collisions: Vec<String>,
+    pub frontmatter_warnings: Vec<String>,
+    pub rewritten_links: Vec<String>,
+    pub dry_run: bool,
+}
+
+impl From<pith_md::MarkdownImportReport> for FfiMarkdownImportReport {
+    fn from(r: pith_md::MarkdownImportReport) -> Self {
+        Self {
+            files_scanned: r.files_scanned as u64,
+            pages_imported: r.pages_imported as u64,
+            pages_already_present: r.pages_already_present as u64,
+            blocks_imported: r.blocks_imported as u64,
+            txns_written: r.txns_written as u64,
+            skipped_files: r.skipped_files as u64,
+            title_collisions: r.title_collisions,
+            frontmatter_warnings: r.frontmatter_warnings,
+            rewritten_links: r.rewritten_links,
+            dry_run: r.dry_run,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiImportReport {
     pub schema_major: i64,
     pub schema_minor: i64,
@@ -1288,6 +1525,106 @@ impl PithGraph {
             |done, total| progress.on_progress(done as u64, total as u64),
         )?;
         Ok(report.into())
+    }
+
+    pub fn import_markdown(
+        &self,
+        source_path: String,
+        dry_run: bool,
+        actor: String,
+        progress: Box<dyn FfiProgressCallback>,
+    ) -> Result<FfiMarkdownImportReport, FfiError> {
+        let mut store = self.store.lock().map_err(|_| FfiError::LockPoisoned)?;
+        let options = pith_md::MarkdownImportOptions {
+            dry_run,
+            actor,
+            session: None,
+        };
+        let report = pith_md::import_markdown_with_progress(
+            &mut store,
+            std::path::Path::new(&source_path),
+            &options,
+            |done, total| progress.on_progress(done as u64, total as u64),
+        )?;
+        Ok(report.into())
+    }
+
+    pub fn set_page_document_mode(
+        &self,
+        page_id: String,
+        document_mode: bool,
+        meta: FfiTxMeta,
+    ) -> Result<FfiApplyResult, FfiError> {
+        let parsed = parse_id(&page_id)?;
+        let mut store = self.store.lock().map_err(|_| FfiError::LockPoisoned)?;
+        Ok(store
+            .set_page_document_mode(parsed, document_mode, &meta.into())?
+            .into())
+    }
+
+    pub fn read_document(&self, page_id: String) -> Result<FfiDocumentView, FfiError> {
+        let parsed = parse_id(&page_id)?;
+        let store = self.store.lock().map_err(|_| FfiError::LockPoisoned)?;
+        Ok(store.read_document(parsed)?.into())
+    }
+
+    pub fn style_document_paragraph(
+        &self,
+        segment: String,
+        depth: u32,
+    ) -> Result<FfiDocumentParagraphStyle, FfiError> {
+        let store = self.store.lock().map_err(|_| FfiError::LockPoisoned)?;
+        Ok(store.style_document_paragraph(&segment, depth)?.into())
+    }
+
+    pub fn apply_document_edit(
+        &self,
+        page_id: String,
+        base: Vec<FfiDocumentParagraph>,
+        edit_start: u32,
+        edit_end: u32,
+        replacement: String,
+        meta: FfiTxMeta,
+    ) -> Result<FfiApplyResult, FfiError> {
+        let parsed = parse_id(&page_id)?;
+        let base = base
+            .iter()
+            .map(|p| {
+                Ok(DocumentBaseParagraph {
+                    block_id: parse_id(&p.block_id)?,
+                    version: p.version,
+                    start: p.start,
+                    end: p.end,
+                    depth: p.depth,
+                    prefix_len: p.prefix_len,
+                })
+            })
+            .collect::<Result<Vec<_>, FfiError>>()?;
+        let mut store = self.store.lock().map_err(|_| FfiError::LockPoisoned)?;
+        Ok(store
+            .apply_document_edit(
+                parsed,
+                &base,
+                edit_start,
+                edit_end,
+                &replacement,
+                &meta.into(),
+            )?
+            .into())
+    }
+
+    pub fn find_in_document(
+        &self,
+        page_id: String,
+        query: String,
+    ) -> Result<Vec<FfiPageMatch>, FfiError> {
+        let parsed = parse_id(&page_id)?;
+        let store = self.store.lock().map_err(|_| FfiError::LockPoisoned)?;
+        Ok(store
+            .find_in_document(parsed, &query)?
+            .into_iter()
+            .map(Into::into)
+            .collect())
     }
 
     pub fn list_pages(&self) -> Result<Vec<FfiPage>, FfiError> {
@@ -2089,6 +2426,27 @@ pub struct FfiHighlight {
     pub start: u32,
     pub len: u32,
     pub kind: FfiHighlightKind,
+}
+
+#[uniffi::export]
+pub fn document_table_insertion(paragraph: String, caret: u32) -> String {
+    pith_core::document::document_table_insertion(&paragraph, caret)
+}
+
+#[uniffi::export]
+pub fn document_list_indent(
+    paragraph: String,
+    start: u32,
+    end: u32,
+    outdent: bool,
+) -> Option<FfiRangeEdit> {
+    pith_core::document::document_list_indent(&paragraph, start, end, outdent)
+        .map(|(text, start, end)| FfiRangeEdit { text, start, end })
+}
+
+#[uniffi::export]
+pub fn document_newline(paragraph: String, caret: u32) -> String {
+    pith_core::document::document_newline(&paragraph, caret)
 }
 
 #[uniffi::export]

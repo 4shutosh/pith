@@ -3,13 +3,9 @@ import PithCore
 import PithMacCore
 import SwiftUI
 
-final class PithTextView: NSTextView {
+final class PithTextView: EditorTextView {
     var onActivate: ((Int) -> Void)?
     var onShiftClick: (() -> Void)?
-    var onOpenPage: ((String) -> Void)?
-    var onRestoreDeletedPage: ((String, String) -> Void)?
-    var onOpenBlockRef: ((String) -> Void)?
-    var onHoverPreview: ((HoverPreviewTarget) -> FfiLinkPreview?)?
     var onCommandReturn: ((Int) -> Void)?
     var onMoveBlock: ((Bool, Int) -> Void)?
     var onToggleCollapse: ((Int) -> Void)?
@@ -17,10 +13,6 @@ final class PithTextView: NSTextView {
     var onPaste: ((String, Int, Int) -> Bool)?
     var onSelectAllBeyondText: (() -> Void)?
     var shortcuts: ShortcutStore?
-
-    private var previewTimer: DispatchWorkItem?
-    private var previewPopover: NSPopover?
-    private var activePreviewTarget: HoverPreviewTarget?
 
     private var caret: Int {
         TextOffsets.scalar(fromUTF16: selectedRange().location, in: string)
@@ -87,21 +79,6 @@ final class PithTextView: NSTextView {
         }
     }
 
-    func caretRectInView() -> NSRect {
-        guard let layout = layoutManager, let container = textContainer else { return .zero }
-        let length = (string as NSString).length
-        let location = min(selectedRange().location, length)
-        let glyphRange = layout.glyphRange(forCharacterRange: NSRange(location: location, length: 0), actualCharacterRange: nil)
-        var rect = layout.boundingRect(forGlyphRange: glyphRange, in: container)
-        if length == 0 || location >= length, !layout.extraLineFragmentRect.isEmpty, string.hasSuffix("\n") || length == 0 {
-            rect = layout.extraLineFragmentRect
-        }
-        rect.origin.x += textContainerOrigin.x
-        rect.origin.y += textContainerOrigin.y
-        rect.size.width = max(rect.size.width, 1)
-        return rect
-    }
-
     override func mouseDown(with event: NSEvent) {
         dismissHoverPreview()
         if event.modifierFlags.contains(.shift), !isEditable {
@@ -113,39 +90,11 @@ final class PithTextView: NSTextView {
             return
         }
         let point = convert(event.locationInWindow, from: nil)
-        if let pageId = pageId(at: point) {
-            if let deletedTitle = deletedPageTitle(at: point) {
-                onRestoreDeletedPage?(pageId, deletedTitle)
-            } else {
-                onOpenPage?(pageId)
-            }
-            return
-        }
-        if let blockRefId = blockRefId(at: point) {
-            onOpenBlockRef?(blockRefId)
-            return
-        }
-        if let rawURL = externalURL(at: point), let url = URL(string: rawURL) {
-            NSWorkspace.shared.open(url)
+        if openLink(at: point) {
             return
         }
         onActivate?(characterIndexForInsertion(at: point))
     }
-
-    override func drawInsertionPoint(in rect: NSRect, color: NSColor, turnedOn flag: Bool) {
-        super.drawInsertionPoint(in: caretRect(within: rect), color: color, turnedOn: flag)
-    }
-
-    override func setNeedsDisplay(_ rect: NSRect, avoidAdditionalLayout flag: Bool) {
-        super.setNeedsDisplay(rect.insetBy(dx: -2, dy: 0), avoidAdditionalLayout: flag)
-    }
-
-    private func caretRect(within rect: NSRect) -> NSRect {
-        let height = BlockStyle.glyphHeight
-        return NSRect(x: rect.minX, y: rect.midY - height / 2, width: 2, height: height)
-    }
-
-    private var hoverTrackingArea: NSTrackingArea?
 
     override func selectAll(_ sender: Any?) {
         let length = (string as NSString).length
@@ -155,148 +104,6 @@ final class PithTextView: NSTextView {
             return
         }
         super.selectAll(sender)
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        window?.invalidateCursorRects(for: self)
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let existing = hoverTrackingArea {
-            removeTrackingArea(existing)
-        }
-        let area = NSTrackingArea(
-            rect: bounds,
-            options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        )
-        addTrackingArea(area)
-        hoverTrackingArea = area
-    }
-
-    override func cursorUpdate(with event: NSEvent) {
-        guard isUncovered(atWindowPoint: event.locationInWindow) else { return }
-        applyHoverCursor(for: event)
-    }
-
-    override func mouseMoved(with event: NSEvent) {
-        guard isUncovered(atWindowPoint: event.locationInWindow) else {
-            dismissHoverPreview()
-            return
-        }
-        applyHoverCursor(for: event)
-        updateHoverPreview(for: event)
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        NSCursor.arrow.set()
-        dismissHoverPreview()
-    }
-
-    func dismissHoverPreview() {
-        previewTimer?.cancel()
-        previewTimer = nil
-        activePreviewTarget = nil
-        previewPopover?.close()
-        previewPopover = nil
-    }
-
-    private func updateHoverPreview(for event: NSEvent) {
-        guard !isEditable, onHoverPreview != nil else {
-            dismissHoverPreview()
-            return
-        }
-        let point = convert(event.locationInWindow, from: nil)
-        guard bounds.contains(point) else {
-            dismissHoverPreview()
-            return
-        }
-        let target: HoverPreviewTarget?
-        if let pageId = pageId(at: point) {
-            target = .page(pageId)
-        } else if let blockId = blockRefId(at: point) {
-            target = .block(blockId)
-        } else {
-            target = nil
-        }
-        guard let target else {
-            dismissHoverPreview()
-            return
-        }
-        if target == activePreviewTarget {
-            return
-        }
-        let wasShowing = previewPopover?.isShown == true
-        previewTimer?.cancel()
-        previewTimer = nil
-        activePreviewTarget = target
-        let anchorRect = spanBoundingRect(at: point) ?? NSRect(x: point.x - 4, y: point.y - 4, width: 8, height: 8)
-        let present: () -> Void = { [weak self] in
-            guard let self, !self.isEditable, self.window != nil,
-                  self.activePreviewTarget == target,
-                  let preview = self.onHoverPreview?(target) else { return }
-            if let existing = self.previewPopover, existing.isShown,
-               let host = existing.contentViewController as? NSHostingController<HoverPreviewView> {
-                host.rootView = HoverPreviewView(preview: preview)
-                existing.positioningRect = anchorRect
-                return
-            }
-            let popover = NSPopover()
-            popover.behavior = .transient
-            popover.animates = false
-            popover.appearance = self.effectiveAppearance
-            popover.contentViewController = NSHostingController(rootView: HoverPreviewView(preview: preview))
-            popover.show(relativeTo: anchorRect, of: self, preferredEdge: .maxY)
-            self.previewPopover = popover
-        }
-        if wasShowing {
-            present()
-        } else {
-            let work = DispatchWorkItem(block: present)
-            previewTimer = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.11, execute: work)
-        }
-    }
-
-    static func linePiece(containing point: NSPoint, in pieces: [NSRect]) -> NSRect? {
-        pieces.first { $0.minY <= point.y && point.y <= $0.maxY }
-            ?? pieces.min { abs($0.midY - point.y) < abs($1.midY - point.y) }
-    }
-
-    private func spanBoundingRect(at point: NSPoint) -> NSRect? {
-        guard let layout = layoutManager, let container = textContainer, let storage = textStorage,
-              storage.length > 0 else { return nil }
-        let containerPoint = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
-        let glyph = layout.glyphIndex(for: containerPoint, in: container)
-        let index = layout.characterIndexForGlyph(at: glyph)
-        guard index < storage.length else { return nil }
-        var effectiveRange = NSRange(location: 0, length: 0)
-        let hasAttr = storage.attribute(.pithPageId, at: index, effectiveRange: &effectiveRange) != nil
-            || storage.attribute(.pithBlockRefId, at: index, effectiveRange: &effectiveRange) != nil
-        guard hasAttr, effectiveRange.length > 0 else { return nil }
-        let glyphRange = layout.glyphRange(forCharacterRange: effectiveRange, actualCharacterRange: nil)
-        var pieces: [NSRect] = []
-        layout.enumerateEnclosingRects(
-            forGlyphRange: glyphRange,
-            withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
-            in: container
-        ) { rect, _ in
-            pieces.append(rect.offsetBy(dx: self.textContainerOrigin.x, dy: self.textContainerOrigin.y))
-        }
-        return Self.linePiece(containing: point, in: pieces)
-    }
-
-    private func applyHoverCursor(for event: NSEvent) {
-        let point = convert(event.locationInWindow, from: nil)
-        guard bounds.contains(point) else { return }
-        if !isEditable, pageId(at: point) != nil || blockRefId(at: point) != nil || externalURL(at: point) != nil {
-            NSCursor.pointingHand.set()
-        } else {
-            NSCursor.iBeam.set()
-        }
     }
 
     override func resetCursorRects() {
@@ -370,38 +177,9 @@ final class PithTextView: NSTextView {
         return layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
     }
 
-    private func pageId(at point: NSPoint) -> String? {
-        attribute(.pithPageId, at: point) as? String
-    }
-
-    private func deletedPageTitle(at point: NSPoint) -> String? {
-        attribute(.pithDeletedPageTitle, at: point) as? String
-    }
-
-    private func blockRefId(at point: NSPoint) -> String? {
-        attribute(.pithBlockRefId, at: point) as? String
-    }
-
-    private func externalURL(at point: NSPoint) -> String? {
-        attribute(.pithExternalURL, at: point) as? String
-    }
-
-    private func attribute(_ key: NSAttributedString.Key, at point: NSPoint) -> Any? {
-        guard let layout = layoutManager, let container = textContainer, let storage = textStorage,
-              storage.length > 0 else { return nil }
-        let containerPoint = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
-        let glyph = layout.glyphIndex(for: containerPoint, in: container)
-        let glyphRect = layout.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
-        guard glyphRect.contains(containerPoint) else { return nil }
-        let index = layout.characterIndexForGlyph(at: glyph)
-        guard index < storage.length else { return nil }
-        return storage.attribute(key, at: index, effectiveRange: nil)
-    }
-
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         insertionPointColor = Theme.nsCaret
-        previewPopover?.appearance = effectiveAppearance
         needsDisplay = true
     }
 

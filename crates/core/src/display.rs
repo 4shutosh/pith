@@ -5,6 +5,7 @@ use crate::types::{BlockKind, RenderedSpan};
 pub enum RunStyle {
     Plain,
     Marker,
+    Bullet,
     Code,
     Bold,
     Italic,

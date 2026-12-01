@@ -8,13 +8,13 @@ final class PreviewAnchorTests: XCTestCase {
 
     func testAWrappedLinkAnchorsToThePieceUnderThePointer() {
         let pieces = [firstLine, secondLine]
-        XCTAssertEqual(PithTextView.linePiece(containing: NSPoint(x: 250, y: 10), in: pieces), firstLine)
-        XCTAssertEqual(PithTextView.linePiece(containing: NSPoint(x: 40, y: 30), in: pieces), secondLine)
+        XCTAssertEqual(EditorTextView.linePiece(containing: NSPoint(x: 250, y: 10), in: pieces), firstLine)
+        XCTAssertEqual(EditorTextView.linePiece(containing: NSPoint(x: 40, y: 30), in: pieces), secondLine)
     }
 
     func testAPointerJustOutsideFallsBackToTheNearestLine() {
         let pieces = [firstLine, secondLine]
-        XCTAssertEqual(PithTextView.linePiece(containing: NSPoint(x: 40, y: 52), in: pieces), secondLine)
-        XCTAssertNil(PithTextView.linePiece(containing: .zero, in: []))
+        XCTAssertEqual(EditorTextView.linePiece(containing: NSPoint(x: 40, y: 52), in: pieces), secondLine)
+        XCTAssertNil(EditorTextView.linePiece(containing: .zero, in: []))
     }
 }

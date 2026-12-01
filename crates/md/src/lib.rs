@@ -1,5 +1,6 @@
 pub mod export;
 pub mod logseq;
+pub mod markdown;
 pub mod transit;
 
 use std::path::PathBuf;
@@ -62,4 +63,7 @@ pub use export::{ExportOptions, ExportReport, export_markdown, export_markdown_w
 pub use logseq::{
     DowngradeSample, ImportOptions, ImportReport, SkippedCounts, UnresolvedRef, import_logseq_db,
     import_logseq_db_with_progress,
+};
+pub use markdown::{
+    MarkdownImportOptions, MarkdownImportReport, import_markdown, import_markdown_with_progress,
 };

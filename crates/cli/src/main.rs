@@ -6,7 +6,10 @@ use clap::{Parser, Subcommand, ValueEnum};
 use pith_core::{
     Api, Error, Origin, SearchResultItem, ShowResult, Store, TaskState, TxMeta, WriteOutcome,
 };
-use pith_md::{ExportReport, ImportOptions, ImportReport, export_markdown, import_logseq_db};
+use pith_md::{
+    ExportReport, ImportOptions, ImportReport, MarkdownImportOptions, MarkdownImportReport,
+    export_markdown, import_logseq_db, import_markdown,
+};
 use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -34,6 +37,12 @@ impl From<CliTaskState> for TaskState {
             CliTaskState::Canceled => Self::Canceled,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum PageMode {
+    Document,
+    Outline,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -91,6 +100,15 @@ enum Command {
         target: String,
         #[arg(long)]
         depth: Option<usize>,
+        #[arg(long)]
+        document: bool,
+    },
+    Convert {
+        target: String,
+        #[arg(long = "to", value_enum)]
+        mode: PageMode,
+        #[arg(long)]
+        dry_run: bool,
     },
     Backlinks {
         target: String,
@@ -204,6 +222,11 @@ enum ImportSource {
         #[arg(long)]
         dry_run: bool,
     },
+    Markdown {
+        path: PathBuf,
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 #[derive(Serialize)]
@@ -284,6 +307,18 @@ fn run(cli: Cli) -> Result<(), Failure> {
             print_import_report(cli.output, &report)?;
             return Ok(());
         }
+        Command::Import {
+            source: ImportSource::Markdown { path, dry_run },
+        } => {
+            let options = MarkdownImportOptions {
+                dry_run,
+                actor: cli.actor,
+                session: cli.session,
+            };
+            let report = import_markdown(&mut store, &path, &options)?;
+            print_markdown_import_report(cli.output, &report)?;
+            return Ok(());
+        }
         Command::Export { out_dir } => {
             let report = export_markdown(&store, &out_dir)?;
             print_export_report(cli.output, &report)?;
@@ -340,15 +375,51 @@ fn dispatch(api: &mut Api<'_>, cli: Cli) -> Result<(), Error> {
                 }
             }
         }
-        Command::Show { target, depth } => {
-            let result = api.show(&target, depth)?;
-            match cli.output {
-                OutputFormat::Json => print_json(&result)?,
-                OutputFormat::Human => match result {
-                    ShowResult::Page(page) => println!("{}", page.format_outline()),
-                    ShowResult::Block(block) => println!("{}", block.format_outline()),
-                },
+        Command::Show {
+            target,
+            depth,
+            document,
+        } => {
+            if document {
+                let doc = api.read_document_text(&target)?;
+                match cli.output {
+                    OutputFormat::Json => print_json(&doc)?,
+                    OutputFormat::Human => {
+                        println!("# {} (page {})", doc.title, doc.short_id);
+                        for property in &doc.properties {
+                            println!("{}:: {}", property.key, property.value);
+                        }
+                        if !doc.text.is_empty() {
+                            println!();
+                            println!("{}", doc.text);
+                        }
+                    }
+                }
+            } else {
+                let result = api.show(&target, depth)?;
+                match cli.output {
+                    OutputFormat::Json => print_json(&result)?,
+                    OutputFormat::Human => match result {
+                        ShowResult::Page(page) => println!("{}", page.format_outline()),
+                        ShowResult::Block(block) => println!("{}", block.format_outline()),
+                    },
+                }
             }
+        }
+        Command::Convert {
+            target,
+            mode,
+            dry_run,
+        } => {
+            let document_mode = matches!(mode, PageMode::Document);
+            let summary = if document_mode {
+                "convert to document"
+            } else {
+                "convert to outline"
+            };
+            let outcome =
+                api.set_page_document_mode(&target, document_mode, &make_meta(summary), dry_run)?;
+            print_write_outcome(cli.output, &outcome)?;
         }
         Command::Backlinks { target } => {
             let result = api.backlinks(&target)?;
@@ -600,6 +671,44 @@ fn print_import_report(format: OutputFormat, report: &ImportReport) -> Result<()
                     println!("    {}: {}", item.kind, item.count);
                     for sample in item.samples.iter().take(3) {
                         println!("      - {sample}");
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn print_markdown_import_report(
+    format: OutputFormat,
+    report: &MarkdownImportReport,
+) -> Result<(), Failure> {
+    match format {
+        OutputFormat::Json => {
+            print_json(report)?;
+        }
+        OutputFormat::Human => {
+            let mode = if report.dry_run { "Dry run" } else { "Import" };
+            println!("{mode} complete (Markdown):");
+            println!("  Files scanned: {}", report.files_scanned);
+            println!(
+                "  Pages: {} imported ({} already present)",
+                report.pages_imported, report.pages_already_present
+            );
+            println!("  Blocks: {} imported", report.blocks_imported);
+            println!(
+                "  Skipped files: {}, txns written: {}",
+                report.skipped_files, report.txns_written
+            );
+            for (label, lines) in [
+                ("Title collisions", &report.title_collisions),
+                ("Frontmatter warnings", &report.frontmatter_warnings),
+                ("Rewritten links", &report.rewritten_links),
+            ] {
+                if !lines.is_empty() {
+                    println!("  {label}:");
+                    for line in lines {
+                        println!("    {line}");
                     }
                 }
             }

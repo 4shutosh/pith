@@ -162,9 +162,7 @@ final class TaskTagsTests: XCTestCase {
     }
 
     func testTheTaskMarkStyleDefaultsToArcAndIsRemembered() throws {
-        let suite = "pith.test.taskmark.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try TestDefaults.make(self)
         XCTAssertEqual(AppSettings(defaults: defaults).taskMarkStyle, .arc)
         AppSettings(defaults: defaults).taskMarkStyle = .gauge
         XCTAssertEqual(AppSettings(defaults: defaults).taskMarkStyle, .gauge)

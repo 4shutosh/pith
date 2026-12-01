@@ -1,0 +1,37 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+html, body { margin: 0; padding: 0; background: transparent; }
+#diagram { display: inline-block; padding: 12px; }
+</style>
+<script src="mermaid.min.js"></script>
+<script>
+let counter = 0;
+async function renderDiagram(source, dark, background, font) {
+  mermaid.initialize({
+    startOnLoad: false,
+    securityLevel: "strict",
+    theme: dark ? "dark" : "neutral",
+    fontFamily: font + ", -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif",
+    themeVariables: { background: background }
+  });
+  const host = document.getElementById("diagram");
+  host.innerHTML = "";
+  document.body.style.background = background;
+  try {
+    counter += 1;
+    const { svg } = await mermaid.render("pith-diagram-" + counter, source);
+    host.innerHTML = svg;
+    const rect = host.getBoundingClientRect();
+    return { ok: true, width: Math.ceil(rect.width), height: Math.ceil(rect.height) };
+  } catch (error) {
+    document.querySelectorAll("[id^='dpith-diagram-']").forEach((node) => node.remove());
+    return { ok: false, message: String((error && error.message) || error) };
+  }
+}
+</script>
+</head>
+<body><div id="diagram"></div></body>
+</html>

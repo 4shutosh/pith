@@ -1051,7 +1051,7 @@ impl Store {
         Ok(())
     }
 
-    fn pin_links(&self, text: &str, blocks: &[Id]) -> Result<String> {
+    pub(crate) fn pin_links(&self, text: &str, blocks: &[Id]) -> Result<String> {
         let known = known_links(self.conn(), blocks)?;
         Ok(parser::pin_known_titles(text, |title| {
             known.get(&title.to_lowercase()).copied()
@@ -1092,7 +1092,7 @@ pub fn parse_paste(text: &str) -> Vec<MarkdownNode> {
     let has_bullets = text
         .lines()
         .find(|l| !l.trim().is_empty())
-        .is_some_and(|l| l.trim_start().starts_with("- ") || l.trim_start().starts_with("* "));
+        .is_some_and(|l| parser::bullet_content(l.trim_start()).is_some());
     if has_bullets {
         return parse_markdown_tree(text).unwrap_or_default();
     }
