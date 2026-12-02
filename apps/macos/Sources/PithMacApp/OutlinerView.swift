@@ -401,7 +401,7 @@ private struct OutlineRow: View, Equatable {
     static let textGap = OutlineMetrics.textGap
     static let gutter: CGFloat = disclosureWidth + markerWidth + textGap
     private static let guideX: CGFloat = 22.5
-    private static let rowPadding: CGFloat = 4
+    private static let rowPadding: CGFloat = 2
 
     private var effectiveIndent: CGFloat {
         compactIndent ? Self.compactIndentStep : Self.indent

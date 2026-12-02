@@ -38,7 +38,7 @@ A new value goes into one of these first, then gets used. Never write a raw numb
 - Layout spacing uses the 4 pt grid: 4, 8, 12, 16, 24, 28, 40, 44, 58, 64. The old 6 pt steps (subtitle gap, label bottom) are allowed but don't add new ones.
 - Optical sizes inside a component (icon 15, disclosure 14, bullet column 18, icon gap 9, row spacing 1) are fine as long as the edges they produce line up with neighbours.
 - Use a stack's `spacing` rather than one-off padding on siblings.
-- Repeated rows of one kind share one height: sidebar rows 28, list rows 38, block lines 24 with 4 above and below.
+- Repeated rows of one kind share one height: sidebar rows 28, list rows 38, block lines 24 with 2 above and below.
 
 ## Type
 
