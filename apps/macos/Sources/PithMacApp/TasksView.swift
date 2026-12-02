@@ -25,13 +25,13 @@ struct TaskProgressBar: View {
                         .frame(width: segment(counts.done, of: total, in: proxy.size.width, gap: gap))
                 }
                 if counts.doing > 0 {
-                    Capsule().fill(Theme.inProgress)
+                    Capsule().fill(Theme.inProgress.opacity(0.5))
                         .frame(width: segment(counts.doing, of: total, in: proxy.size.width, gap: gap))
                 }
                 Capsule().fill(Theme.guide)
             }
         }
-        .frame(height: 6)
+        .frame(height: 3)
         .animation(Motion.morph, value: counts)
         .accessibilityLabel("\(counts.done) done, \(counts.doing) in progress")
     }
@@ -45,6 +45,7 @@ struct TaskProgressBar: View {
 struct TaskListRow: View, Equatable {
     let item: FfiTaskItem
     let tagTitles: [String]
+    var scopeTagId: String? = nil
     let style: TaskMarkStyle
     let showLinkBrackets: Bool
     let dateFormat: JournalDateFormat
@@ -63,7 +64,7 @@ struct TaskListRow: View, Equatable {
     @State private var isHovered = false
 
     static func == (lhs: TaskListRow, rhs: TaskListRow) -> Bool {
-        lhs.item == rhs.item && lhs.tagTitles == rhs.tagTitles && lhs.style == rhs.style
+        lhs.item == rhs.item && lhs.tagTitles == rhs.tagTitles && lhs.scopeTagId == rhs.scopeTagId && lhs.style == rhs.style
             && lhs.showLinkBrackets == rhs.showLinkBrackets && lhs.metaInline == rhs.metaInline
             && lhs.metaMaxWidth == rhs.metaMaxWidth && lhs.dateFormat == rhs.dateFormat
             && lhs.isHighlighted == rhs.isHighlighted && lhs.keyboardActive == rhs.keyboardActive
@@ -74,8 +75,15 @@ struct TaskListRow: View, Equatable {
         TaskStatus(item.state)
     }
 
-    private var text: String {
-        BlockPresentation.runs(item.row.display, showLinkBrackets: showLinkBrackets).runs.map(\.display).joined()
+    private var text: AttributedString {
+        let closed = status.isClosed
+        return BlockPresentation.runs(item.row.display, showLinkBrackets: showLinkBrackets).runs.reduce(into: AttributedString()) { text, run in
+            var piece = AttributedString(run.display)
+            if case let .tag(pageId, _) = run.style, !closed {
+                piece.foregroundColor = pageId != nil && pageId == scopeTagId ? Theme.textTertiary : Theme.tag
+            }
+            text += piece
+        }
     }
 
     private var crumb: String {

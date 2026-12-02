@@ -9,7 +9,8 @@ enum TaskWorkspaceMetrics {
     static let outlineIndent: CGFloat = 24
     static let rowBleed: CGFloat = 8
     static let scrollBottom: CGFloat = 40
-    static let groupGap: CGFloat = 16
+    static let groupGap: CGFloat = 24
+    static let progressMeterWidth: CGFloat = 56
 }
 
 struct TaskWorkspaceView: View {
@@ -73,22 +74,30 @@ struct TaskWorkspaceView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let tag {
-                tagBreadcrumb(tag)
-                    .padding(.bottom, 4)
-                ScreenHeader(title: title) {
-                    Text(subtitle)
-                } trailing: {
-                    SecondaryButton(title: "Open page") {
+                HStack(alignment: .center) {
+                    tagBreadcrumb
+                    Spacer(minLength: 12)
+                    QuietButton(title: "Open page") {
                         controller.selectPage(tag.page.id)
                     }
+                    .padding(.trailing, -10)
                 }
-                TaskProgressBar(counts: tag.counts)
-                    .padding(.top, 16)
+                .frame(height: 20)
+                .padding(.bottom, 6)
+                ScreenHeader(title: title) {
+                    HStack(alignment: .center, spacing: 10) {
+                        Text(subtitle)
+                        TaskProgressBar(counts: tag.counts)
+                            .frame(width: TaskWorkspaceMetrics.progressMeterWidth)
+                    }
+                } trailing: {
+                    EmptyView()
+                }
             } else {
                 ScreenTitle(title: title)
             }
             toolbar
-                .padding(.top, 20)
+                .padding(.top, 24)
             HStack(alignment: .top, spacing: TaskWorkspaceLayout.gap) {
                 if layout.showsPagesRail {
                     pagesColumn
@@ -97,7 +106,7 @@ struct TaskWorkspaceView: View {
                 content
                     .frame(width: layout.mainWidth, alignment: .topLeading)
             }
-            .padding(.top, 16)
+            .padding(.top, 20)
         }
         .frame(width: contentWidth, alignment: .topLeading)
         .padding(.leading, contentLeading)
@@ -111,26 +120,17 @@ struct TaskWorkspaceView: View {
         }
     }
 
-    private func tagBreadcrumb(_ tag: FfiTrackedTag) -> some View {
-        HStack(spacing: 6) {
-            Button {
-                controller.showTasks(.open)
-            } label: {
-                Text("← Tasks")
-                    .font(Typography.ui(TypeScale.meta))
-                    .foregroundColor(Theme.textTertiary)
-            }
-            .buttonStyle(.plain)
-            .cursor(.pointingHand)
-            .help("Back to all tasks")
-            Text("›")
+    private var tagBreadcrumb: some View {
+        Button {
+            controller.showTasks(.open)
+        } label: {
+            Text("← Tasks")
                 .font(Typography.ui(TypeScale.meta))
-                .foregroundColor(Theme.bullet)
-            Text("#" + tag.page.title)
-                .font(Typography.ui(TypeScale.meta))
-                .foregroundColor(Theme.textSecondary)
-                .lineLimit(1)
+                .foregroundColor(Theme.textTertiary)
         }
+        .buttonStyle(.plain)
+        .cursor(.pointingHand)
+        .help("Back to all tasks")
     }
 
     private func scrolling<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
@@ -454,6 +454,7 @@ struct TaskWorkspaceView: View {
             TaskListRow(
                 item: item,
                 tagTitles: sideTags(item),
+                scopeTagId: scope?.tagId,
                 style: settings.taskMarkStyle,
                 showLinkBrackets: settings.showLinkBrackets,
                 dateFormat: settings.dateFormat,

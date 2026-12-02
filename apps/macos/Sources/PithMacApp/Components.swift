@@ -58,6 +58,29 @@ struct SecondaryButton: View {
     }
 }
 
+struct QuietButton: View {
+    let title: String
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(Typography.ui(TypeScale.meta, .medium))
+                .foregroundColor(isHovered ? Theme.textPrimary : Theme.textSecondary)
+                .padding(.horizontal, 10)
+                .frame(height: 28)
+                .background(RoundedRectangle(cornerRadius: 6).fill(isHovered ? Theme.hover : Color.clear))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .cursor(.pointingHand)
+        .animation(Motion.hover, value: isHovered)
+        .onHover { isHovered = $0 }
+    }
+}
+
 struct SegmentedGroup<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
