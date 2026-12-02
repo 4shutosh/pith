@@ -17,3 +17,6 @@
 /apps/macos/PithCore/Generated/
 /apps/macos/PithCore/PithFFI.xcframework/
 /apps/macos/PithCore/Sources/PithCore/pith_ffi.swift
+
+# Packaged macOS app / DMG outputs
+/dist/

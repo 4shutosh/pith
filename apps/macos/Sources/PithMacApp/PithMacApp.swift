@@ -144,12 +144,17 @@ struct ContentView: View {
                             contentWidth: directory.width
                         )
                     } else if controller.listScreen?.taskScope != nil {
-                        TasksView(
+                        let directory = EditorLayout.compute(
+                            windowWidth: proxy.size.width,
+                            sidebarOpen: docked,
+                            maximumWidth: EditorLayout.boardWidth
+                        )
+                        TaskWorkspaceView(
                             controller: controller,
                             tasks: controller.tasks,
                             tags: controller.tags,
-                            contentLeading: layout.leading,
-                            contentWidth: layout.width
+                            contentLeading: directory.leading,
+                            contentWidth: directory.width
                         )
                     } else if controller.listScreen == .settings {
                         let directory = EditorLayout.compute(
@@ -310,7 +315,10 @@ struct ContentView: View {
                 keyRouter.startMonitoring()
             }
         }
-        .onDisappear { keyRouter.stopMonitoring() }
+        .onDisappear {
+            controller.flushDraft()
+            keyRouter.stopMonitoring()
+        }
         .onChange(of: showSearch) { open in
             if open {
                 focusBeforePalette = controller.focusedBlockId
@@ -399,6 +407,8 @@ struct ContentView: View {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    var reopenMainWindow: (() -> Void)?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         if #available(macOS 14.0, *) {
@@ -406,6 +416,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             NSApp.activate(ignoringOtherApps: true)
         }
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag {
+            reopenMainWindow?()
+        }
+        return true
     }
 }
 
@@ -490,6 +511,7 @@ struct StartupErrorView: View {
 @main
 struct PithMacApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @Environment(\.openWindow) private var openWindow
     @StateObject private var bootstrap = AppBootstrap()
     @ObservedObject private var shortcuts = ShortcutStore.shared
     @State private var showSearch = false
@@ -521,7 +543,10 @@ struct PithMacApp: App {
             }
                 .frame(minWidth: EditorLayout.minimumWindowWidth, minHeight: EditorLayout.minimumWindowHeight)
                 .preferredColorScheme(themeMode.colorScheme)
-                .onAppear { NSApp.appearance = themeMode.appearance }
+                .onAppear {
+                    appDelegate.reopenMainWindow = { openWindow(id: "main") }
+                    NSApp.appearance = themeMode.appearance
+                }
                 .onChange(of: themeMode) { NSApp.appearance = $0.appearance }
         }
         .windowStyle(.hiddenTitleBar)

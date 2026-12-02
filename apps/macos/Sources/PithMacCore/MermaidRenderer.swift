@@ -169,7 +169,7 @@ public final class MermaidRenderer: NSObject, WKNavigationDelegate {
         if let webView, isWebViewLoaded {
             return webView
         }
-        guard let page = Bundle.module.url(forResource: "renderer", withExtension: "html", subdirectory: "Mermaid") else {
+        guard let page = ResourceBundle.current.url(forResource: "renderer", withExtension: "html", subdirectory: "Mermaid") else {
             throw CocoaError(.fileNoSuchFile)
         }
         let view = WKWebView(frame: NSRect(x: 0, y: 0, width: Self.maximumWidth, height: Self.maximumHeight))

@@ -290,7 +290,7 @@ public enum Typography {
 
     @discardableResult
     public static func registerBundledFonts() -> [String] {
-        let urls = Bundle.module.urls(forResourcesWithExtension: "ttf", subdirectory: "Fonts") ?? []
+        let urls = ResourceBundle.current.urls(forResourcesWithExtension: "ttf", subdirectory: "Fonts") ?? []
         var failed: [String] = []
         for url in urls {
             var error: Unmanaged<CFError>?

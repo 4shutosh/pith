@@ -67,6 +67,15 @@ cd apps/macos && PITH_DB=/tmp/pith-play.db swift run PithMacApp
 
 Re-run the script after any Rust change.
 
+To build and install a standalone `Pith.app` bundle (with icon and embedded resources):
+
+```sh
+./scripts/build-macos-app.sh --install           # builds dist/Pith.app and installs to /Applications/Pith.app
+./scripts/build-macos-app.sh --dmg               # also creates dist/Pith-<version>.dmg
+```
+
+Pass `--skip-rust` to reuse the existing XCFramework, or `--regenerate-icon` to rebuild `apps/macos/Resources/AppIcon.icns` from `scripts/generate-icon.swift`.
+
 ## Check your work
 
 ```sh
