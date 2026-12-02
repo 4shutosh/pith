@@ -650,7 +650,7 @@ private struct OutlineRow: View, Equatable {
                         .fill(Theme.bullet.opacity(row.hasChildren && row.collapsed ? 0.35 : (isHovered ? 0.18 : 0)))
                         .frame(width: 14, height: 14)
                         .scaleEffect(reduceMotion || (row.hasChildren && row.collapsed) || isHovered ? 1 : 0.4)
-                    BulletMark(shape: BulletShape(level: Int(row.depth)), color: isHovered ? Theme.textSecondary : Theme.bullet)
+                    BulletMark(shape: .disc, color: isHovered ? Theme.textSecondary : Theme.bullet)
                 }
                 .animation(Motion.morph, value: row.collapsed)
                 .animation(Motion.hover, value: isHovered)
