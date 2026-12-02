@@ -13,7 +13,7 @@ struct CompletionList: View {
                 } label: {
                     HStack(spacing: 8) {
                         marker(for: item, selected: index == state.selected)
-                            .frame(width: 14)
+                            .frame(width: state.context.kind == .emoji ? 18 : 14)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(item.label)
                                 .font(Typography.ui(TypeScale.ui, item.isNew ? .regular : .medium))
@@ -66,6 +66,9 @@ struct CompletionList: View {
                 Text("/")
                     .font(Typography.ui(TypeScale.meta, .medium))
                     .foregroundColor(color)
+            case .emoji:
+                Text(item.value)
+                    .font(Typography.ui(TypeScale.listRow))
             }
         }
     }

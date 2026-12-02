@@ -4,6 +4,7 @@ pub mod derive;
 pub mod display;
 pub mod document;
 pub mod editor;
+pub mod emoji;
 pub mod error;
 pub mod id;
 pub mod journal;

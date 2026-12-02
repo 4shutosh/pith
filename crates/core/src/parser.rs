@@ -1117,6 +1117,7 @@ pub enum CompletionKind {
     Tag,
     Block,
     Slash,
+    Emoji,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1135,6 +1136,7 @@ pub fn completion_context(text: &str, caret: usize) -> Option<CompletionContext>
         .or_else(|| bracket_context(&chars, before, caret, '(', ')'))
         .or_else(|| tag_context(before, caret))
         .or_else(|| slash_context(before, caret))
+        .or_else(|| emoji_context(before, caret))
 }
 
 fn bracket_context(
@@ -1202,6 +1204,57 @@ fn slash_context(before: &[char], caret: usize) -> Option<CompletionContext> {
         start: slash,
         end: caret,
     })
+}
+
+const MIN_EMOJI_QUERY: usize = 2;
+
+const EMOJI_OPENERS: &[char] = &['(', '[', '{', '"', '\'', '“', '‘', '«', '「', '（'];
+
+fn is_emoji_boundary(chars: &[char], colon: usize) -> bool {
+    colon == 0 || chars[colon - 1].is_whitespace() || EMOJI_OPENERS.contains(&chars[colon - 1])
+}
+
+fn emoji_context(before: &[char], caret: usize) -> Option<CompletionContext> {
+    let colon = before
+        .iter()
+        .rposition(|&c| !crate::emoji::is_shortcode_char(c))?;
+    if before[colon] != ':' {
+        return None;
+    }
+    if caret - colon - 1 < MIN_EMOJI_QUERY {
+        return None;
+    }
+    if !is_emoji_boundary(before, colon) {
+        return None;
+    }
+    Some(CompletionContext {
+        kind: CompletionKind::Emoji,
+        query: before[colon + 1..].iter().collect(),
+        start: colon,
+        end: caret,
+    })
+}
+
+pub fn expand_emoji_shortcode(text: &str, caret: usize) -> Option<(String, usize)> {
+    let chars: Vec<char> = text.chars().collect();
+    if caret < 3 || caret > chars.len() || chars[caret - 1] != ':' {
+        return None;
+    }
+    let open = chars[..caret - 1]
+        .iter()
+        .rposition(|&c| !crate::emoji::is_shortcode_char(c))?;
+    if chars[open] != ':' || open + 1 >= caret - 1 {
+        return None;
+    }
+    if !is_emoji_boundary(&chars, open) {
+        return None;
+    }
+    let shortcode: String = chars[open + 1..caret - 1].iter().collect();
+    let entry = crate::emoji::lookup(&shortcode)?;
+    let mut out: String = chars[..open].iter().collect();
+    out.push_str(entry.glyph);
+    out.extend(&chars[caret..]);
+    Some((out, open + entry.glyph.chars().count()))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1323,7 +1376,7 @@ pub fn completion_insertion(kind: CompletionKind, value: &str) -> String {
         CompletionKind::Page => page_link_source(value),
         CompletionKind::Tag => tag_source(value),
         CompletionKind::Block => format!("(({value}))"),
-        CompletionKind::Slash => value.to_string(),
+        CompletionKind::Slash | CompletionKind::Emoji => value.to_string(),
     }
 }
 

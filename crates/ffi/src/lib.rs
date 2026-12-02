@@ -2751,6 +2751,7 @@ pub enum FfiCompletionKind {
     Tag,
     Block,
     Slash,
+    Emoji,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -2775,6 +2776,7 @@ impl From<CompletionContext> for FfiCompletionContext {
                 CompletionKind::Tag => FfiCompletionKind::Tag,
                 CompletionKind::Block => FfiCompletionKind::Block,
                 CompletionKind::Slash => FfiCompletionKind::Slash,
+                CompletionKind::Emoji => FfiCompletionKind::Emoji,
             },
             query: c.query,
             start: c.start as u32,
@@ -2791,6 +2793,7 @@ impl From<FfiCompletionContext> for CompletionContext {
                 FfiCompletionKind::Tag => CompletionKind::Tag,
                 FfiCompletionKind::Block => CompletionKind::Block,
                 FfiCompletionKind::Slash => CompletionKind::Slash,
+                FfiCompletionKind::Emoji => CompletionKind::Emoji,
             },
             query: c.query,
             start: c.start as usize,
@@ -2816,6 +2819,32 @@ pub fn apply_completion(text: String, context: FfiCompletionContext, value: Stri
 #[uniffi::export]
 pub fn command_score(title: String, keywords: String, query: String) -> Option<u32> {
     pith_core::ranking::command_score(&title, &keywords, &query)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiEmoji {
+    pub shortcode: String,
+    pub glyph: String,
+}
+
+#[uniffi::export]
+pub fn suggest_emojis(query: String, limit: u32) -> Vec<FfiEmoji> {
+    pith_core::emoji::suggest(&query, limit as usize)
+        .into_iter()
+        .map(|entry| FfiEmoji {
+            shortcode: entry.shortcode.to_string(),
+            glyph: entry.glyph.to_string(),
+        })
+        .collect()
+}
+
+#[uniffi::export]
+pub fn expand_emoji_shortcode(text: String, caret: u32) -> Option<FfiTextEdit> {
+    let (text, caret) = parser::expand_emoji_shortcode(&text, caret as usize)?;
+    Some(FfiTextEdit {
+        text,
+        caret: caret as u32,
+    })
 }
 
 #[uniffi::export]

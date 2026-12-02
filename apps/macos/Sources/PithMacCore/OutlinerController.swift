@@ -2249,6 +2249,8 @@ public final class OutlinerController: ObservableObject {
             return
         case .slash:
             items = slashCommands(matching: context.query)
+        case .emoji:
+            items = emojiCompletionItems(query: context.query)
         }
         completion = items.isEmpty ? nil : CompletionState(context: context, items: items, selected: 0)
     }
@@ -2310,6 +2312,12 @@ public final class OutlinerController: ObservableObject {
             items.append(CompletionItem(label: trimmed, detail: "New tag", value: trimmed, isNew: true))
         }
         return items
+    }
+
+    public func emojiCompletionItems(query: String) -> [CompletionItem] {
+        PithCore.suggestEmojis(query: query, limit: 8).map {
+            CompletionItem(label: ":\($0.shortcode):", detail: nil, value: $0.glyph, isNew: false)
+        }
     }
 
     private func slashCommands(matching query: String) -> [CompletionItem] {

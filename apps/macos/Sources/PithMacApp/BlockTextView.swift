@@ -383,6 +383,7 @@ struct BlockTextView: NSViewRepresentable {
         var lastAccent: AccentPalette = Theme.currentAccent
         private var popover: NSPopover?
         private var pendingPairCheck = false
+        private var pendingEmojiCheck = false
 
         func updatePopover(textView: PithTextView) {
             guard let state = parent.completion else {
@@ -412,6 +413,7 @@ struct BlockTextView: NSViewRepresentable {
 
         func textView(_ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString: String?) -> Bool {
             pendingPairCheck = replacementString == "[" || replacementString == "("
+            pendingEmojiCheck = replacementString == ":"
             return true
         }
 
@@ -450,6 +452,16 @@ struct BlockTextView: NSViewRepresentable {
                 if let paired = autoPair(text: textView.string, caret: UInt32(caret)) {
                     textView.textStorage?.setAttributedString(NSAttributedString(string: paired, attributes: BlockStyle.editingAttributes))
                     textView.setSelectedRange(NSRange(location: location, length: 0))
+                }
+            }
+            if pendingEmojiCheck, !textView.hasMarkedText() {
+                pendingEmojiCheck = false
+                let location = textView.selectedRange().location
+                let caret = TextOffsets.scalar(fromUTF16: location, in: textView.string)
+                if let expanded = expandEmojiShortcode(text: textView.string, caret: UInt32(caret)) {
+                    textView.textStorage?.setAttributedString(NSAttributedString(string: expanded.text, attributes: BlockStyle.editingAttributes))
+                    let newLocation = TextOffsets.utf16(fromScalar: Int(expanded.caret), in: expanded.text)
+                    textView.setSelectedRange(NSRange(location: newLocation, length: 0))
                 }
             }
             highlight(textView)

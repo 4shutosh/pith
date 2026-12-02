@@ -126,6 +126,13 @@ final class DocumentTextView: EditorTextView {
         let sel = selectedRange()
         guard sel.length == 0, let line = linesAround(sel) else { return }
         let caret = line.scalar(sel.location)
+        if inserted == ":",
+           let expanded = expandEmojiShortcode(text: line.text, caret: UInt32(caret)),
+           replaceLines(line, with: expanded.text) {
+            let offset = TextOffsets.utf16(fromScalar: Int(expanded.caret), in: expanded.text)
+            setSelectedRange(NSRange(location: line.range.location + offset, length: 0))
+            return
+        }
         guard let paired = autoPair(text: line.text, caret: UInt32(caret)), replaceLines(line, with: paired) else { return }
         let offset = TextOffsets.utf16(fromAscendingScalars: [caret], in: paired)[0]
         setSelectedRange(NSRange(location: line.range.location + offset, length: 0))
@@ -737,6 +744,8 @@ struct DocumentEditorView: NSViewRepresentable {
                 items = controller.pageCompletionItems(query: ctx.query)
             case .tag:
                 items = controller.tagCompletionItems(query: ctx.query)
+            case .emoji:
+                items = controller.emojiCompletionItems(query: ctx.query)
             case .slash, .block:
                 items = []
             }
