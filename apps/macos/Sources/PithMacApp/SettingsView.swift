@@ -20,6 +20,7 @@ struct SettingsView: View {
     @ObservedObject var sync: SyncStateModel
     @ObservedObject var settings: AppSettings
     @ObservedObject var sidebarStore: SidebarStore = .shared
+    let bootstrap: AppBootstrap?
     @Binding var themeMode: ThemeMode
     let todayTitle: String
     let contentLeading: CGFloat
@@ -58,10 +59,22 @@ struct SettingsView: View {
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 24) {
                     header
+                    if let bootstrap {
+                        TreesSettingsCard(
+                            bootstrap: bootstrap,
+                            treeStore: bootstrap.treeStore,
+                            isNarrow: isNarrow
+                        )
+                    }
                     appearanceCard
                     sidebarCard
                     datesCard
                     editorCard
+                    ImportExportSettingsCard(
+                        controller: controller,
+                        transfer: controller.transfer,
+                        isNarrow: isNarrow
+                    )
                     syncCard
                     if !sync.conflicts.isEmpty {
                         conflictsCard
@@ -82,7 +95,7 @@ struct SettingsView: View {
 
     private var header: some View {
         ScreenHeader(title: "Settings") {
-            Text("Appearance, date format, and editor preferences")
+            Text("Trees, appearance, date format, and editor preferences")
         } trailing: {
             if hasNonDefaultSettings {
                 SecondaryButton(title: "Reset defaults") {
@@ -796,5 +809,252 @@ private struct AccentLivePreview: View {
         .background(RoundedRectangle(cornerRadius: 6).fill(Theme.canvas))
         .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.divider, lineWidth: 1))
         .animation(Motion.fast, value: palette)
+    }
+}
+
+private struct TreesSettingsCard: View {
+    @ObservedObject var bootstrap: AppBootstrap
+    @ObservedObject var treeStore: TreeStore
+    let isNarrow: Bool
+    @State private var renamingTreeId: UUID? = nil
+    @State private var renameDraft: String = ""
+    @FocusState private var renameFocused: Bool
+
+    var body: some View {
+        Card(title: "Trees", count: treeStore.trees.count, contentPadding: 16) {
+            VStack(alignment: .leading, spacing: 14) {
+                SettingRow(stacked: isNarrow) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Document databases")
+                            .font(Typography.ui(TypeScale.listRow, .medium))
+                            .foregroundColor(Theme.textPrimary)
+                        Text("Each tree is a separate SQLite database for your pages, journals, and tasks")
+                            .font(Typography.ui(TypeScale.meta))
+                            .foregroundColor(Theme.textTertiary)
+                    }
+                } control: {
+                    HStack(spacing: 8) {
+                        SecondaryButton(title: "New tree…") {
+                            TreeFilePanels.pickNewTree { name, path in
+                                bootstrap.createTree(name: name, path: path)
+                            }
+                        }
+                        SecondaryButton(title: "Open file…") {
+                            TreeFilePanels.pickExistingTree { path in
+                                bootstrap.openExistingTree(path: path)
+                            }
+                        }
+                    }
+                }
+
+                Rectangle().fill(Theme.divider).frame(height: 1)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(treeStore.trees) { tree in
+                        if renamingTreeId == tree.id {
+                            renameRow(tree)
+                        } else {
+                            TreeRow(
+                                tree: tree,
+                                isActive: bootstrap.activeTreeId == tree.id,
+                                canRemove: treeStore.canRemove(tree.id),
+                                onSelect: { bootstrap.switchTree(tree.id) },
+                                onRename: {
+                                    renameDraft = tree.name
+                                    renamingTreeId = tree.id
+                                    renameFocused = true
+                                },
+                                onReveal: {
+                                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: tree.path)])
+                                },
+                                onRemove: {
+                                    bootstrap.removeTree(tree.id)
+                                }
+                            )
+                        }
+                    }
+                }
+
+                if let error = bootstrap.switchError {
+                    Text(error)
+                        .font(Typography.ui(TypeScale.meta))
+                        .foregroundColor(Theme.danger)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    private func renameRow(_ tree: TreeEntry) -> some View {
+        HStack(spacing: 8) {
+            TextField("Tree name", text: $renameDraft)
+                .textFieldStyle(.plain)
+                .font(Typography.ui(TypeScale.ui))
+                .foregroundColor(Theme.textStrong)
+                .focused($renameFocused)
+                .onSubmit { commitRename(tree.id) }
+                .onExitCommand { renamingTreeId = nil }
+                .padding(.horizontal, 10)
+                .frame(height: 30)
+                .background(RoundedRectangle(cornerRadius: 7).fill(Theme.elevated))
+                .overlay(RoundedRectangle(cornerRadius: 7).stroke(Theme.accent.opacity(0.6), lineWidth: 1))
+                .cursor(.iBeam)
+            SecondaryButton(title: "Save") { commitRename(tree.id) }
+            SecondaryButton(title: "Cancel") { renamingTreeId = nil }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func commitRename(_ id: UUID) {
+        treeStore.rename(id, to: renameDraft)
+        renamingTreeId = nil
+    }
+}
+
+private struct TreeRow: View {
+    let tree: TreeEntry
+    let isActive: Bool
+    let canRemove: Bool
+    let onSelect: () -> Void
+    let onRename: () -> Void
+    let onReveal: () -> Void
+    let onRemove: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button {
+            if !isActive {
+                onSelect()
+            }
+        } label: {
+            HStack(spacing: 10) {
+                TreeIcon()
+                    .foregroundColor(isActive ? Theme.accent : (isHovered ? Theme.textPrimary : Theme.textTertiary))
+                    .frame(width: 16, alignment: .center)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(tree.name)
+                        .font(Typography.ui(TypeScale.listRow, isActive ? .semibold : .regular))
+                        .foregroundColor(isActive ? Theme.textStrong : Theme.textPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Text(TreeStore.displayPath(tree.path))
+                        .font(Typography.ui(TypeScale.meta))
+                        .foregroundColor(Theme.textTertiary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer(minLength: 8)
+                if isActive {
+                    Text("Active")
+                        .font(Typography.ui(TypeScale.meta, .medium))
+                        .foregroundColor(Theme.accent)
+                        .fixedSize()
+                } else {
+                    Text("Switch")
+                        .font(Typography.ui(TypeScale.meta))
+                        .foregroundColor(isHovered ? Theme.textStrong : Theme.textTertiary)
+                        .fixedSize()
+                }
+            }
+            .padding(.vertical, 8)
+            .background {
+                if isActive {
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(Theme.selected)
+                        .padding(.horizontal, -8)
+                } else if isHovered {
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(Theme.hover)
+                        .padding(.horizontal, -8)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .cursor(isActive ? .arrow : .pointingHand)
+        .animation(Motion.hover, value: isHovered)
+        .onHover { isHovered = $0 }
+        .contextMenu {
+            if !isActive {
+                Button("Switch to Tree", action: onSelect)
+            }
+            Button("Rename…", action: onRename)
+            Button("Reveal in Finder", action: onReveal)
+            if canRemove {
+                Divider()
+                Button("Remove from List", role: .destructive, action: onRemove)
+            }
+        }
+        .accessibilityLabel("\(tree.name), \(TreeStore.displayPath(tree.path))\(isActive ? ", active" : "")")
+    }
+}
+
+private struct ImportExportSettingsCard: View {
+    let controller: OutlinerController
+    @ObservedObject var transfer: TransferState
+    let isNarrow: Bool
+
+    var body: some View {
+        Card(title: "Import & Export", contentPadding: 16) {
+            VStack(alignment: .leading, spacing: 14) {
+                SettingRow(stacked: isNarrow) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Logseq DB graph")
+                            .font(Typography.ui(TypeScale.listRow, .medium))
+                            .foregroundColor(Theme.textPrimary)
+                        Text("Import pages, journals, blocks, tags, and favorites from a Logseq .sqlite export into the active tree")
+                            .font(Typography.ui(TypeScale.meta))
+                            .foregroundColor(Theme.textTertiary)
+                    }
+                } control: {
+                    SecondaryButton(title: "Import Logseq…") {
+                        TransferFilePanels.pickLogseqExport { path in
+                            controller.startLogseqImport(sourcePath: path)
+                        }
+                    }
+                    .disabled(transfer.isRunning)
+                }
+
+                Rectangle().fill(Theme.divider).frame(height: 1)
+
+                SettingRow(stacked: isNarrow) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Markdown files")
+                            .font(Typography.ui(TypeScale.listRow, .medium))
+                            .foregroundColor(Theme.textPrimary)
+                        Text("Import a Markdown file or folder as document pages")
+                            .font(Typography.ui(TypeScale.meta))
+                            .foregroundColor(Theme.textTertiary)
+                    }
+                } control: {
+                    SecondaryButton(title: "Import Markdown…") {
+                        TransferFilePanels.pickMarkdownSource { path in
+                            controller.startMarkdownImport(sourcePath: path)
+                        }
+                    }
+                    .disabled(transfer.isRunning)
+                }
+
+                Rectangle().fill(Theme.divider).frame(height: 1)
+
+                SettingRow(stacked: isNarrow) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Export as Markdown")
+                            .font(Typography.ui(TypeScale.listRow, .medium))
+                            .foregroundColor(Theme.textPrimary)
+                        Text("Write a one-way Markdown mirror of the active tree to a folder")
+                            .font(Typography.ui(TypeScale.meta))
+                            .foregroundColor(Theme.textTertiary)
+                    }
+                } control: {
+                    SecondaryButton(title: "Export…") {
+                        TransferFilePanels.pickExportDirectory { path in
+                            controller.startMarkdownExport(outDir: path)
+                        }
+                    }
+                    .disabled(transfer.isRunning)
+                }
+            }
+        }
     }
 }

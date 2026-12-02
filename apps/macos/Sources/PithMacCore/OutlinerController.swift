@@ -1030,7 +1030,7 @@ public final class OutlinerController: ObservableObject {
         case .goBack: return canGoBack || zoomedBlockId != nil
         case .goForward: return canGoForward
         case .openPalette, .goToToday, .openJournals, .openAllPages, .openTasks, .searchShortcuts, .openShortcuts,
-             .openSettings, .toggleSidebar, .toggleTheme:
+             .openSettings, .toggleSidebar, .toggleTheme, .newTree, .openTree:
             return true
         case .toggleTrackedTag: return tagActionPage != nil
         case .setDefaultTag: return tagActionPage.map { !$0.defaultTag } ?? false
@@ -1091,7 +1091,7 @@ public final class OutlinerController: ObservableObject {
         case .expandSelection: expandSelection()
         case .openPalette, .searchShortcuts, .toggleSidebar, .toggleTheme, .cycleTask, .bold, .italic, .strikethrough,
              .highlight, .moveBlockUp, .moveBlockDown, .toggleBlockCollapse, .copyBlockMarkdown,
-             .importLogseqGraph, .importMarkdown, .exportMarkdown:
+             .importLogseqGraph, .importMarkdown, .exportMarkdown, .newTree, .openTree:
             break
         }
     }

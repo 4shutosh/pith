@@ -21,7 +21,7 @@ final class CommandTests: XCTestCase {
         let controller = try OutlinerController(graph: try PithGraph.openInMemory())
         XCTAssertEqual(
             titles(controller),
-            ["Go to Today and Write", "Go to Journals", "Go to All Pages", "Go to Tasks", "Search Keyboard Shortcuts", "Keyboard Shortcuts Settings", "Previous Journal Day", "Next Journal Day", "New Page", "Focus Editor", "Track a Tag…", "Import Logseq Graph…", "Import Markdown…", "Export as Markdown…", "Toggle Sidebar", "Toggle Light / Dark", "Settings"]
+            ["Go to Today and Write", "Go to Journals", "Go to All Pages", "Go to Tasks", "Search Keyboard Shortcuts", "Keyboard Shortcuts Settings", "Previous Journal Day", "Next Journal Day", "New Page", "Focus Editor", "Track a Tag…", "Import Logseq Graph…", "Import Markdown…", "Export as Markdown…", "Toggle Sidebar", "Toggle Light / Dark", "Settings", "New Tree…", "Open Tree…"]
         )
     }
 
@@ -33,7 +33,7 @@ final class CommandTests: XCTestCase {
 
         XCTAssertEqual(
             titles(controller),
-            ["Go to Today and Write", "Go to Journals", "Go to All Pages", "Go to Tasks", "Search Keyboard Shortcuts", "Keyboard Shortcuts Settings", "Navigate Back", "New Page", "Focus Editor", "Find in Page", "Expand All Blocks", "Collapse All Blocks", "Add to Favorites", "Rename Page", "Delete Page…", "Track as Tag", "Set as Default Tag", "Track a Tag…", "Import Logseq Graph…", "Import Markdown…", "Export as Markdown…", "Convert to Document", "Toggle Sidebar", "Toggle Light / Dark", "Settings"]
+            ["Go to Today and Write", "Go to Journals", "Go to All Pages", "Go to Tasks", "Search Keyboard Shortcuts", "Keyboard Shortcuts Settings", "Navigate Back", "New Page", "Focus Editor", "Find in Page", "Expand All Blocks", "Collapse All Blocks", "Add to Favorites", "Rename Page", "Delete Page…", "Track as Tag", "Set as Default Tag", "Track a Tag…", "Import Logseq Graph…", "Import Markdown…", "Export as Markdown…", "Convert to Document", "Toggle Sidebar", "Toggle Light / Dark", "Settings", "New Tree…", "Open Tree…"]
         )
         XCTAssertEqual(controller.paletteItems.first(where: { $0.action == .toggleFavorite })?.shortcut, "⌘D")
 

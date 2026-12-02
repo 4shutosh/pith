@@ -8,6 +8,7 @@ struct ContentView: View {
     @ObservedObject var controller: OutlinerController
     @ObservedObject var shortcuts: ShortcutStore
     @ObservedObject var settings: AppSettings = .shared
+    let bootstrap: AppBootstrap?
     @Binding var showSearch: Bool
     @Binding var showSidebar: Bool
     @Binding var sidebarCompact: Bool
@@ -25,6 +26,7 @@ struct ContentView: View {
     init(
         controller: OutlinerController,
         shortcuts: ShortcutStore,
+        bootstrap: AppBootstrap? = nil,
         showSearch: Binding<Bool>,
         showSidebar: Binding<Bool>,
         sidebarCompact: Binding<Bool>,
@@ -35,6 +37,7 @@ struct ContentView: View {
     ) {
         self.controller = controller
         self.shortcuts = shortcuts
+        self.bootstrap = bootstrap
         self._showSearch = showSearch
         self._showSidebar = showSidebar
         self._sidebarCompact = sidebarCompact
@@ -166,6 +169,7 @@ struct ContentView: View {
                             controller: controller,
                             sync: controller.sync,
                             settings: settings,
+                            bootstrap: bootstrap,
                             themeMode: $themeMode,
                             todayTitle: controller.todayTitle,
                             contentLeading: directory.leading,
@@ -375,6 +379,7 @@ struct ContentView: View {
     private var performer: ActionPerformer {
         ActionPerformer(
             controller: controller,
+            bootstrap: bootstrap,
             showSidebar: $showSidebar,
             sidebarCompact: $sidebarCompact,
             sidebarPeek: $sidebarPeek,
@@ -433,50 +438,173 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @MainActor
 final class AppBootstrap: ObservableObject {
     @Published var controller: OutlinerController?
+    @Published var controllerId: UUID = UUID()
     @Published var startupError: String?
-    let dbPath: String
+    @Published var switchError: String?
+    let treeStore: TreeStore
+    private var envOverridePath: String?
+    private let autoStartSync: Bool
+    private let credentialStoreFactory: () -> SyncCredentialStore
 
-    init() {
+    var dbPath: String {
+        envOverridePath ?? treeStore.activeTree.path
+    }
+
+    var activeTreeName: String {
+        if let override = envOverridePath {
+            return treeStore.tree(forPath: override)?.name ?? TreeStore.defaultName(forPath: override)
+        }
+        return treeStore.activeTree.name
+    }
+
+    var activeTreeId: UUID? {
+        if let override = envOverridePath {
+            return treeStore.tree(forPath: override)?.id
+        }
+        return treeStore.activeTree.id
+    }
+
+    init(
+        treeStore: TreeStore? = nil,
+        envOverridePath: String? = ProcessInfo.processInfo.environment["PITH_DB"],
+        isSnapshot: Bool? = nil
+    ) {
         Typography.registerBundledFonts()
-        self.dbPath = ProcessInfo.processInfo.environment["PITH_DB"]
-            ?? (NSHomeDirectory() + "/.pith/pith.db")
+        self.treeStore = treeStore ?? .shared
+        if let raw = envOverridePath?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            self.envOverridePath = TreeStore.normalizePath(raw)
+        } else {
+            self.envOverridePath = nil
+        }
+        let snapshot = isSnapshot ?? (DesignSnapshot.outputDirectory != nil)
+        self.autoStartSync = !snapshot
+        self.credentialStoreFactory = {
+            snapshot ? InMemoryCredentialStore() as SyncCredentialStore : KeychainCredentialStore()
+        }
         openGraph()
     }
 
     func openGraph() {
-        let dir = (dbPath as NSString).deletingLastPathComponent
-        try? FileManager.default.createDirectory(
+        let path = dbPath
+        do {
+            let next = try buildController(at: path)
+            replaceController(with: next)
+            self.startupError = nil
+            self.switchError = nil
+        } catch {
+            if controller == nil {
+                self.startupError = error.localizedDescription
+            } else {
+                self.switchError = error.localizedDescription
+            }
+        }
+    }
+
+    @discardableResult
+    func switchTree(_ id: UUID) -> Bool {
+        guard let target = treeStore.trees.first(where: { $0.id == id }) else { return false }
+        if controller != nil && dbPath == target.path {
+            envOverridePath = nil
+            treeStore.select(id)
+            switchError = nil
+            return true
+        }
+        controller?.flushDraft()
+        do {
+            let next = try buildController(at: target.path)
+            replaceController(with: next)
+            envOverridePath = nil
+            treeStore.select(id)
+            startupError = nil
+            switchError = nil
+            return true
+        } catch {
+            if controller == nil {
+                startupError = error.localizedDescription
+            } else {
+                switchError = error.localizedDescription
+            }
+            return false
+        }
+    }
+
+    @discardableResult
+    func createTree(name: String? = nil, path: String) -> Bool {
+        let normalized = TreeStore.normalizePath(path)
+        if let existing = treeStore.tree(forPath: normalized) {
+            return switchTree(existing.id)
+        }
+        controller?.flushDraft()
+        do {
+            let next = try buildController(at: normalized)
+            replaceController(with: next)
+            envOverridePath = nil
+            treeStore.add(name: name, path: normalized, activate: true)
+            startupError = nil
+            switchError = nil
+            return true
+        } catch {
+            if controller == nil {
+                startupError = error.localizedDescription
+            } else {
+                switchError = error.localizedDescription
+            }
+            return false
+        }
+    }
+
+    @discardableResult
+    func openExistingTree(path: String) -> Bool {
+        createTree(name: nil, path: path)
+    }
+
+    @discardableResult
+    func removeTree(_ id: UUID) -> Bool {
+        guard treeStore.canRemove(id) else { return false }
+        if activeTreeId == id {
+            guard let fallback = treeStore.trees.first(where: { $0.id != id }) else { return false }
+            guard switchTree(fallback.id) else { return false }
+        }
+        return treeStore.remove(id) != nil
+    }
+
+    private func buildController(at path: String) throws -> OutlinerController {
+        let dir = (path as NSString).deletingLastPathComponent
+        try FileManager.default.createDirectory(
             atPath: dir,
             withIntermediateDirectories: true
         )
-        do {
-            let graph = try PithGraph.open(path: dbPath)
-            let isSnapshot = DesignSnapshot.outputDirectory != nil
-            self.controller = try OutlinerController(
-                graph: graph,
-                shortcuts: ShortcutStore.shared,
-                worker: try GraphWorker(path: dbPath),
-                background: try GraphWorker(path: dbPath, qos: .utility),
-                dbPath: dbPath,
-                credentialStore: isSnapshot ? InMemoryCredentialStore() : KeychainCredentialStore(),
-                autoStartSync: !isSnapshot
-            )
-            self.startupError = nil
-        } catch {
-            self.controller = nil
-            self.startupError = error.localizedDescription
-        }
+        let graph = try PithGraph.open(path: path)
+        return try OutlinerController(
+            graph: graph,
+            shortcuts: ShortcutStore.shared,
+            worker: try GraphWorker(path: path),
+            background: try GraphWorker(path: path, qos: .utility),
+            dbPath: path,
+            credentialStore: credentialStoreFactory(),
+            autoStartSync: autoStartSync
+        )
+    }
+
+    private func replaceController(with next: OutlinerController) {
+        controller?.flushDraft()
+        controller?.sync.stop()
+        controller = next
+        controllerId = UUID()
     }
 }
 
 struct StartupErrorView: View {
     let dbPath: String
     let message: String
+    let trees: [TreeEntry]
     let onRetry: () -> Void
+    let onSwitchTree: (UUID) -> Void
+    let onOpenTree: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Unable to open Pith database")
+            Text("Unable to open Pith tree")
                 .font(Typography.ui(TypeScale.sectionTitle, .semibold))
                 .foregroundStyle(Theme.textStrong)
                 .accessibilityAddTraits(.isHeader)
@@ -484,13 +612,15 @@ struct StartupErrorView: View {
                 .font(Typography.ui(TypeScale.listRow))
                 .foregroundStyle(Theme.textBody)
                 .fixedSize(horizontal: false, vertical: true)
-            Text(dbPath)
+            Text(TreeStore.displayPath(dbPath))
                 .font(Typography.mono(TypeScale.code))
                 .foregroundStyle(Theme.textSecondary)
                 .textSelection(.enabled)
             HStack(spacing: 12) {
                 Button("Retry", action: onRetry)
                     .buttonStyle(.borderedProminent)
+                Button("Open Another Tree…", action: onOpenTree)
+                    .buttonStyle(.bordered)
                 Button("Reveal in Finder") {
                     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: dbPath)])
                 }
@@ -500,9 +630,24 @@ struct StartupErrorView: View {
                 }
                 .buttonStyle(.bordered)
             }
+            let otherTrees = trees.filter { $0.path != TreeStore.normalizePath(dbPath) }
+            if !otherTrees.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Switch to another tree")
+                        .font(Typography.ui(TypeScale.meta, .medium))
+                        .foregroundStyle(Theme.textTertiary)
+                    ForEach(otherTrees) { tree in
+                        Button(tree.name) {
+                            onSwitchTree(tree.id)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+                .padding(.top, 4)
+            }
         }
         .padding(32)
-        .frame(maxWidth: 480, alignment: .leading)
+        .frame(maxWidth: 520, alignment: .leading)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.canvas)
     }
@@ -527,17 +672,26 @@ struct PithMacApp: App {
                     ContentView(
                         controller: controller,
                         shortcuts: shortcuts,
+                        bootstrap: bootstrap,
                         showSearch: $showSearch,
                         showSidebar: $showSidebar,
                         sidebarCompact: $sidebarCompact,
                         sidebarPeek: $sidebarPeek,
                         themeMode: $themeMode
                     )
+                    .id(bootstrap.controllerId)
                 } else {
                     StartupErrorView(
                         dbPath: bootstrap.dbPath,
                         message: bootstrap.startupError ?? "Unknown error",
-                        onRetry: { bootstrap.openGraph() }
+                        trees: bootstrap.treeStore.trees,
+                        onRetry: { bootstrap.openGraph() },
+                        onSwitchTree: { bootstrap.switchTree($0) },
+                        onOpenTree: {
+                            TreeFilePanels.pickExistingTree { path in
+                                bootstrap.openExistingTree(path: path)
+                            }
+                        }
                     )
                 }
             }
@@ -554,6 +708,8 @@ struct PithMacApp: App {
             if let controller = bootstrap.controller {
                 AppCommands(
                     controller: controller,
+                    bootstrap: bootstrap,
+                    treeStore: bootstrap.treeStore,
                     shortcuts: shortcuts,
                     showSearch: $showSearch,
                     showSidebar: $showSidebar,
@@ -568,6 +724,8 @@ struct PithMacApp: App {
 
 struct AppCommands: Commands {
     let controller: OutlinerController
+    @ObservedObject var bootstrap: AppBootstrap
+    @ObservedObject var treeStore: TreeStore
     @ObservedObject var shortcuts: ShortcutStore
     @Binding var showSearch: Bool
     @Binding var showSidebar: Bool
@@ -578,6 +736,7 @@ struct AppCommands: Commands {
     private var performer: ActionPerformer {
         ActionPerformer(
             controller: controller,
+            bootstrap: bootstrap,
             showSidebar: $showSidebar,
             sidebarCompact: $sidebarCompact,
             sidebarPeek: $sidebarPeek,
@@ -600,6 +759,24 @@ struct AppCommands: Commands {
                 .dynamicShortcut(.importMarkdown, in: shortcuts)
             Button(AppAction.exportMarkdown.title) { performer.perform(.exportMarkdown) }
                 .dynamicShortcut(.exportMarkdown, in: shortcuts)
+        }
+        CommandMenu("Trees") {
+            ForEach(treeStore.trees) { tree in
+                Button {
+                    bootstrap.switchTree(tree.id)
+                } label: {
+                    if bootstrap.activeTreeId == tree.id {
+                        Text("✓ \(tree.name)")
+                    } else {
+                        Text(tree.name)
+                    }
+                }
+            }
+            Divider()
+            Button(AppAction.newTree.title) { performer.perform(.newTree) }
+                .dynamicShortcut(.newTree, in: shortcuts)
+            Button(AppAction.openTree.title) { performer.perform(.openTree) }
+                .dynamicShortcut(.openTree, in: shortcuts)
         }
         CommandMenu("Page") {
             menuItems(for: .page)

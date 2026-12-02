@@ -251,6 +251,8 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
     case toggleSidebar
     case toggleTheme
     case openSettings
+    case newTree
+    case openTree
 
     public var id: String { rawValue }
 
@@ -303,6 +305,8 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .toggleSidebar: return "Toggle Sidebar"
         case .toggleTheme: return "Toggle Light / Dark"
         case .openSettings: return "Settings"
+        case .newTree: return "New Tree…"
+        case .openTree: return "Open Tree…"
         }
     }
 
@@ -354,7 +358,9 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .expandSelection: return "select all parent bulk highlight whole page"
         case .toggleSidebar: return "sidebar drawer panel hide show"
         case .toggleTheme: return "theme appearance dark light"
-        case .openSettings: return "settings preferences theme accent color date format"
+        case .openSettings: return "settings preferences theme accent color date format trees database"
+        case .newTree: return "tree database db graph workspace create new switch"
+        case .openTree: return "tree database db graph workspace open choose switch file"
         }
     }
 
@@ -372,7 +378,7 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
             return .editing
         case .moveSelectionUp, .moveSelectionDown, .cycleSelectedTasks, .expandSelection:
             return .selection
-        case .toggleSidebar, .toggleTheme, .openSettings:
+        case .toggleSidebar, .toggleTheme, .openSettings, .newTree, .openTree:
             return .window
         }
     }
@@ -435,6 +441,7 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .toggleSidebar: return KeyCombo(.character("\\"), [.command])
         case .toggleTheme: return KeyCombo(.character("l"), [.command, .shift])
         case .openSettings: return KeyCombo(.character(","), [.command])
+        case .newTree, .openTree: return nil
         }
     }
 }

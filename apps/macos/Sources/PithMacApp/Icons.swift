@@ -560,3 +560,29 @@ struct MoreIcon: View {
         .frame(width: 14, height: 14)
     }
 }
+
+struct TreeIcon: View {
+    var body: some View {
+        Canvas { context, size in
+            let mid = size.width / 2
+            let style = StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round)
+
+            var canopy = Path()
+            canopy.move(to: CGPoint(x: mid, y: 1.3))
+            canopy.addLine(to: CGPoint(x: size.width - 3.3, y: 5.7))
+            canopy.addLine(to: CGPoint(x: size.width - 4.8, y: 5.7))
+            canopy.addLine(to: CGPoint(x: size.width - 1.9, y: 10.0))
+            canopy.addLine(to: CGPoint(x: 1.9, y: 10.0))
+            canopy.addLine(to: CGPoint(x: 4.8, y: 5.7))
+            canopy.addLine(to: CGPoint(x: 3.3, y: 5.7))
+            canopy.closeSubpath()
+            context.stroke(canopy, with: .foreground, style: style)
+
+            var trunk = Path()
+            trunk.move(to: CGPoint(x: mid, y: 10.0))
+            trunk.addLine(to: CGPoint(x: mid, y: size.height - 1.2))
+            context.stroke(trunk, with: .foreground, style: style)
+        }
+        .frame(width: 14, height: 14)
+    }
+}
