@@ -112,6 +112,7 @@ public final class OutlinerController: ObservableObject {
     private var lastDataVersion: Int64 = 0
     private var changeCursor: FfiChangeCursor
     private var completionTicket: UInt64 = 0
+    private var completionDismissal = CompletionDismissal()
     private lazy var summariesFlight: SingleFlight<Void> = SingleFlight { [weak self] _ in
         guard let self else { return }
         do {
@@ -1838,8 +1839,8 @@ public final class OutlinerController: ObservableObject {
         isComposingIME = isComposing
         if let caret, !isComposing {
             let context = completionContext(text: draftText, caret: UInt32(caret))
-            isEditingRef = context != nil
             updateCompletion(context: context)
+            isEditingRef = completionDismissal.isOpen(for: context)
         } else {
             isEditingRef = false
         }
@@ -1852,10 +1853,10 @@ public final class OutlinerController: ObservableObject {
         guard focusedBlockId == blockId, !isComposingIME else { return }
         let context = completionContext(text: draftText, caret: UInt32(caret))
         let wasEditingRef = isEditingRef
-        isEditingRef = context != nil
         if context != completion?.context {
             updateCompletion(context: context)
         }
+        isEditingRef = completionDismissal.isOpen(for: context)
         if wasEditingRef && !isEditingRef && isDirty {
             scheduleDebounceSave()
         }
@@ -2215,11 +2216,18 @@ public final class OutlinerController: ObservableObject {
     }
 
     public func dismissCompletion() {
+        completionDismissal.dismiss(completion?.context)
         clearCompletion()
+        if isEditingRef {
+            isEditingRef = false
+            if isDirty {
+                scheduleDebounceSave()
+            }
+        }
     }
 
     private func updateCompletion(context: FfiCompletionContext?) {
-        guard let context else {
+        guard completionDismissal.allows(context), let context else {
             clearCompletion()
             return
         }
@@ -2228,8 +2236,10 @@ public final class OutlinerController: ObservableObject {
         completionTicket &+= 1
         var items: [CompletionItem] = []
         switch context.kind {
-        case .page, .tag:
+        case .page:
             items = pageCompletionItems(query: context.query)
+        case .tag:
+            items = tagCompletionItems(query: context.query)
         case .block:
             guard context.query.count >= 3 else {
                 clearCompletion()
@@ -2282,6 +2292,22 @@ public final class OutlinerController: ObservableObject {
         let trimmed = query.trimmingCharacters(in: .whitespaces)
         if !trimmed.isEmpty, !pages.contains(where: { $0.title.caseInsensitiveCompare(trimmed) == .orderedSame }) {
             items.append(CompletionItem(label: trimmed, detail: "New page", value: trimmed, isNew: true))
+        }
+        return items
+    }
+
+    public func tagCompletionItems(query: String) -> [CompletionItem] {
+        let pages: [FfiPage]
+        do {
+            pages = try graph.suggestTags(query: query, limit: 8)
+        } catch {
+            report(error)
+            return []
+        }
+        var items = pages.map { CompletionItem(label: $0.title, detail: nil, value: $0.title, isNew: false) }
+        let trimmed = query.trimmingCharacters(in: .whitespaces)
+        if !trimmed.isEmpty, !pages.contains(where: { $0.title.caseInsensitiveCompare(trimmed) == .orderedSame }) {
+            items.append(CompletionItem(label: trimmed, detail: "New tag", value: trimmed, isNew: true))
         }
         return items
     }

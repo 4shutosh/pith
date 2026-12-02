@@ -849,6 +849,46 @@ fn a_tag_is_tracked_by_name_creating_its_page_once() -> Result<()> {
 }
 
 #[test]
+fn tag_completion_ranks_exact_then_prefix_then_tracked_then_use_and_skips_journals() -> Result<()> {
+    let mut g = Graph::new()?;
+    let notes = g.page("Notes")?;
+    g.block(notes, None, "TODO a #runable")?;
+    g.block(notes, None, "TODO b #runable")?;
+    g.block(notes, None, "c #run")?;
+    g.page("Rerun notes")?;
+    let running = g.page("running")?;
+    g.track(running)?;
+    g.store.apply_ops(
+        &[Op::CreatePage {
+            id: Id::new(),
+            title: "run day".to_string(),
+            journal_day: Some(20261202),
+            document_mode: false,
+        }],
+        &meta(),
+    )?;
+
+    let titles = |g: &Graph, query: &str| -> Result<Vec<String>> {
+        Ok(g.store
+            .suggest_tags(query, 10)?
+            .into_iter()
+            .map(|p| p.title)
+            .collect())
+    };
+    assert_eq!(
+        titles(&g, "run")?,
+        vec!["run", "running", "runable", "Rerun notes"]
+    );
+    assert_eq!(titles(&g, "#Runa")?, vec!["runable"]);
+    assert_eq!(
+        titles(&g, "")?,
+        vec!["running", "runable", "run", "Notes", "Rerun notes"]
+    );
+    assert_eq!(g.store.suggest_tags("", 2)?.len(), 2);
+    Ok(())
+}
+
+#[test]
 fn tag_suggestions_rank_untracked_tags_by_use_and_filter_by_name() -> Result<()> {
     let mut g = Graph::new()?;
     let notes = g.page("Notes")?;

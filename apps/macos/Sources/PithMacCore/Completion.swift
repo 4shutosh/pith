@@ -33,3 +33,40 @@ struct BlockCompletionJob {
     let editing: String?
     let ticket: UInt64
 }
+
+public struct CompletionTrigger: Equatable {
+    public let kind: FfiCompletionKind
+    public let start: UInt32
+
+    public init(_ context: FfiCompletionContext) {
+        kind = context.kind
+        start = context.start
+    }
+}
+
+public struct CompletionDismissal: Equatable {
+    private var dismissed: CompletionTrigger?
+
+    public init() {}
+
+    public mutating func dismiss(_ context: FfiCompletionContext?) {
+        dismissed = context.map(CompletionTrigger.init)
+    }
+
+    public func isOpen(for context: FfiCompletionContext?) -> Bool {
+        guard let context else { return false }
+        return dismissed != CompletionTrigger(context)
+    }
+
+    public mutating func allows(_ context: FfiCompletionContext?) -> Bool {
+        guard let context else {
+            dismissed = nil
+            return false
+        }
+        if dismissed == CompletionTrigger(context) {
+            return false
+        }
+        dismissed = nil
+        return true
+    }
+}

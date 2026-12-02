@@ -440,6 +440,7 @@ struct DocumentEditorView: NSViewRepresentable {
         private var pendingStructuralEdit = false
         private var completionPopover: NSPopover?
         private var completionState: CompletionState?
+        private var completionDismissal = CompletionDismissal()
         private var paragraphs = ParagraphMap()
 
         init(controller: OutlinerController) {
@@ -724,15 +725,18 @@ struct DocumentEditorView: NSViewRepresentable {
                 dismissCompletion()
                 return
             }
-            guard let line = view.linesAround(sel),
-                  let ctx = completionContext(text: line.text, caret: UInt32(line.scalar(sel.location))) else {
+            let line = view.linesAround(sel)
+            let context = line.flatMap { completionContext(text: $0.text, caret: UInt32($0.scalar(sel.location))) }
+            guard completionDismissal.allows(context), let ctx = context else {
                 dismissCompletion()
                 return
             }
             let items: [CompletionItem]
             switch ctx.kind {
-            case .page, .tag:
+            case .page:
                 items = controller.pageCompletionItems(query: ctx.query)
+            case .tag:
+                items = controller.tagCompletionItems(query: ctx.query)
             case .slash, .block:
                 items = []
             }
@@ -794,6 +798,7 @@ struct DocumentEditorView: NSViewRepresentable {
                 acceptCompletion(state.items[state.selected])
                 return true
             case (.escape, []):
+                completionDismissal.dismiss(state.context)
                 dismissCompletion()
                 return true
             default:

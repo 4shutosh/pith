@@ -2135,6 +2135,15 @@ impl PithGraph {
             .collect())
     }
 
+    pub fn suggest_tags(&self, query: String, limit: u32) -> Result<Vec<FfiPage>, FfiError> {
+        let store = self.store.lock().map_err(|_| FfiError::LockPoisoned)?;
+        Ok(store
+            .suggest_tags(&query, limit as usize)?
+            .into_iter()
+            .map(Into::into)
+            .collect())
+    }
+
     pub fn journals_before(&self, date: String, limit: u32) -> Result<Vec<FfiPage>, FfiError> {
         let (journal_day, _) = parse_iso_date(&date)?;
         let store = self.store.lock().map_err(|_| FfiError::LockPoisoned)?;

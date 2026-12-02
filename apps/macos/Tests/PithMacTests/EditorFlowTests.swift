@@ -151,6 +151,39 @@ final class EditorFlowTests: XCTestCase {
         XCTAssertNil(controller.completion)
     }
 
+    func testEscapedTagCompletionStaysClosedUntilANewTagStarts() throws {
+        let graph = try PithGraph.openInMemory()
+        let controller = try makeController(graph)
+        controller.ensureFirstBlockAndFocus()
+        try type(controller, "TODO ship #runable", caret: 18)
+        XCTAssertEqual(controller.completion?.items.map(\.label), ["runable"])
+
+        controller.dismissCompletion()
+        try type(controller, "TODO ship #runable2", caret: 19)
+        XCTAssertNil(controller.completion)
+        let id = try XCTUnwrap(controller.focusedBlockId)
+        controller.updateCaret(blockId: id, caret: 10)
+        controller.updateCaret(blockId: id, caret: 19)
+        XCTAssertNil(controller.completion)
+
+        try type(controller, "TODO ship #runable2 #run", caret: 24)
+        XCTAssertEqual(controller.completion?.items.map(\.label), ["runable2", "runable", "run"])
+    }
+
+    func testTagCompletionPutsTheExactTagFirstAndNeverSuggestsJournals() throws {
+        let graph = try PithGraph.openInMemory()
+        let controller = try makeController(graph)
+        controller.openPageByTitle("runable ops")
+        controller.openPageByTitle("runable")
+        controller.openTodayJournal()
+        controller.ensureFirstBlockAndFocus()
+
+        try type(controller, "TODO ship #runable", caret: 18)
+        XCTAssertEqual(controller.completion?.items.map(\.label), ["runable", "runable ops"])
+        try type(controller, "TODO ship #", caret: 11)
+        XCTAssertEqual(controller.completion?.items.map(\.label).sorted(), ["runable", "runable ops"])
+    }
+
     func testOpeningASearchHitBeyondTheLoadedRowsLoadsItsSurroundings() async throws {
         let graph = try PithGraph.openInMemory()
         let controller = try makeController(graph)

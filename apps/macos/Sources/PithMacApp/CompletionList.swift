@@ -4,7 +4,6 @@ import SwiftUI
 struct CompletionList: View {
     let state: CompletionState
     let onPick: (Int) -> Void
-    @Namespace private var highlightNamespace
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -33,9 +32,7 @@ struct CompletionList: View {
                     .padding(.vertical, 6)
                     .background {
                         if index == state.selected {
-                            RoundedRectangle(cornerRadius: 6)
-                                .fill(Theme.selected)
-                                .matchedGeometryEffect(id: "completionHighlight", in: highlightNamespace)
+                            RoundedRectangle(cornerRadius: 6).fill(Theme.selected)
                         }
                     }
                     .contentShape(Rectangle())
@@ -45,7 +42,6 @@ struct CompletionList: View {
                 .focusable(false)
             }
         }
-        .animation(Motion.fast, value: state.selected)
         .padding(5)
         .frame(width: 300)
         .background(Theme.elevated)

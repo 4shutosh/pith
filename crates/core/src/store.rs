@@ -788,6 +788,32 @@ impl Store {
         Ok(out)
     }
 
+    pub fn suggest_tags(&self, query: &str, limit: usize) -> Result<Vec<Page>> {
+        let needle = tasks::tag_title(query).to_lowercase();
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT p.id, p.title, p.title_lower, p.journal_day, p.document_mode,
+                    p.created_at, p.updated_at, p.created_by, p.updated_by, p.deleted_at, p.version,
+                    p.favorite, p.tracked, p.default_tag
+             FROM pages p
+             WHERE p.deleted_at IS NULL AND p.journal_day IS NULL
+               AND instr(p.title_lower, ?1) > 0
+             ORDER BY p.title_lower = ?1 DESC,
+                      substr(p.title_lower, 1, length(?1)) = ?1 DESC,
+                      p.tracked DESC,
+                      (SELECT COUNT(DISTINCT r.src_block)
+                         FROM refs r JOIN blocks b ON b.id = r.src_block AND b.deleted_at IS NULL
+                        WHERE r.target = p.id AND r.kind = 'tag') DESC,
+                      p.title_lower, p.id
+             LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![needle, limit as i64], row_to_page)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
     pub fn default_tag_ops(&self, page_id: Id) -> Result<Vec<Op>> {
         let page = self.get_page(page_id)?.ok_or(Error::NotFound(page_id))?;
         let mut ops = Vec::new();
@@ -1228,14 +1254,16 @@ impl Store {
         let trimmed = query.trim();
         let mut out: Vec<Page> = Vec::new();
         if trimmed.is_empty() {
-            let mut pages = self.list_live_pages()?;
-            pages.sort_by(|a, b| {
-                b.updated_at
-                    .cmp(&a.updated_at)
-                    .then(a.title_lower.cmp(&b.title_lower))
-            });
-            pages.truncate(limit);
-            return Ok(pages);
+            let mut stmt = self.conn.prepare_cached(
+                "SELECT id, title, title_lower, journal_day, document_mode,
+                        created_at, updated_at, created_by, updated_by, deleted_at, version, favorite, tracked, default_tag
+                 FROM pages WHERE deleted_at IS NULL
+                 ORDER BY updated_at DESC, title_lower LIMIT ?1",
+            )?;
+            for row in stmt.query_map(params![limit as i64], row_to_page)? {
+                out.push(row?);
+            }
+            return Ok(out);
         }
         let lower = trimmed.to_lowercase();
         let upper = format!("{lower}\u{10FFFF}");
