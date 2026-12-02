@@ -873,18 +873,19 @@ impl Store {
     }
 
     pub fn block_row(&self, id: Id) -> Result<Option<FlatBlockRow>> {
+        self.block_row_from(id, None)
+    }
+
+    pub fn block_row_from(&self, id: Id, root_id: Option<Id>) -> Result<Option<FlatBlockRow>> {
         let Some(block) = self.get_block(id)? else {
             return Ok(None);
         };
         if block.deleted_at.is_some() {
             return Ok(None);
         }
-        let mut depth = 0;
-        let mut parent = block.parent_id;
-        while let Some(parent_id) = parent {
-            depth += 1;
-            parent = self.get_block(parent_id)?.and_then(|b| b.parent_id);
-        }
+        let Some(depth) = self.depth_below(&block, root_id)? else {
+            return Ok(None);
+        };
         let has_children = !self.list_children(block.page_id, Some(id))?.is_empty();
         let mut title_cache = HashMap::new();
         let rollup = tasks::block_rollup(&self.conn, id)?;
@@ -895,6 +896,22 @@ impl Store {
             rollup,
             &mut title_cache,
         )?))
+    }
+
+    fn depth_below(&self, block: &Block, root_id: Option<Id>) -> Result<Option<u32>> {
+        if root_id == Some(block.id) {
+            return Ok(Some(0));
+        }
+        let mut depth = 0;
+        let mut parent = block.parent_id;
+        while let Some(parent_id) = parent {
+            depth += 1;
+            if root_id == Some(parent_id) {
+                return Ok(Some(depth));
+            }
+            parent = self.get_block(parent_id)?.and_then(|b| b.parent_id);
+        }
+        Ok(root_id.is_none().then_some(depth))
     }
 
     fn flat_row(
@@ -1325,9 +1342,13 @@ impl Store {
     }
 
     pub fn block_rows(&self, ids: &[Id]) -> Result<Vec<FlatBlockRow>> {
+        self.block_rows_from(ids, None)
+    }
+
+    pub fn block_rows_from(&self, ids: &[Id], root_id: Option<Id>) -> Result<Vec<FlatBlockRow>> {
         let mut rows = Vec::with_capacity(ids.len());
         for &id in ids {
-            if let Some(row) = self.block_row(id)? {
+            if let Some(row) = self.block_row_from(id, root_id)? {
                 rows.push(row);
             }
         }

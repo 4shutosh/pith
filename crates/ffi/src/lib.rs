@@ -2616,11 +2616,16 @@ impl PithGraph {
         Ok(store.changes_after(cursor.into())?.into())
     }
 
-    pub fn block_rows(&self, block_ids: Vec<String>) -> Result<Vec<FfiFlatBlockRow>, FfiError> {
+    pub fn block_rows(
+        &self,
+        block_ids: Vec<String>,
+        root_block_id: Option<String>,
+    ) -> Result<Vec<FfiFlatBlockRow>, FfiError> {
         let ids = parse_ids(&block_ids)?;
+        let root = root_block_id.map(|id| parse_id(&id)).transpose()?;
         let store = self.store.lock().map_err(|_| FfiError::LockPoisoned)?;
         Ok(store
-            .block_rows(&ids)?
+            .block_rows_from(&ids, root)?
             .into_iter()
             .map(Into::into)
             .collect())

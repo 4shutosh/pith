@@ -718,7 +718,7 @@ public final class OutlinerController: ObservableObject {
 
     private func patchRows(_ ids: [String]) throws {
         var next = rows
-        let fresh = try graph.blockRows(blockIds: ids)
+        let fresh = try graph.blockRows(blockIds: ids, rootBlockId: zoomedBlockId)
         for row in fresh {
             if let index = next.firstIndex(where: { $0.id == row.id }) {
                 next[index] = row

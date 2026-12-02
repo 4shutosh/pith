@@ -249,6 +249,29 @@ final class ChangeFeedTests: XCTestCase {
         XCTAssertEqual(controller.rows.map(\.renderedContent), ["sibling"])
     }
 
+    func testEditingABlockWhileZoomedKeepsZoomRelativeDepth() throws {
+        let notes = try page("Notes", ["root"])
+        let loom = newId()
+        let things = newId()
+        let item = newId()
+        let key = try orderKeyBetween(lower: nil, upper: nil)
+        _ = try agent.applyOps(ops: [
+            .insertBlock(id: loom, pageId: notes.page, parentId: notes.blocks[0], orderKey: key, content: "Loom"),
+            .insertBlock(id: things, pageId: notes.page, parentId: loom, orderKey: key, content: "Things"),
+            .insertBlock(id: item, pageId: notes.page, parentId: things, orderKey: key, content: ""),
+        ], meta: agentMeta)
+        let controller = try controllerOn(notes.page)
+        controller.zoom(into: loom)
+        XCTAssertEqual(controller.rows.map(\.depth), [0, 1, 2])
+
+        controller.focusBlock(item)
+        controller.updateDraft(blockId: item, text: "4", isComposing: false, caret: 1)
+        controller.flushDraft()
+
+        XCTAssertEqual(controller.rows.map(\.depth), [0, 1, 2])
+        XCTAssertEqual(controller.rows[2].renderedContent, "4")
+    }
+
     func testSavingATypedEditPatchesOneRow() throws {
         let notes = try page("Notes", ["one", "two"])
         let controller = try controllerOn(notes.page)

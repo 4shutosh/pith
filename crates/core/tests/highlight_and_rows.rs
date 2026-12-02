@@ -83,3 +83,73 @@ fn block_row_matches_the_row_in_the_page_window() -> Result<()> {
     assert!(store.block_row(child)?.is_none());
     Ok(())
 }
+
+#[test]
+fn block_rows_from_matches_read_block_window_depths_and_filters_outside_root() -> Result<()> {
+    let mut store = Store::open_in_memory()?;
+    let page = Id::new();
+    let outer = Id::new();
+    let zoomed = Id::new();
+    let child = Id::new();
+    let grandchild = Id::new();
+    let outside = Id::new();
+    let k1 = order::between(None, None)?;
+    let k2 = order::between(Some(&k1), None)?;
+    store.apply_ops(
+        &[
+            Op::CreatePage {
+                id: page,
+                title: "P".to_string(),
+                journal_day: None,
+                document_mode: false,
+            },
+            Op::InsertBlock {
+                id: outer,
+                page_id: page,
+                parent_id: None,
+                order_key: k1.clone(),
+                content: "Outer".to_string(),
+            },
+            Op::InsertBlock {
+                id: outside,
+                page_id: page,
+                parent_id: None,
+                order_key: k2,
+                content: "Outside".to_string(),
+            },
+            Op::InsertBlock {
+                id: zoomed,
+                page_id: page,
+                parent_id: Some(outer),
+                order_key: k1.clone(),
+                content: "Zoomed".to_string(),
+            },
+            Op::InsertBlock {
+                id: child,
+                page_id: page,
+                parent_id: Some(zoomed),
+                order_key: k1.clone(),
+                content: "Child".to_string(),
+            },
+            Op::InsertBlock {
+                id: grandchild,
+                page_id: page,
+                parent_id: Some(child),
+                order_key: k1,
+                content: "Grandchild".to_string(),
+            },
+        ],
+        &TxMeta::new(Origin::User, "me", "seed"),
+    )?;
+
+    let window = store.read_block_window(zoomed, 0, 10)?;
+    let rows = store.block_rows_from(&[zoomed, child, grandchild, outer, outside], Some(zoomed))?;
+    assert_eq!(rows, window.rows);
+    assert_eq!(
+        rows.iter().map(|r| r.depth).collect::<Vec<_>>(),
+        vec![0, 1, 2]
+    );
+    assert!(store.block_row_from(outer, Some(zoomed))?.is_none());
+    assert!(store.block_row_from(outside, Some(zoomed))?.is_none());
+    Ok(())
+}
