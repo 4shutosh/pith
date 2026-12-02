@@ -77,7 +77,7 @@ struct TransferBanner: View {
         case let .cancelled(kind):
             Card(title: nil, contentPadding: 12) {
                 HStack(spacing: 12) {
-                    Text("\(kind == .importLogseq ? "Import" : "Export") cancelled")
+                    Text("\(kind == .exportMarkdown ? "Export" : "Import") cancelled")
                         .font(Typography.ui(TypeScale.ui, .medium))
                         .foregroundColor(Theme.textSecondary)
                     Spacer(minLength: 8)
