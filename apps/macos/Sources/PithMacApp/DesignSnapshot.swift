@@ -114,6 +114,14 @@ enum DesignSnapshot {
                 controller.showTasks(.open)
                 await controller.refreshTasks()?.value
                 await capture(window, directory, "\(mode.rawValue)-15-tasks")
+                if let page = controller.tasks.pages.first {
+                    controller.tasks.select(.page(page.filter))
+                    await capture(window, directory, "\(mode.rawValue)-15-tasks-page")
+                }
+                controller.tasks.query.status = .toDo
+                await capture(window, directory, "\(mode.rawValue)-15-tasks-status")
+                controller.tasks.query.status = nil
+                controller.tasks.select(.page(.all))
                 if let first = controller.tasks.visibleItems.first {
                     controller.openStatusMenu(StatusMenuRequest(blockId: first.row.id, current: TaskStatus(first.state), anchor: CGRect(x: 408, y: 238, width: 14, height: 14)))
                     await capture(window, directory, "\(mode.rawValue)-16-status-menu")

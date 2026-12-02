@@ -6,6 +6,7 @@ public struct EditorLayout: Equatable {
     public static let compactSideMargin: CGFloat = 24
     public static let maximumContentWidth: CGFloat = 680
     public static let directoryWidth: CGFloat = 820
+    public static let boardWidth: CGFloat = 960
     public static let minimumContentWidth: CGFloat = 320
     public static let minimumWindowWidth: CGFloat = 360
     public static let minimumWindowHeight: CGFloat = 400

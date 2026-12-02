@@ -71,6 +71,41 @@ struct SegmentedGroup<Content: View>: View {
     }
 }
 
+struct SegmentedPill: View {
+    let title: String
+    let isSelected: Bool
+    let namespace: Namespace.ID
+    let id: String
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(Typography.ui(TypeScale.meta, isSelected ? .medium : .regular))
+                .foregroundColor(isSelected ? Theme.textStrong : (isHovered ? Theme.textPrimary : Theme.textSecondary))
+                .padding(.horizontal, 10)
+                .frame(height: 26)
+                .background {
+                    if isSelected {
+                        RoundedRectangle(cornerRadius: 6)
+                            .fill(Theme.selected)
+                            .matchedGeometryEffect(id: id, in: namespace)
+                    } else if isHovered {
+                        RoundedRectangle(cornerRadius: 6)
+                            .fill(Theme.hover)
+                    }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressButtonStyle(scale: 0.96))
+        .cursor(.pointingHand)
+        .animation(Motion.hover, value: isHovered)
+        .onHover { isHovered = $0 }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
 struct SearchField: View {
     let placeholder: String
     @Binding var text: String

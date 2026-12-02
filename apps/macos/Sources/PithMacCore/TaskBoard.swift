@@ -161,16 +161,26 @@ public enum TaskTagFilter: Equatable, Hashable {
 public struct TaskQuery: Equatable {
     public var text: String
     public var tag: TaskTagFilter
+    public var page: TaskPageFilter
     public var sort: TaskSort
+    public var status: TaskBoardSection?
 
-    public init(text: String = "", tag: TaskTagFilter = .all, sort: TaskSort = .recent) {
+    public init(
+        text: String = "",
+        tag: TaskTagFilter = .all,
+        page: TaskPageFilter = .all,
+        sort: TaskSort = .recent,
+        status: TaskBoardSection? = nil
+    ) {
         self.text = text
         self.tag = tag
+        self.page = page
         self.sort = sort
+        self.status = status
     }
 
     public var isFiltering: Bool {
-        !text.trimmingCharacters(in: .whitespaces).isEmpty || tag != .all
+        !text.trimmingCharacters(in: .whitespaces).isEmpty || tag != .all || page != .all || status != nil
     }
 }
 
@@ -200,23 +210,33 @@ public extension TaskBoard {
         return ([text] + item.crumbs.map(\.label)).joined(separator: " ").lowercased()
     }
 
-    static func apply(_ query: TaskQuery, to items: [FfiTaskItem], searchText: [String: String]) -> [FfiTaskItem] {
+    static func carries(_ item: FfiTaskItem, _ tag: TaskTagFilter) -> Bool {
+        switch tag {
+        case .all: return true
+        case let .tag(id): return item.tagIds.contains(id)
+        case .untagged: return item.tagIds.isEmpty
+        }
+    }
+
+    static func matching(_ query: TaskQuery, in items: [FfiTaskItem], searchText: [String: String]) -> [FfiTaskItem] {
         let needle = query.text.trimmingCharacters(in: .whitespaces).lowercased()
         let words = needle.split(separator: " ").map(String.init)
-        let kept = items.filter { item in
-            let tagMatches: Bool
-            switch query.tag {
-            case .all: tagMatches = true
-            case let .tag(id): tagMatches = item.tagIds.contains(id)
-            case .untagged: tagMatches = item.tagIds.isEmpty
-            }
-            guard tagMatches else { return false }
+        return items.filter { item in
+            guard carries(item, query.tag) else { return false }
+            guard query.page == .all || pageFilter(item) == query.page else { return false }
             guard !words.isEmpty else { return true }
             let haystack = searchText[item.row.id] ?? Self.searchText(item)
             return words.allSatisfy { haystack.contains($0) }
         }
+    }
+
+    static func apply(_ query: TaskQuery, to items: [FfiTaskItem], searchText: [String: String]) -> [FfiTaskItem] {
+        sorted(matching(query, in: items, searchText: searchText), by: query.sort)
+    }
+
+    static func sorted(_ kept: [FfiTaskItem], by sort: TaskSort) -> [FfiTaskItem] {
         let indexed = Array(kept.enumerated())
-        switch query.sort {
+        switch sort {
         case .recent:
             return kept
         case .oldest:
@@ -285,6 +305,9 @@ public final class TasksModel: ObservableObject {
     @Published public private(set) var scope: TaskScope?
     @Published public private(set) var groups: [TaskBoardGroup] = []
     @Published public private(set) var chips: [TaskTagChip] = []
+    @Published public private(set) var pages: [TaskPageEntry] = []
+    @Published public private(set) var statusCounts: [TaskBoardSection: Int] = [:]
+    @Published public private(set) var outline: [TaskOutlineGroup] = []
     @Published public private(set) var isLoaded = false
     @Published public var expanded: Set<TaskBoardSection> = []
     @Published public var query = TaskQuery() {
@@ -319,6 +342,9 @@ public final class TasksModel: ObservableObject {
         searchText = [:]
         groups = []
         chips = []
+        pages = []
+        statusCounts = [:]
+        outline = []
         pinned = [:]
         isLoaded = false
     }
@@ -337,11 +363,40 @@ public final class TasksModel: ObservableObject {
     }
 
     private func regroup() {
-        let next = TaskBoard.groups(TaskBoard.apply(query, to: items, searchText: searchText), pinned: pinned)
+        let nextPages = TaskBoard.pages(items.filter { TaskBoard.carries($0, query.tag) })
+        if query.page != .all, !nextPages.contains(where: { $0.filter == query.page }) {
+            query.page = .all
+            return
+        }
+        if pages != nextPages {
+            pages = nextPages
+        }
+        let ordered = TaskBoard.matching(query, in: items, searchText: searchText)
+        let sorted = TaskBoard.sorted(ordered, by: query.sort)
+        let next = TaskBoard.groups(sorted, pinned: pinned)
         pinned.merge(TaskBoard.pins(next)) { _, new in new }
         if groups != next {
             groups = next
         }
+        let nextStatusCounts = TaskBoard.statusCounts(ordered)
+        if statusCounts != nextStatusCounts {
+            statusCounts = nextStatusCounts
+        }
+        let nextOutline = TaskOutline.groups(TaskBoard.inStatus(ordered, query.status))
+        if outline != nextOutline {
+            outline = nextOutline
+        }
+    }
+
+    public func select(_ row: TaskScopeRow) {
+        switch row {
+        case let .tag(tag): query = TaskQuery(text: query.text, tag: tag, page: .all, sort: query.sort, status: query.status)
+        case let .page(page): query.page = page
+        }
+    }
+
+    public var isEmpty: Bool {
+        outline.isEmpty
     }
 
     public var visibleItems: [FfiTaskItem] {
