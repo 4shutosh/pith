@@ -674,6 +674,7 @@ impl Store {
                     }
                     let row = self.flat_row(
                         &item.block,
+                        None,
                         0,
                         item.has_children,
                         rollups.get(&item.block.id).copied(),
@@ -857,6 +858,7 @@ impl Store {
         for item in &visible[start..end] {
             rows.push(self.flat_row(
                 &item.block,
+                None,
                 item.depth,
                 item.has_children,
                 rollups.get(&item.block.id).copied(),
@@ -891,6 +893,7 @@ impl Store {
         let rollup = tasks::block_rollup(&self.conn, id)?;
         Ok(Some(self.flat_row(
             &block,
+            root_id,
             depth,
             has_children,
             rollup,
@@ -917,6 +920,7 @@ impl Store {
     fn flat_row(
         &self,
         block: &Block,
+        view_root: Option<Id>,
         depth: u32,
         has_children: bool,
         task_rollup: Option<tasks::TaskRollup>,
@@ -942,7 +946,7 @@ impl Store {
             props,
             body_spans,
             display,
-            collapsed: block.collapsed,
+            collapsed: block.collapsed && view_root != Some(block.id),
             has_children,
             task_rollup,
             version: block.version,
@@ -965,6 +969,7 @@ impl Store {
         for item in blocks {
             let row = self.flat_row(
                 &item.block,
+                root_block_id,
                 item.depth,
                 item.has_children,
                 None,
@@ -1190,7 +1195,7 @@ impl Store {
                 depth,
                 has_children: children.is_some_and(|c| !c.is_empty()),
             });
-            if (include_collapsed || !block.collapsed)
+            if (include_collapsed || !block.collapsed || root == Some(block.id))
                 && let Some(kids) = children
             {
                 for &child in kids.iter().rev() {
@@ -1219,6 +1224,7 @@ impl Store {
         for item in &visible[start..end] {
             rows.push(self.flat_row(
                 &item.block,
+                Some(root_id),
                 item.depth,
                 item.has_children,
                 rollups.get(&item.block.id).copied(),

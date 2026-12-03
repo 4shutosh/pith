@@ -153,3 +153,73 @@ fn block_rows_from_matches_read_block_window_depths_and_filters_outside_root() -
     assert!(store.block_row_from(outside, Some(zoomed))?.is_none());
     Ok(())
 }
+
+#[test]
+fn zooming_into_a_collapsed_block_shows_its_children_and_keeps_deeper_folds() -> Result<()> {
+    let mut store = Store::open_in_memory()?;
+    let page = Id::new();
+    let root = Id::new();
+    let child = Id::new();
+    let folded_child = Id::new();
+    let hidden = Id::new();
+    let k1 = order::between(None, None)?;
+    let k2 = order::between(Some(&k1), None)?;
+    let insert = |id, parent_id, order_key: &str, content: &str| Op::InsertBlock {
+        id,
+        page_id: page,
+        parent_id,
+        order_key: order_key.to_string(),
+        content: content.to_string(),
+    };
+    store.apply_ops(
+        &[
+            Op::CreatePage {
+                id: page,
+                title: "P".to_string(),
+                journal_day: None,
+                document_mode: false,
+            },
+            insert(root, None, &k1, "Root"),
+            insert(child, Some(root), &k1, "Child"),
+            insert(folded_child, Some(root), &k2, "Folded"),
+            insert(hidden, Some(folded_child), &k1, "Hidden"),
+            Op::SetCollapsed {
+                id: root,
+                collapsed: true,
+            },
+            Op::SetCollapsed {
+                id: folded_child,
+                collapsed: true,
+            },
+        ],
+        &TxMeta::new(Origin::User, "me", "seed"),
+    )?;
+
+    let page_rows = store.read_page_window(page, 0, 10)?.rows;
+    assert_eq!(
+        page_rows.iter().map(|r| r.id).collect::<Vec<_>>(),
+        vec![root]
+    );
+
+    let zoomed = store.read_block_window(root, 0, 10)?;
+    assert_eq!(
+        zoomed
+            .rows
+            .iter()
+            .map(|r| (r.id, r.depth, r.collapsed))
+            .collect::<Vec<_>>(),
+        vec![(root, 0, false), (child, 1, false), (folded_child, 1, true)]
+    );
+    assert_eq!(zoomed.total_visible, 3);
+
+    let patched = store.block_rows_from(&[root, folded_child], Some(root))?;
+    assert_eq!(
+        patched
+            .iter()
+            .map(|r| (r.id, r.collapsed))
+            .collect::<Vec<_>>(),
+        vec![(root, false), (folded_child, true)]
+    );
+    assert!(store.get_block(root)?.expect("root exists").collapsed);
+    Ok(())
+}
