@@ -108,6 +108,10 @@ struct OutlinerView: View {
             controller.moveSelection(up: true)
         case (.down, []):
             controller.moveSelection(up: false)
+        case (.right, []):
+            controller.perform(.zoomIn)
+        case (.left, []):
+            controller.perform(.zoomOut)
         case (.up, .shift):
             controller.extendSelection(up: true)
         case (.down, .shift):
@@ -303,6 +307,7 @@ struct OutlinerView: View {
             showLinkBrackets: settings.showLinkBrackets,
             taskMarkStyle: settings.taskMarkStyle,
             compactIndent: OutlineMetrics.isCompact(contentWidth: contentWidth),
+            canToggleCollapse: controller.canToggleCollapse(row),
             controller: controller
         )
         .equatable()
@@ -374,6 +379,7 @@ private struct OutlineRow: View, Equatable {
     let showLinkBrackets: Bool
     let taskMarkStyle: TaskMarkStyle
     let compactIndent: Bool
+    let canToggleCollapse: Bool
     let controller: OutlinerController
 
     static func == (lhs: OutlineRow, rhs: OutlineRow) -> Bool {
@@ -389,6 +395,7 @@ private struct OutlineRow: View, Equatable {
             && lhs.showLinkBrackets == rhs.showLinkBrackets
             && lhs.taskMarkStyle == rhs.taskMarkStyle
             && lhs.compactIndent == rhs.compactIndent
+            && lhs.canToggleCollapse == rhs.canToggleCollapse
             && lhs.controller === rhs.controller
     }
     @State private var isHovered = false
@@ -426,9 +433,18 @@ private struct OutlineRow: View, Equatable {
             )
             .padding(.leading, Self.textGap)
             if let rollup = row.taskRollup, !isFocused {
-                RollupChip(rollup: rollup)
-                    .frame(height: markerHeight)
-                    .padding(.leading, 8)
+                Button {
+                    controller.zoom(into: row.id)
+                } label: {
+                    RollupChip(rollup: rollup)
+                        .frame(height: markerHeight)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .cursor(.pointingHand)
+                .help("Open subtasks")
+                .accessibilityLabel("Zoom into subtasks, \(rollup.done) of \(rollup.total) done")
+                .padding(.leading, 8)
             }
         }
         .padding(.leading, CGFloat(visualDepth) * effectiveIndent)
@@ -450,7 +466,8 @@ private struct OutlineRow: View, Equatable {
         .onHover { isHovered = $0 }
         .contextMenu {
             Button("Zoom In") { controller.zoom(into: row.id) }
-            if row.hasChildren {
+                .dynamicShortcut(.zoomIn, in: controller.shortcuts)
+            if canToggleCollapse {
                 Button(row.collapsed ? "Expand Children" : "Collapse Children") {
                     controller.toggleCollapse(row.id)
                 }
@@ -611,7 +628,7 @@ private struct OutlineRow: View, Equatable {
 
     @ViewBuilder
     private var disclosure: some View {
-        if row.hasChildren {
+        if canToggleCollapse {
             Button {
                 controller.toggleCollapse(row.id)
             } label: {
@@ -639,7 +656,8 @@ private struct OutlineRow: View, Equatable {
                 style: taskMarkStyle,
                 height: BlockStyle.lineHeight,
                 onOpenMenu: { controller.openStatusMenu(StatusMenuRequest(blockId: row.id, current: status, anchor: $0)) },
-                onToggleDone: { controller.toggleTaskDone(row.id) }
+                onToggleDone: { controller.toggleTaskDone(row.id) },
+                onZoomIn: { controller.zoom(into: row.id) }
             )
         } else {
             Button {

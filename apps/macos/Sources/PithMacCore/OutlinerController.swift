@@ -63,6 +63,7 @@ public final class OutlinerController: ObservableObject {
     @Published public var focusedBlockId: String?
     @Published public var selectedBlockIds: Set<String> = []
     public var draftText: String = ""
+    private var draftCaret = 0
     @Published public var requestedCursorOffset: Int?
     @Published public var cursorRequestSeq: UInt64 = 0
     @Published public private(set) var listScreen: ListScreen? {
@@ -1040,6 +1041,8 @@ public final class OutlinerController: ObservableObject {
         case .importLogseqGraph, .importMarkdown, .exportMarkdown:
             return !transfer.isRunning
         case .focusEditor: return listScreen == nil
+        case .zoomIn: return listScreen == nil && !isDocumentPage && (focusedBlockId != nil || hasBlockSelection)
+        case .zoomOut: return listScreen == nil && zoomedBlockId != nil
         case .newPage: return true
         case .bold, .italic, .strikethrough, .highlight:
             return focusedBlockId != nil || isDocumentPage
@@ -1085,6 +1088,8 @@ public final class OutlinerController: ObservableObject {
         case .openSettings: showSettings()
         case .goBack: goBack()
         case .goForward: goForward()
+        case .zoomIn: zoomIntoCurrentBlock()
+        case .zoomOut: zoomOutOneLevel()
         case .moveSelectionUp: moveSelectedBlocks(up: true)
         case .moveSelectionDown: moveSelectedBlocks(up: false)
         case .cycleSelectedTasks: cycleSelectedTasks()
@@ -1851,6 +1856,7 @@ public final class OutlinerController: ObservableObject {
 
     public func updateCaret(blockId: String, caret: Int) {
         guard focusedBlockId == blockId, !isComposingIME else { return }
+        draftCaret = caret
         let context = completionContext(text: draftText, caret: UInt32(caret))
         let wasEditingRef = isEditingRef
         if context != completion?.context {
@@ -2008,9 +2014,13 @@ public final class OutlinerController: ObservableObject {
         }
     }
 
+    public func canToggleCollapse(_ row: FfiFlatBlockRow) -> Bool {
+        row.hasChildren && row.id != zoomedBlockId
+    }
+
     public func toggleCollapse(_ blockId: String) {
         leaveBlock()
-        guard let row = rows.first(where: { $0.id == blockId }) else { return }
+        guard let row = rows.first(where: { $0.id == blockId }), canToggleCollapse(row) else { return }
         run {
             _ = try graph.applyOps(
                 ops: [.setCollapsed(id: row.id, collapsed: !row.collapsed)],
@@ -2130,9 +2140,33 @@ public final class OutlinerController: ObservableObject {
         loadView()
     }
 
+    public func zoomIntoCurrentBlock() {
+        if let blockId = focusedBlockId {
+            let caret = draftCaret
+            zoom(into: blockId)
+            focusBlock(blockId, cursorOffset: caret)
+        } else if let blockId = selectionFocusId ?? selectionAnchorId ?? orderedSelectedBlockIds().first {
+            zoom(into: blockId)
+            selectBlock(blockId)
+        }
+    }
+
     public func zoomOutOneLevel() {
-        guard zoomedBlockId != nil, breadcrumb.count >= 2 else { return }
+        guard let cameFrom = zoomedBlockId, breadcrumb.count >= 2 else { return }
+        let editing = focusedBlockId.map { (id: $0, caret: draftCaret) }
+        let selected = selectionFocusId ?? selectionAnchorId
         zoomOut(to: breadcrumb[breadcrumb.count - 2])
+        if let editing {
+            if rows.contains(where: { $0.id == editing.id }) {
+                focusBlock(editing.id, cursorOffset: editing.caret)
+            } else {
+                focusBlock(cameFrom)
+            }
+        } else if let selected, rows.contains(where: { $0.id == selected }) {
+            selectBlock(selected)
+        } else {
+            selectBlock(cameFrom)
+        }
     }
 
     public func moveFocusedBlock(up: Bool, caret: Int) {
@@ -2150,7 +2184,7 @@ public final class OutlinerController: ObservableObject {
     }
 
     public func toggleFocusedCollapse(caret: Int) {
-        guard let blockId = focusedBlockId, let row = rows.first(where: { $0.id == blockId }), row.hasChildren else { return }
+        guard let blockId = focusedBlockId, let row = rows.first(where: { $0.id == blockId }), canToggleCollapse(row) else { return }
         flushDraft()
         let caretFromEnd = TextOffsets.length(draftText) - caret
         run {
@@ -2492,6 +2526,7 @@ public final class OutlinerController: ObservableObject {
 
     private func requestCursor(_ offset: Int) {
         requestedCursorOffset = offset
+        draftCaret = offset
         cursorRequestSeq &+= 1
     }
 }

@@ -217,6 +217,8 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
     case findInPage
     case expandAll
     case collapseAll
+    case zoomIn
+    case zoomOut
     case toggleFavorite
     case renamePage
     case deletePage
@@ -280,6 +282,8 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .findInPage: return "Find in Page"
         case .expandAll: return "Expand All Blocks"
         case .collapseAll: return "Collapse All Blocks"
+        case .zoomIn: return "Zoom Into Block"
+        case .zoomOut: return "Zoom Out One Level"
         case .toggleFavorite: return "Toggle Favorite"
         case .renamePage: return "Rename Page"
         case .deletePage: return "Delete Page…"
@@ -334,6 +338,8 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .findInPage: return "search filter text highlight"
         case .expandAll: return "unfold open tree"
         case .collapseAll: return "fold close tree"
+        case .zoomIn: return "focus enter open bullet task subtasks children drill down"
+        case .zoomOut: return "up parent leave exit unzoom"
         case .toggleFavorite: return "star pin bookmark"
         case .renamePage: return "title edit"
         case .deletePage: return "remove trash"
@@ -369,7 +375,8 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .openPalette, .goToToday, .openJournals, .openAllPages, .openTasks, .searchShortcuts, .openShortcuts,
              .goBack, .goForward, .previousDay, .nextDay:
             return .navigation
-        case .newPage, .focusEditor, .findInPage, .expandAll, .collapseAll, .toggleFavorite, .renamePage, .deletePage,
+        case .newPage, .focusEditor, .findInPage, .expandAll, .collapseAll, .zoomIn, .zoomOut, .toggleFavorite,
+             .renamePage, .deletePage,
              .toggleTrackedTag, .setDefaultTag, .addTagToSidebar, .editTaskTags, .markTaskWaiting, .cancelTask,
              .importLogseqGraph, .importMarkdown, .exportMarkdown, .convertToDocument, .convertToOutline, .insertTable:
             return .page
@@ -416,6 +423,8 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .findInPage: return KeyCombo(.character("f"), [.command])
         case .expandAll: return KeyCombo(.character("."), [.command, .option])
         case .collapseAll: return KeyCombo(.character("."), [.command, .shift])
+        case .zoomIn: return KeyCombo(.right, [.command, .option])
+        case .zoomOut: return KeyCombo(.left, [.command, .option])
         case .toggleFavorite: return KeyCombo(.character("d"), [.command])
         case .renamePage: return KeyCombo(.character("r"), [.command, .shift])
         case .deletePage: return nil

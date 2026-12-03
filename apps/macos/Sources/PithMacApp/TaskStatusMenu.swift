@@ -44,14 +44,15 @@ struct TaskStatusButton: View {
     let height: CGFloat
     let onOpenMenu: (CGRect) -> Void
     let onToggleDone: () -> Void
+    var onZoomIn: (() -> Void)? = nil
     @State private var anchor = AnchorBox()
 
     var body: some View {
         Button {
-            if NSEvent.modifierFlags.contains(.option) {
-                onToggleDone()
-            } else {
-                onOpenMenu(anchor.rootFrame())
+            switch TaskMarkClick.resolve(NSEvent.modifierFlags, canZoom: onZoomIn != nil) {
+            case .toggleDone: onToggleDone()
+            case .zoomIn: onZoomIn?()
+            case .openMenu: onOpenMenu(anchor.rootFrame())
             }
         } label: {
             StatusIcon(status: status, progress: progress, style: style)
@@ -60,8 +61,8 @@ struct TaskStatusButton: View {
         }
         .buttonStyle(PressButtonStyle(scale: 0.88))
         .cursor(.pointingHand)
-        .help("Set status · ⌥-click marks done")
-        .accessibilityHint("Option-click to mark done")
+        .help(TaskMarkClick.help(canZoom: onZoomIn != nil))
+        .accessibilityHint(onZoomIn == nil ? "Option-click to mark done" : "Option-click to mark done, Command-click to zoom in")
         .background(AnchorView(box: anchor).allowsHitTesting(false))
     }
 }
