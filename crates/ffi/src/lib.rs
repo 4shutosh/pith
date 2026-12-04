@@ -14,9 +14,10 @@ use pith_core::{
     ApplyResult, Backlink, BlockContext, BlockKind, BlockLocation, BlockProp, ChangeCursor,
     ChangeEntry, ChangeFeed, ContextLine, DocumentBaseParagraph, DocumentDiagram, DocumentLine,
     DocumentParagraph, DocumentParagraphStyle, DocumentRun, DocumentTable, DocumentView,
-    EditOutcome, Error, FlatBlockRow, GraphChanges, Id, LineKind, LinkPreview, Op, Origin, Page,
-    PageMatch, PageSummary, PageWindow, PreviewLine, RenderedSpan, SearchHit, Store, TaskCounts,
-    TaskFilter, TaskItem, TaskRollup, TaskState, TrackedTag, TxMeta, UnlinkedRef, order,
+    DropPlacement, EditOutcome, Error, FlatBlockRow, GraphChanges, Id, LineKind, LinkPreview, Op,
+    Origin, Page, PageMatch, PageSummary, PageWindow, PreviewLine, RenderedSpan, SearchHit, Store,
+    TaskCounts, TaskFilter, TaskItem, TaskRollup, TaskState, TrackedTag, TxMeta, UnlinkedRef,
+    order,
 };
 use thiserror::Error;
 use uuid::Uuid;
@@ -388,6 +389,23 @@ impl From<FfiTaskState> for TaskState {
             FfiTaskState::Waiting => Self::Waiting,
             FfiTaskState::Done => Self::Done,
             FfiTaskState::Canceled => Self::Canceled,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiDropPlacement {
+    Before,
+    After,
+    Inside,
+}
+
+impl From<FfiDropPlacement> for DropPlacement {
+    fn from(placement: FfiDropPlacement) -> Self {
+        match placement {
+            FfiDropPlacement::Before => Self::Before,
+            FfiDropPlacement::After => Self::After,
+            FfiDropPlacement::Inside => Self::Inside,
         }
     }
 }
@@ -891,6 +909,77 @@ pub struct FfiApplyResult {
     pub txn_id: Option<String>,
     pub applied_count: u32,
     pub pages_changed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiDocumentCaret {
+    InBlock { block_id: String, offset: u32 },
+    BeforeBlock { block_id: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiDocumentEdit {
+    pub start: u32,
+    pub end: u32,
+    pub replacement: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiDocumentPatch {
+    pub page: FfiPage,
+    pub properties: Vec<FfiBlockProp>,
+    pub first: u32,
+    pub removed: u32,
+    pub paragraphs: Vec<FfiDocumentParagraph>,
+    pub text_start: u32,
+    pub text_end: u32,
+    pub text: String,
+}
+
+impl From<pith_core::DocumentPatch> for FfiDocumentPatch {
+    fn from(patch: pith_core::DocumentPatch) -> Self {
+        FfiDocumentPatch {
+            page: patch.page.into(),
+            properties: patch.properties.into_iter().map(Into::into).collect(),
+            first: patch.first,
+            removed: patch.removed,
+            paragraphs: patch.paragraphs.into_iter().map(Into::into).collect(),
+            text_start: patch.text_start,
+            text_end: patch.text_end,
+            text: patch.text,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiDocumentEditResult {
+    pub applied: FfiApplyResult,
+    pub caret: Option<FfiDocumentCaret>,
+    pub caret_offset: Option<u32>,
+    pub patch: Option<FfiDocumentPatch>,
+}
+
+impl From<pith_core::DocumentEditResult> for FfiDocumentEditResult {
+    fn from(result: pith_core::DocumentEditResult) -> Self {
+        FfiDocumentEditResult {
+            patch: None,
+            caret_offset: None,
+            applied: result.applied.into(),
+            caret: result.caret.map(|caret| match caret {
+                pith_core::DocumentCaret::InBlock { block_id, offset } => {
+                    FfiDocumentCaret::InBlock {
+                        block_id: block_id.to_string(),
+                        offset,
+                    }
+                }
+                pith_core::DocumentCaret::BeforeBlock { block_id } => {
+                    FfiDocumentCaret::BeforeBlock {
+                        block_id: block_id.to_string(),
+                    }
+                }
+            }),
+        }
+    }
 }
 
 impl From<ApplyResult> for FfiApplyResult {
@@ -1422,6 +1511,7 @@ pub struct FfiDocumentParagraph {
     pub start: u32,
     pub end: u32,
     pub prefix_len: u32,
+    pub text_hash: u64,
     pub kind: FfiBlockKind,
     pub task_state: Option<String>,
     pub runs: Vec<FfiDocumentRun>,
@@ -1439,6 +1529,7 @@ impl From<DocumentParagraph> for FfiDocumentParagraph {
             start: p.start,
             end: p.end,
             prefix_len: p.prefix_len,
+            text_hash: p.text_hash,
             kind: p.kind.into(),
             task_state: p.task_state,
             runs: p.runs.into_iter().map(Into::into).collect(),
@@ -1818,11 +1909,10 @@ impl PithGraph {
         &self,
         page_id: String,
         base: Vec<FfiDocumentParagraph>,
-        edit_start: u32,
-        edit_end: u32,
-        replacement: String,
+        edit: FfiDocumentEdit,
         meta: FfiTxMeta,
-    ) -> Result<FfiApplyResult, FfiError> {
+        with_patch: bool,
+    ) -> Result<FfiDocumentEditResult, FfiError> {
         let parsed = parse_id(&page_id)?;
         let base = base
             .iter()
@@ -1834,20 +1924,33 @@ impl PithGraph {
                     end: p.end,
                     depth: p.depth,
                     prefix_len: p.prefix_len,
+                    text_hash: p.text_hash,
                 })
             })
             .collect::<Result<Vec<_>, FfiError>>()?;
         let mut store = self.store.lock().map_err(|_| FfiError::LockPoisoned)?;
-        Ok(store
-            .apply_document_edit(
-                parsed,
-                &base,
-                edit_start,
-                edit_end,
-                &replacement,
-                &meta.into(),
-            )?
-            .into())
+        let base_text_len = base.last().map_or(0, |p| p.end);
+        let edited = store.apply_document_edit(
+            parsed,
+            &base,
+            edit.start,
+            edit.end,
+            &edit.replacement,
+            &meta.into(),
+        )?;
+        let edited_caret = edited.caret;
+        let mut result: FfiDocumentEditResult = edited.into();
+        if with_patch {
+            if result.applied.txn_id.is_some() {
+                let view = store.read_document(parsed)?;
+                result.caret_offset = edited_caret.and_then(|c| view.caret_offset(c));
+                result.patch =
+                    Some(pith_core::document::document_patch(&base, base_text_len, &view).into());
+            } else if let Some(caret) = edited_caret {
+                result.caret_offset = store.caret_offset_in_base(&base, caret)?;
+            }
+        }
+        Ok(result)
     }
 
     pub fn find_in_document(
@@ -2295,6 +2398,21 @@ impl PithGraph {
         Ok(store.move_blocks_down(&ids, &meta.into())?.map(Into::into))
     }
 
+    pub fn move_blocks_to_target(
+        &self,
+        block_ids: Vec<String>,
+        target_id: String,
+        placement: FfiDropPlacement,
+        meta: FfiTxMeta,
+    ) -> Result<Option<FfiApplyResult>, FfiError> {
+        let ids = parse_ids(&block_ids)?;
+        let target_id = parse_id(&target_id)?;
+        let mut store = self.store.lock().map_err(|_| FfiError::LockPoisoned)?;
+        Ok(store
+            .move_blocks_to_target(&ids, target_id, placement.into(), &meta.into())?
+            .map(Into::into))
+    }
+
     pub fn cycle_tasks(
         &self,
         block_ids: Vec<String>,
@@ -2476,6 +2594,20 @@ impl PithGraph {
         let mut store = self.store.lock().map_err(|_| FfiError::LockPoisoned)?;
         Ok(store
             .backspace_at_start(block_id, base_version, &content, &text, &meta.into())?
+            .map(Into::into))
+    }
+
+    pub fn delete_forward_at_end(
+        &self,
+        block_id: String,
+        base_version: i64,
+        content: String,
+        meta: FfiTxMeta,
+    ) -> Result<Option<FfiEditOutcome>, FfiError> {
+        let block_id = parse_id(&block_id)?;
+        let mut store = self.store.lock().map_err(|_| FfiError::LockPoisoned)?;
+        Ok(store
+            .delete_forward_at_end(block_id, base_version, &content, &meta.into())?
             .map(Into::into))
     }
 
@@ -2698,6 +2830,32 @@ pub fn document_list_indent(
 #[uniffi::export]
 pub fn document_newline(paragraph: String, caret: u32) -> String {
     pith_core::document::document_newline(&paragraph, caret)
+}
+
+#[uniffi::export]
+pub fn document_gap_insertion(typed: String) -> String {
+    pith_core::document::document_gap_insertion(&typed)
+}
+
+#[uniffi::export]
+pub fn document_edit_is_local(
+    segment: String,
+    depth: u32,
+    start: u32,
+    end: u32,
+    replacement: String,
+) -> bool {
+    pith_core::document::document_edit_is_local(&segment, depth, start, end, &replacement)
+}
+
+#[uniffi::export]
+pub fn document_text_offset(
+    segment: String,
+    depth: u32,
+    prefix_len: u32,
+    content_offset: u32,
+) -> u32 {
+    pith_core::document::document_text_offset(&segment, depth, prefix_len, content_offset)
 }
 
 #[uniffi::export]

@@ -244,9 +244,9 @@ fn editing_one_block_never_mangles_unrelated_blocks_and_emits_single_update_op()
         )
         .expect("edit");
 
-    assert_eq!(res.applied_ops.len(), 1);
+    assert_eq!(res.applied.applied_ops.len(), 1);
     assert_eq!(
-        res.applied_ops[0],
+        res.applied.applied_ops[0],
         Op::UpdateBlock {
             id: b_target,
             content: "target!".to_string(),
@@ -394,7 +394,7 @@ fn unclosed_fence_in_one_paragraph_never_swallows_following_blocks() {
     let res = store
         .apply_document_edit(page_id, &base, b_start, b_start, "```", &meta("open fence"))
         .expect("edit");
-    assert_eq!(res.applied_ops.len(), 1);
+    assert_eq!(res.applied.applied_ops.len(), 1);
 
     let after = store.read_document(page_id).expect("after");
     assert_eq!(after.paragraphs.len(), 4);
@@ -730,7 +730,7 @@ fn split_mid_paragraph_preserves_first_id_and_backlinks_and_normalizes_crlf() {
     assert_ne!(doc.paragraphs[1].block_id, p1);
     assert_eq!(store.backlinks(p1).expect("backlinks").len(), 1);
 
-    let txn_id = split_res.txn_id.expect("txn");
+    let txn_id = split_res.applied.txn_id.expect("txn");
     store
         .undo(txn_id, &meta("undo split"), false)
         .expect("undo");
@@ -798,7 +798,7 @@ fn merge_across_blank_line_keeps_first_id_pins_links_and_undoes() {
             .is_some()
     );
 
-    let txn_id = merge_res.txn_id.expect("txn");
+    let txn_id = merge_res.applied.txn_id.expect("txn");
     store
         .undo(txn_id, &meta("undo merge"), false)
         .expect("undo");
@@ -862,7 +862,7 @@ fn multi_paragraph_paste_preserves_prefix_and_suffix_ids() {
     assert_eq!(doc.paragraphs[4].block_id, p3);
     assert_eq!(store.get_block(p1).expect("p1").expect("some").version, 1);
     assert_eq!(store.get_block(p3).expect("p3").expect("some").version, 1);
-    assert_eq!(res.applied_ops.len(), 3);
+    assert_eq!(res.applied.applied_ops.len(), 3);
 }
 
 #[test]
@@ -1225,7 +1225,7 @@ fn typing_on_the_blank_line_between_paragraphs_adds_a_paragraph_there() {
     let result = store
         .apply_document_edit(page_id, &base, 39, 39, "new", &meta("gap"))
         .expect("gap insert");
-    assert_eq!(result.applied_ops.len(), 1);
+    assert_eq!(result.applied.applied_ops.len(), 1);
     let doc = store.read_document(page_id).expect("read");
     assert_eq!(
         doc.text,

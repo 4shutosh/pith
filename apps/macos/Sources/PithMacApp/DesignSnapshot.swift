@@ -221,10 +221,9 @@ enum DesignSnapshot {
         _ = try controller.graph.applyDocumentEdit(
             pageId: page.id,
             base: empty.paragraphs,
-            editStart: 0,
-            editEnd: 0,
-            replacement: "status:: draft\nsource:: [[Reading list]]\n\n" + documentSceneText + "\n\n```mermaid\n" + documentSceneDiagram + "\n```",
-            meta: meta
+            edit: FfiDocumentEdit(start: 0, end: 0, replacement: "status:: draft\nsource:: [[Reading list]]\n\n" + documentSceneText + "\n\n```mermaid\n" + documentSceneDiagram + "\n```"),
+            meta: meta,
+            withPatch: false
         )
         controller.applyChanges()
         return page.id

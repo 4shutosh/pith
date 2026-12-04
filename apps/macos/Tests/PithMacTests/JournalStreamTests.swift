@@ -25,6 +25,82 @@ final class JournalStreamTests: XCTestCase {
         return controller
     }
 
+    func testTheStreamMovesToTheNewDayWhenTheDateChangesWhileTheAppStaysOpen() throws {
+        let graph = try PithGraph.openInMemory()
+        try seedJournal(graph, "2026-12-03", ["yesterday's note"])
+        var today = "2026-12-03"
+        let controller = try OutlinerController(graph: graph, today: { today })
+
+        XCTAssertEqual(controller.journalSections.map(\.title), ["2026-12-03"])
+        XCTAssertEqual(controller.rows.map(\.renderedContent), ["yesterday's note"])
+
+        today = "2026-12-04"
+        controller.pollExternalChanges()
+
+        XCTAssertEqual(controller.todayTitle, "2026-12-04")
+        XCTAssertTrue(controller.isJournalStream)
+        XCTAssertEqual(controller.pageTitle, "2026-12-04")
+        XCTAssertEqual(controller.journalSections.map(\.title), ["2026-12-04", "2026-12-03"])
+        XCTAssertEqual(controller.rows.map(\.renderedContent), ["yesterday's note"])
+        XCTAssertFalse(controller.canGoBack)
+    }
+
+    func testTheDayChangeWaitsUntilEditingInTheStreamEnds() throws {
+        let graph = try PithGraph.openInMemory()
+        var today = "2026-12-03"
+        let controller = try OutlinerController(graph: graph, today: { today })
+        controller.ensureFirstBlockAndFocus()
+
+        today = "2026-12-04"
+        controller.pollExternalChanges()
+        XCTAssertEqual(controller.todayTitle, "2026-12-03")
+        XCTAssertNotNil(controller.focusedBlockId)
+
+        controller.blurFocus()
+        controller.pollExternalChanges()
+        XCTAssertEqual(controller.todayTitle, "2026-12-04")
+        XCTAssertEqual(controller.journalSections.first?.title, "2026-12-04")
+    }
+
+    func testTheDayChangeWaitsUntilBlockSelectionInTheStreamEnds() throws {
+        let graph = try PithGraph.openInMemory()
+        try seedJournal(graph, "2026-12-03", ["first", "second"])
+        var today = "2026-12-03"
+        let controller = try OutlinerController(graph: graph, today: { today })
+        controller.selectBlockRange(from: controller.rows[0].id, to: controller.rows[1].id)
+        XCTAssertTrue(controller.hasBlockSelection)
+
+        today = "2026-12-04"
+        controller.pollExternalChanges()
+        XCTAssertEqual(controller.todayTitle, "2026-12-03")
+        XCTAssertTrue(controller.hasBlockSelection)
+
+        controller.clearSelection()
+        controller.pollExternalChanges()
+        XCTAssertEqual(controller.todayTitle, "2026-12-04")
+        XCTAssertEqual(controller.journalSections.first?.title, "2026-12-04")
+    }
+
+    func testTheDayChangeLeavesAnOpenPageInPlaceAndJournalsOpenTheNewDay() throws {
+        let graph = try PithGraph.openInMemory()
+        let pageId = newId()
+        _ = try graph.applyOps(
+            ops: [.createPage(id: pageId, title: "Reading list", journalDay: nil, documentMode: false)],
+            meta: setup
+        )
+        var today = "2026-12-03"
+        let controller = try OutlinerController(graph: graph, today: { today })
+        controller.selectPage(pageId)
+
+        today = "2026-12-04"
+        controller.pollExternalChanges()
+        XCTAssertEqual(controller.selectedPageId, pageId)
+        XCTAssertEqual(controller.todayTitle, "2026-12-04")
+
+        controller.openTodayJournal()
+        XCTAssertEqual(controller.journalSections.first?.title, "2026-12-04")
+    }
+
     func testTheStreamShowsTodayThenPastDaysWithContentNewestFirst() throws {
         let graph = try PithGraph.openInMemory()
         try seedJournal(graph, "2020-01-02", ["older"])

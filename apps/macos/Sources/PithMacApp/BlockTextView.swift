@@ -5,6 +5,10 @@ import SwiftUI
 
 final class PithTextView: EditorTextView {
     var onActivate: ((Int) -> Void)?
+    var onActivateForMouse: ((Int) -> Void)?
+    var onCrossBlockDrag: ((NSPoint, NSEvent) -> Void)?
+    var editableTextProvider: (() -> String)?
+    var displayToEditUTF16: ((Int) -> Int)?
     var onShiftClick: (() -> Void)?
     var onCommandReturn: ((Int) -> Void)?
     var onMoveBlock: ((Bool, Int) -> Void)?
@@ -13,6 +17,8 @@ final class PithTextView: EditorTextView {
     var onPaste: ((String, Int, Int) -> Bool)?
     var onSelectAllBeyondText: (() -> Void)?
     var shortcuts: ShortcutStore?
+    var registeredBlockId: String?
+    weak var rowRegistry: OutlinerRowRegistry?
 
     private var caret: Int {
         TextOffsets.scalar(fromUTF16: selectedRange().location, in: string)
@@ -81,19 +87,83 @@ final class PithTextView: EditorTextView {
 
     override func mouseDown(with event: NSEvent) {
         dismissHoverPreview()
-        if event.modifierFlags.contains(.shift), !isEditable {
-            onShiftClick?()
+        if !isEditable {
+            if event.modifierFlags.contains(.shift) {
+                onShiftClick?()
+                return
+            }
+            let point = convert(event.locationInWindow, from: nil)
+            if event.clickCount == 1, openLink(at: point) {
+                return
+            }
+            let displayIndex = characterIndexForInsertion(at: point)
+            let editText = editableTextProvider?() ?? string
+            let editUTF16 = min(displayToEditUTF16?(displayIndex) ?? displayIndex, (editText as NSString).length)
+            let editScalar = TextOffsets.scalar(fromUTF16: editUTF16, in: editText)
+            onActivateForMouse?(editScalar)
+            isEditable = true
+            isSelectable = true
+            if let storage = textStorage {
+                storage.setAttributedString(NSAttributedString(string: editText, attributes: BlockStyle.editingAttributes))
+                BlockStyle.applyHighlights(to: storage, highlights: PithCore.highlight(text: editText))
+                if let container = textContainer {
+                    layoutManager?.ensureLayout(for: container)
+                }
+            }
+            typingAttributes = BlockStyle.editingAttributes
+            window?.makeFirstResponder(self)
+            window?.invalidateCursorRects(for: self)
+            setSelectedRange(NSRange(location: editUTF16, length: 0))
+            if event.clickCount >= 2 {
+                super.mouseDown(with: event)
+                return
+            }
+            trackMouseSelection(anchorUTF16: editUTF16)
             return
         }
-        guard !isEditable else {
+        if event.clickCount >= 2
+            || event.modifierFlags.contains(.shift)
+            || event.modifierFlags.contains(.control)
+            || event.modifierFlags.contains(.option)
+            || hasMarkedText() {
             super.mouseDown(with: event)
             return
         }
         let point = convert(event.locationInWindow, from: nil)
-        if openLink(at: point) {
+        let anchor = characterIndexForInsertion(at: point)
+        let existing = selectedRange()
+        if existing.length > 0, anchor >= existing.location, anchor < NSMaxRange(existing) {
+            super.mouseDown(with: event)
             return
         }
-        onActivate?(characterIndexForInsertion(at: point))
+        window?.makeFirstResponder(self)
+        setSelectedRange(NSRange(location: anchor, length: 0))
+        trackMouseSelection(anchorUTF16: anchor)
+    }
+
+    private func trackMouseSelection(anchorUTF16: Int) {
+        guard let window else { return }
+        var crossedBlock = false
+        while let nextEvent = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+            if nextEvent.type == .leftMouseUp {
+                break
+            }
+            if !crossedBlock {
+                let local = convert(nextEvent.locationInWindow, from: nil)
+                if local.y < -4 || local.y > bounds.height + 4 {
+                    crossedBlock = true
+                    setSelectedRange(NSRange(location: 0, length: 0))
+                    onCrossBlockDrag?(nextEvent.locationInWindow, nextEvent)
+                } else {
+                    let current = characterIndexForInsertion(at: local)
+                    let lo = min(anchorUTF16, current)
+                    let hi = max(anchorUTF16, current)
+                    setSelectedRange(NSRange(location: lo, length: hi - lo))
+                }
+            } else {
+                onCrossBlockDrag?(nextEvent.locationInWindow, nextEvent)
+            }
+        }
     }
 
     override func selectAll(_ sender: Any?) {
@@ -162,7 +232,7 @@ final class PithTextView: EditorTextView {
 
     func isCaretOnLastVisualLine() -> Bool {
         let length = (string as NSString).length
-        return lineRect(forCharacter: selectedRange().location).minY >= lineRect(forCharacter: length).minY
+        return lineRect(forCharacter: NSMaxRange(selectedRange())).minY >= lineRect(forCharacter: length).minY
     }
 
     private func lineRect(forCharacter index: Int) -> NSRect {
@@ -232,6 +302,8 @@ struct BlockTextView: NSViewRepresentable {
     let requestedCursorOffset: Int?
     let cursorRequestSeq: UInt64
     let onActivate: (Int) -> Void
+    var onActivateForMouse: ((Int) -> Void)? = nil
+    var onCrossBlockDrag: ((NSPoint, NSEvent) -> Void)? = nil
     var onShiftClick: () -> Void = {}
     let onOpenPage: (String) -> Void
     var onRestoreDeletedPage: (String, String) -> Void = { _, _ in }
@@ -242,10 +314,13 @@ struct BlockTextView: NSViewRepresentable {
     let onReturn: (Int) -> Void
     let onCycleTask: (Int) -> Void
     let onBackspaceAtStart: () -> Void
+    var onDeleteForwardAtEnd: () -> Void = {}
     let onTab: () -> Void
     let onShiftTab: () -> Void
     let onMoveUp: (Int) -> Void
     let onMoveDown: (Int) -> Void
+    var onMoveLeftAtStart: () -> Void = {}
+    var onMoveRightAtEnd: () -> Void = {}
     var onExtendSelectionUp: () -> Void = {}
     var onExtendSelectionDown: () -> Void = {}
     var onSelectAllBeyondText: () -> Void = {}
@@ -259,6 +334,7 @@ struct BlockTextView: NSViewRepresentable {
     var onCopyMarkdown: () -> Void = {}
     var onPaste: (String, Int, Int) -> Bool = { _, _, _ in false }
     var shortcuts: ShortcutStore? = nil
+    var rowRegistry: OutlinerRowRegistry? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -294,16 +370,37 @@ struct BlockTextView: NSViewRepresentable {
         configure(textView, context: context)
     }
 
+    static func dismantleNSView(_ textView: PithTextView, coordinator: Coordinator) {
+        if let blockId = textView.registeredBlockId {
+            textView.rowRegistry?.unregister(textView, for: blockId)
+        }
+        coordinator.closePopover()
+    }
+
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: PithTextView, context: Context) -> CGSize? {
         let width = proposal.width ?? (nsView.frame.width > 0 ? nsView.frame.width : BlockStyle.fallbackWidth)
         return CGSize(width: width, height: nsView.fittingHeight(forWidth: width))
     }
 
     private func configure(_ textView: PithTextView, context: Context) {
+        if textView.registeredBlockId != blockId || textView.rowRegistry !== rowRegistry {
+            if let previous = textView.registeredBlockId {
+                textView.rowRegistry?.unregister(textView, for: previous)
+            }
+            textView.registeredBlockId = blockId
+            textView.rowRegistry = rowRegistry
+            rowRegistry?.register(textView, for: blockId)
+        }
         textView.onActivate = { index in
             let editUTF16 = BlockPresentation.editUTF16Offset(forDisplayUTF16: index, in: runs)
             let editText = runs.map(\.source).joined()
             onActivate(TextOffsets.scalar(fromUTF16: editUTF16, in: editText))
+        }
+        textView.onActivateForMouse = onActivateForMouse ?? onActivate
+        textView.onCrossBlockDrag = onCrossBlockDrag
+        textView.editableTextProvider = { runs.map(\.source).joined() }
+        textView.displayToEditUTF16 = { index in
+            BlockPresentation.editUTF16Offset(forDisplayUTF16: index, in: runs)
         }
         textView.insertionPointColor = Theme.nsCaret
         textView.selectedTextAttributes = [
@@ -506,6 +603,23 @@ struct BlockTextView: NSViewRepresentable {
                 let selection = view.selectedRange()
                 guard selection.location == 0, selection.length == 0 else { return false }
                 parent.onBackspaceAtStart()
+                return true
+            case #selector(NSResponder.deleteForward(_:)):
+                let selection = view.selectedRange()
+                let length = (view.string as NSString).length
+                guard selection.location == length, selection.length == 0 else { return false }
+                parent.onDeleteForwardAtEnd()
+                return true
+            case #selector(NSResponder.moveLeft(_:)):
+                let selection = view.selectedRange()
+                guard selection.location == 0, selection.length == 0 else { return false }
+                parent.onMoveLeftAtStart()
+                return true
+            case #selector(NSResponder.moveRight(_:)):
+                let selection = view.selectedRange()
+                let length = (view.string as NSString).length
+                guard selection.location == length, selection.length == 0 else { return false }
+                parent.onMoveRightAtEnd()
                 return true
             case #selector(NSResponder.insertTab(_:)):
                 parent.onTab()

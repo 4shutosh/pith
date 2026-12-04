@@ -26,9 +26,11 @@ pub use api::{
 
 pub use changes::{ChangeCursor, GraphChanges};
 pub use document::{
-    DocumentBaseParagraph, DocumentDiagram, DocumentLine, DocumentParagraph,
-    DocumentParagraphStyle, DocumentRun, DocumentTable, DocumentView, LineKind,
+    DocumentBaseParagraph, DocumentCaret, DocumentDiagram, DocumentEditResult, DocumentLine,
+    DocumentParagraph, DocumentParagraphStyle, DocumentPatch, DocumentRun, DocumentTable,
+    DocumentView, LineKind,
 };
+pub use editor::DropPlacement;
 pub use error::{Error, Result};
 pub use id::Id;
 pub use ops::Op;

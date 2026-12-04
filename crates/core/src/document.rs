@@ -29,6 +29,7 @@ pub struct DocumentBaseParagraph {
     pub end: u32,
     pub depth: u32,
     pub prefix_len: u32,
+    pub text_hash: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,6 +90,7 @@ pub struct DocumentParagraph {
     pub start: u32,
     pub end: u32,
     pub prefix_len: u32,
+    pub text_hash: u64,
     pub kind: BlockKind,
     pub task_state: Option<String>,
     pub runs: Vec<DocumentRun>,
@@ -106,6 +108,32 @@ impl DocumentParagraph {
             end: self.end,
             depth: self.depth,
             prefix_len: self.prefix_len,
+            text_hash: self.text_hash,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DocumentCaret {
+    InBlock { block_id: Id, offset: u32 },
+    BeforeBlock { block_id: Id },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentEditResult {
+    pub applied: ApplyResult,
+    pub caret: Option<DocumentCaret>,
+}
+
+impl DocumentEditResult {
+    fn unchanged(caret: Option<DocumentCaret>) -> Self {
+        DocumentEditResult {
+            applied: ApplyResult {
+                txn_id: None,
+                applied_ops: Vec::new(),
+                inverse_ops: Vec::new(),
+            },
+            caret,
         }
     }
 }
@@ -125,6 +153,139 @@ impl DocumentView {
             .map(DocumentParagraph::to_base)
             .collect()
     }
+
+    pub fn caret_offset(&self, caret: DocumentCaret) -> Option<u32> {
+        match caret {
+            DocumentCaret::InBlock { block_id, offset } => {
+                let paragraph = self.paragraphs.iter().find(|p| p.block_id == block_id)?;
+                let segment = slice_chars_range(&self.text, paragraph.start, paragraph.end);
+                Some(
+                    paragraph.start
+                        + document_text_offset(
+                            &segment,
+                            paragraph.depth,
+                            paragraph.prefix_len,
+                            offset,
+                        ),
+                )
+            }
+            DocumentCaret::BeforeBlock { block_id } => self
+                .paragraphs
+                .iter()
+                .find(|p| p.block_id == block_id)
+                .and_then(|p| p.start.checked_sub(1)),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentPatch {
+    pub page: Page,
+    pub properties: Vec<BlockProp>,
+    pub first: u32,
+    pub removed: u32,
+    pub paragraphs: Vec<DocumentParagraph>,
+    pub text_start: u32,
+    pub text_end: u32,
+    pub text: String,
+}
+
+fn hash_segment(segment: &str) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in segment.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+fn same_paragraph(old: &DocumentBaseParagraph, new: &DocumentParagraph, shift: i64) -> bool {
+    old.block_id == new.block_id
+        && old.version == new.version
+        && old.depth == new.depth
+        && old.prefix_len == new.prefix_len
+        && old.end.saturating_sub(old.start) == new.end.saturating_sub(new.start)
+        && old.text_hash == new.text_hash
+        && i64::from(old.start) + shift == i64::from(new.start)
+}
+
+pub fn document_patch(
+    base: &[DocumentBaseParagraph],
+    base_text_len: u32,
+    view: &DocumentView,
+) -> DocumentPatch {
+    let new_len = view.text.chars().count() as u32;
+    let shift = i64::from(new_len) - i64::from(base_text_len);
+    let shared = base.len().min(view.paragraphs.len());
+    let first = (0..shared)
+        .find(|&i| !same_paragraph(&base[i], &view.paragraphs[i], 0))
+        .unwrap_or(shared);
+    let mut kept_after = 0;
+    while kept_after < shared - first
+        && same_paragraph(
+            &base[base.len() - 1 - kept_after],
+            &view.paragraphs[view.paragraphs.len() - 1 - kept_after],
+            shift,
+        )
+    {
+        kept_after += 1;
+    }
+    let text_start = if first == 0 { 0 } else { base[first - 1].end };
+    let (text_end, new_end) = if kept_after == 0 {
+        (base_text_len, new_len)
+    } else {
+        (
+            base[base.len() - kept_after].start,
+            view.paragraphs[view.paragraphs.len() - kept_after].start,
+        )
+    };
+    DocumentPatch {
+        page: view.page.clone(),
+        properties: view.properties.clone(),
+        first: first as u32,
+        removed: (base.len() - kept_after - first) as u32,
+        paragraphs: view.paragraphs[first..view.paragraphs.len() - kept_after].to_vec(),
+        text_start,
+        text_end,
+        text: slice_chars_range(&view.text, text_start, new_end),
+    }
+}
+
+fn slice_chars_range(text: &str, start: u32, end: u32) -> String {
+    text.chars()
+        .skip(start as usize)
+        .take(end.saturating_sub(start) as usize)
+        .collect()
+}
+
+pub fn document_text_offset(
+    segment: &str,
+    depth: u32,
+    prefix_len: u32,
+    content_offset: u32,
+) -> u32 {
+    let raw_to_seg = raw_to_segment_offsets(segment, depth, prefix_len);
+    let last = raw_to_seg.len() - 1;
+    raw_to_seg[(content_offset as usize).min(last)]
+}
+
+pub fn document_edit_is_local(
+    segment: &str,
+    depth: u32,
+    start: u32,
+    end: u32,
+    replacement: &str,
+) -> bool {
+    let removed = slice_chars_range(segment, start, end);
+    if replacement.contains(['\n', '\r']) || removed.contains(['\n', '\r']) {
+        return false;
+    }
+    let edited = format!(
+        "{}{replacement}{}",
+        slice_chars_range(segment, 0, start),
+        slice_chars_range(segment, end, segment.chars().count() as u32)
+    );
+    format_block_segment(&unformat_block_segment(&edited, depth), depth).0 == edited
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -270,6 +431,53 @@ pub fn document_newline(paragraph: &str, caret: u32) -> String {
     }
 }
 
+pub fn document_gap_insertion(typed: &str) -> String {
+    let normalized = normalize_line_endings(typed);
+    let body = normalized.trim_matches('\n');
+    if body.is_empty() {
+        return "\n\n".to_string();
+    }
+    format!("\n{body}\n")
+}
+
+fn nested_replacement_as_content(replacement: &str, depth: u32) -> String {
+    let sibling = format!("{}- ", "  ".repeat(depth as usize));
+    let continuation = "  ".repeat((depth + 1) as usize);
+    let mut lines = replacement.split('\n');
+    let mut out = lines.next().unwrap_or_default().to_string();
+    for line in lines {
+        if let Some(rest) = line.strip_prefix(&sibling) {
+            out.push_str("\n\n");
+            out.push_str(rest);
+        } else {
+            out.push('\n');
+            out.push_str(line.strip_prefix(&continuation).unwrap_or(line));
+        }
+    }
+    out
+}
+
+fn formatting_ranges(segment: &str, depth: u32, prefix_len: u32) -> Vec<(u32, u32)> {
+    if depth == 0 {
+        return Vec::new();
+    }
+    let continuation = ((depth + 1) * 2) as usize;
+    let chars: Vec<char> = segment.chars().collect();
+    let mut ranges = vec![(0, prefix_len)];
+    for (index, ch) in chars.iter().enumerate() {
+        let line_start = index + 1;
+        if *ch == '\n'
+            && line_start + continuation <= chars.len()
+            && chars[line_start..line_start + continuation]
+                .iter()
+                .all(|c| *c == ' ')
+        {
+            ranges.push((line_start as u32, (line_start + continuation) as u32));
+        }
+    }
+    ranges
+}
+
 pub fn document_list_indent(
     paragraph: &str,
     start: u32,
@@ -392,6 +600,21 @@ fn split_on_new_blank_lines(prefix: &str, replacement: &str, suffix: &str) -> Ve
     }
 
     out
+}
+
+fn caret_in_pieces(up_to_caret: &[String], pieces: &[String], ids: &[Id]) -> Option<DocumentCaret> {
+    let index = up_to_caret.len().checked_sub(1)?;
+    if pieces.len() > up_to_caret.len() {
+        return ids
+            .get(index + 1)
+            .map(|block_id| DocumentCaret::BeforeBlock {
+                block_id: *block_id,
+            });
+    }
+    ids.get(index).map(|block_id| DocumentCaret::InBlock {
+        block_id: *block_id,
+        offset: up_to_caret[index].chars().count() as u32,
+    })
 }
 
 fn fence_state_at_end(text: &str) -> Option<Fence> {
@@ -1114,6 +1337,56 @@ impl Store {
         self.apply_ops(&ops, meta)
     }
 
+    pub fn caret_offset_in_base(
+        &self,
+        base: &[DocumentBaseParagraph],
+        caret: DocumentCaret,
+    ) -> Result<Option<u32>> {
+        match caret {
+            DocumentCaret::InBlock { block_id, offset } => {
+                let Some(paragraph) = base.iter().find(|p| p.block_id == block_id) else {
+                    return Ok(None);
+                };
+                let Some(block) = self.get_block(block_id)? else {
+                    return Ok(None);
+                };
+                let mut title_cache = HashMap::new();
+                let rendered = derive::render_content_with_cache(
+                    self.conn(),
+                    &mut title_cache,
+                    &block.content,
+                )?;
+                let (segment, _) = format_block_segment(&rendered, paragraph.depth);
+                Ok(Some(
+                    paragraph.start
+                        + document_text_offset(
+                            &segment,
+                            paragraph.depth,
+                            paragraph.prefix_len,
+                            offset,
+                        ),
+                ))
+            }
+            DocumentCaret::BeforeBlock { block_id } => Ok(base
+                .iter()
+                .find(|p| p.block_id == block_id)
+                .and_then(|p| p.start.checked_sub(1))),
+        }
+    }
+
+    pub fn read_document_patch(
+        &self,
+        page_id: Id,
+        base: &[DocumentBaseParagraph],
+        base_text_len: u32,
+    ) -> Result<DocumentPatch> {
+        Ok(document_patch(
+            base,
+            base_text_len,
+            &self.read_document(page_id)?,
+        ))
+    }
+
     pub fn read_document(&self, page_id: Id) -> Result<DocumentView> {
         let page = self
             .get_page(page_id)?
@@ -1140,6 +1413,7 @@ impl Store {
                 start: item.start,
                 end: item.end,
                 prefix_len: item.prefix_len,
+                text_hash: hash_segment(&item.segment),
                 kind,
                 task_state,
                 runs: layout.runs,
@@ -1232,7 +1506,7 @@ impl Store {
         edit_end: u32,
         replacement: &str,
         meta: &TxMeta,
-    ) -> Result<ApplyResult> {
+    ) -> Result<DocumentEditResult> {
         let _ = self
             .get_page(page_id)?
             .filter(|p| p.deleted_at.is_none())
@@ -1244,12 +1518,9 @@ impl Store {
         if base.is_empty() {
             let parts = split_markdown_blocks(&normalized_rep);
             if parts.is_empty() {
-                return Ok(ApplyResult {
-                    txn_id: None,
-                    applied_ops: Vec::new(),
-                    inverse_ops: Vec::new(),
-                });
+                return Ok(DocumentEditResult::unchanged(None));
             }
+            let mut caret = None;
             let mut ops = Vec::with_capacity(parts.len());
             let mut prev_key = self
                 .list_children(page_id, None)?
@@ -1257,8 +1528,13 @@ impl Store {
                 .map(|block| block.order_key.clone());
             for part in parts {
                 let key = order::between(prev_key.as_deref(), None)?;
+                let id = Id::new();
+                caret = Some(DocumentCaret::InBlock {
+                    block_id: id,
+                    offset: part.chars().count() as u32,
+                });
                 ops.push(Op::InsertBlock {
-                    id: Id::new(),
+                    id,
                     page_id,
                     parent_id: None,
                     order_key: key.clone(),
@@ -1266,13 +1542,16 @@ impl Store {
                 });
                 prev_key = Some(key);
             }
-            return self.apply_ops(&ops, meta);
+            let applied = self.apply_ops(&ops, meta)?;
+            return Ok(DocumentEditResult { applied, caret });
         }
 
         if let Some(next) = gap_insertion_target(base, edit_start, edit_end) {
             return self.insert_paragraphs_before(page_id, &base[next], &normalized_rep, meta);
         }
 
+        let (edit_start, edit_end) =
+            self.widen_formatting_deletion(base, edit_start, edit_end, &normalized_rep)?;
         let (first_idx, last_idx) = touched_paragraph_bounds(base, edit_start, edit_end);
         let touched_base = &base[first_idx..=last_idx];
 
@@ -1313,29 +1592,33 @@ impl Store {
             &touched_base[touched_base.len() - 1],
             edit_end.max(edit_start),
         );
-        let new_contents = split_on_new_blank_lines(&local_prefix, &normalized_rep, &local_suffix);
+        let rep_content = if touched_base[0].depth > 0 {
+            nested_replacement_as_content(&normalized_rep, touched_base[0].depth)
+        } else {
+            normalized_rep.clone()
+        };
+        let new_contents = split_on_new_blank_lines(&local_prefix, &rep_content, &local_suffix);
+        let up_to_caret = split_on_new_blank_lines(&local_prefix, &rep_content, "");
 
         let source_ids: Vec<Id> = touched_base.iter().map(|b| b.block_id).collect();
         let anchor_block = &touched_live[0].0;
         let anchor_rendered = &touched_live[0].1;
 
         if touched_base.len() == 1 && new_contents.len() == 1 {
+            let caret = caret_in_pieces(&up_to_caret, &new_contents, &[anchor_block.id]);
             if new_contents[0] == *anchor_rendered {
-                return Ok(ApplyResult {
-                    txn_id: None,
-                    applied_ops: Vec::new(),
-                    inverse_ops: Vec::new(),
-                });
+                return Ok(DocumentEditResult::unchanged(caret));
             }
             let pinned = self.pin_links(&new_contents[0], &source_ids)?;
-            return self.apply_ops(
+            let applied = self.apply_ops(
                 &[Op::UpdateBlock {
                     id: anchor_block.id,
                     content: pinned,
                     expected_version: Some(anchor_block.version),
                 }],
                 meta,
-            );
+            )?;
+            return Ok(DocumentEditResult { applied, caret });
         }
 
         let mut ops: Vec<Op> = Vec::new();
@@ -1351,6 +1634,8 @@ impl Store {
             });
         }
 
+        let mut tail_block = anchor_block.id;
+        let mut piece_ids = vec![anchor_block.id];
         if new_contents.len() > 1 {
             let siblings = self.list_children(page_id, anchor_block.parent_id)?;
             let anchor_pos = siblings
@@ -1366,42 +1651,56 @@ impl Store {
             for content in &new_contents[1..] {
                 let key = order::between(prev_key.as_deref(), next_sibling_key.as_deref())?;
                 let pinned = self.pin_links(content, &source_ids)?;
+                let id = Id::new();
                 ops.push(Op::InsertBlock {
-                    id: Id::new(),
+                    id,
                     page_id,
                     parent_id: anchor_block.parent_id,
                     order_key: key.clone(),
                     content: pinned,
                 });
+                tail_block = id;
+                piece_ids.push(id);
                 prev_key = Some(key);
             }
         }
 
-        if !deleted_blocks.is_empty() {
-            let mut anchor_last_child_key = self
-                .list_children(page_id, Some(anchor_block.id))?
+        let mut adopted: Vec<Block> = Vec::new();
+        if tail_block != anchor_block.id {
+            adopted.extend(
+                self.list_children(page_id, Some(anchor_block.id))?
+                    .into_iter()
+                    .filter(|child| !deleted_set.contains(&child.id)),
+            );
+        }
+        for del in &deleted_blocks {
+            adopted.extend(
+                self.list_children(page_id, Some(del.id))?
+                    .into_iter()
+                    .filter(|child| !deleted_set.contains(&child.id)),
+            );
+        }
+        let mut tail_last_child_key = if tail_block == anchor_block.id {
+            self.list_children(page_id, Some(anchor_block.id))?
                 .into_iter()
                 .rfind(|c| !deleted_set.contains(&c.id))
-                .map(|c| c.order_key);
+                .map(|c| c.order_key)
+        } else {
+            None
+        };
+        for child in adopted {
+            let key = order::between(tail_last_child_key.as_deref(), None)?;
+            ops.push(Op::MoveBlock {
+                id: child.id,
+                page_id,
+                parent_id: Some(tail_block),
+                order_key: key.clone(),
+                expected_version: Some(child.version),
+            });
+            tail_last_child_key = Some(key);
+        }
 
-            for del in &deleted_blocks {
-                let children = self.list_children(page_id, Some(del.id))?;
-                for child in children {
-                    if deleted_set.contains(&child.id) {
-                        continue;
-                    }
-                    let key = order::between(anchor_last_child_key.as_deref(), None)?;
-                    ops.push(Op::MoveBlock {
-                        id: child.id,
-                        page_id,
-                        parent_id: Some(anchor_block.id),
-                        order_key: key.clone(),
-                        expected_version: Some(child.version),
-                    });
-                    anchor_last_child_key = Some(key);
-                }
-            }
-
+        if !deleted_blocks.is_empty() {
             for del in deleted_blocks.iter().rev() {
                 if del.parent_id.is_some_and(|p| deleted_set.contains(&p)) {
                     continue;
@@ -1413,7 +1712,46 @@ impl Store {
             }
         }
 
-        self.apply_ops(&ops, meta)
+        let caret = caret_in_pieces(&up_to_caret, &new_contents, &piece_ids);
+        let applied = self.apply_ops(&ops, meta)?;
+        Ok(DocumentEditResult { applied, caret })
+    }
+
+    fn widen_formatting_deletion(
+        &self,
+        base: &[DocumentBaseParagraph],
+        edit_start: u32,
+        edit_end: u32,
+        replacement: &str,
+    ) -> Result<(u32, u32)> {
+        let unchanged = Ok((edit_start, edit_end));
+        if !replacement.is_empty() || edit_start == edit_end {
+            return unchanged;
+        }
+        let Some(paragraph) = base
+            .iter()
+            .find(|p| p.depth > 0 && p.start <= edit_start && edit_end <= p.end)
+        else {
+            return unchanged;
+        };
+        let Some(block) = self.get_block(paragraph.block_id)? else {
+            return unchanged;
+        };
+        if block.deleted_at.is_some() || block.version != paragraph.version {
+            return unchanged;
+        }
+        let mut title_cache = HashMap::new();
+        let rendered =
+            derive::render_content_with_cache(self.conn(), &mut title_cache, &block.content)?;
+        let (segment, _) = format_block_segment(&rendered, paragraph.depth);
+        let local_start = edit_start - paragraph.start;
+        let local_end = edit_end - paragraph.start;
+        let widened = formatting_ranges(&segment, paragraph.depth, paragraph.prefix_len)
+            .into_iter()
+            .find(|(from, to)| *from <= local_start && local_end <= *to)
+            .filter(|(from, _)| paragraph.start + from > 0)
+            .map(|(from, to)| (paragraph.start + from - 1, paragraph.start + to));
+        Ok(widened.unwrap_or((edit_start, edit_end)))
     }
 
     fn rich_blocks(
@@ -1466,7 +1804,7 @@ impl Store {
         next: &DocumentBaseParagraph,
         replacement: &str,
         meta: &TxMeta,
-    ) -> Result<ApplyResult> {
+    ) -> Result<DocumentEditResult> {
         let next_block = self
             .get_block(next.block_id)?
             .filter(|b| b.deleted_at.is_none() && b.page_id == page_id)
@@ -1485,10 +1823,16 @@ impl Store {
             contents.push(String::new());
         }
         let mut ops = Vec::with_capacity(contents.len());
+        let mut caret = None;
         for content in contents {
             let key = order::between(prev_key.as_deref(), Some(&next_block.order_key))?;
+            let id = Id::new();
+            caret = Some(DocumentCaret::InBlock {
+                block_id: id,
+                offset: content.chars().count() as u32,
+            });
             ops.push(Op::InsertBlock {
-                id: Id::new(),
+                id,
                 page_id,
                 parent_id: next_block.parent_id,
                 order_key: key.clone(),
@@ -1496,7 +1840,8 @@ impl Store {
             });
             prev_key = Some(key);
         }
-        self.apply_ops(&ops, meta)
+        let applied = self.apply_ops(&ops, meta)?;
+        Ok(DocumentEditResult { applied, caret })
     }
 
     fn project_document(

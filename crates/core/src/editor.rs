@@ -7,9 +7,16 @@ use crate::journal::resolve_journal_date;
 use crate::ops::Op;
 use crate::order;
 use crate::parser;
-use crate::store::{Store, known_links};
+use crate::store::{Store, VisibleBlock, known_links};
 use crate::tasks;
 use crate::types::{ApplyResult, Block, EditOutcome, TxMeta};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DropPlacement {
+    Before,
+    After,
+    Inside,
+}
 
 impl Store {
     pub fn start_journal(&mut self, date: Option<&str>, meta: &TxMeta) -> Result<EditOutcome> {
@@ -167,6 +174,52 @@ impl Store {
         Ok(Some(EditOutcome {
             result,
             focus_block: previous.id,
+            cursor: Some(cursor),
+        }))
+    }
+
+    pub fn delete_forward_at_end(
+        &mut self,
+        id: Id,
+        base_version: i64,
+        content: &str,
+        meta: &TxMeta,
+    ) -> Result<Option<EditOutcome>> {
+        let block = self.live_block(id)?;
+        let visible = self.visible_blocks_containing(&block)?;
+        let position = visible
+            .iter()
+            .position(|v| v.block.id == id)
+            .ok_or(Error::NotFound(id))?;
+        let Some(next) = visible.get(position + 1).map(|v| v.block.clone()) else {
+            return Ok(None);
+        };
+        if !self.list_children(next.page_id, Some(next.id))?.is_empty() {
+            return Ok(None);
+        }
+
+        let next_text = self.render_content(&next.content)?;
+        let cursor = content.chars().count() as u32;
+        let combined = format!(
+            "{}{}",
+            self.pin_links(content, &[id])?,
+            self.pin_links(&next_text, &[next.id])?
+        );
+        let ops = vec![
+            Op::UpdateBlock {
+                id,
+                content: combined,
+                expected_version: Some(base_version),
+            },
+            Op::DeleteBlock {
+                id: next.id,
+                expected_version: Some(next.version),
+            },
+        ];
+        let result = self.apply_ops(&ops, meta)?;
+        Ok(Some(EditOutcome {
+            result,
+            focus_block: id,
             cursor: Some(cursor),
         }))
     }
@@ -893,6 +946,126 @@ impl Store {
         self.move_blocks_vertical(ids, false, meta)
     }
 
+    pub fn move_blocks_to_target(
+        &mut self,
+        ids: &[Id],
+        target_id: Id,
+        placement: DropPlacement,
+        meta: &TxMeta,
+    ) -> Result<Option<ApplyResult>> {
+        let roots = self.selected_roots_in_order(ids)?;
+        if roots.is_empty() {
+            return Ok(None);
+        }
+        let root_set: HashSet<Id> = roots.iter().map(|b| b.id).collect();
+        let target = self.live_block(target_id)?;
+
+        let mut ancestor = Some(target.id);
+        while let Some(current) = ancestor {
+            if root_set.contains(&current) {
+                return Ok(None);
+            }
+            ancestor = self.live_block(current)?.parent_id;
+        }
+
+        let dest_page_id = target.page_id;
+        let (dest_parent_id, lower, upper, expand_target) = match placement {
+            DropPlacement::Before => {
+                let siblings = self.list_children(dest_page_id, target.parent_id)?;
+                let target_pos = sibling_position(&siblings, target.id)?;
+                if target_pos >= roots.len()
+                    && siblings[target_pos - roots.len()..target_pos]
+                        .iter()
+                        .zip(&roots)
+                        .all(|(s, r)| s.id == r.id)
+                {
+                    return Ok(None);
+                }
+                let remaining: Vec<&Block> = siblings
+                    .iter()
+                    .filter(|b| !root_set.contains(&b.id))
+                    .collect();
+                let pos = remaining
+                    .iter()
+                    .position(|b| b.id == target.id)
+                    .ok_or(Error::NotFound(target.id))?;
+                let lower = pos.checked_sub(1).map(|i| remaining[i].order_key.clone());
+                (
+                    target.parent_id,
+                    lower,
+                    Some(target.order_key.clone()),
+                    false,
+                )
+            }
+            DropPlacement::After => {
+                let siblings = self.list_children(dest_page_id, target.parent_id)?;
+                let target_pos = sibling_position(&siblings, target.id)?;
+                if target_pos + 1 + roots.len() <= siblings.len()
+                    && siblings[target_pos + 1..target_pos + 1 + roots.len()]
+                        .iter()
+                        .zip(&roots)
+                        .all(|(s, r)| s.id == r.id)
+                {
+                    return Ok(None);
+                }
+                let remaining: Vec<&Block> = siblings
+                    .iter()
+                    .filter(|b| !root_set.contains(&b.id))
+                    .collect();
+                let pos = remaining
+                    .iter()
+                    .position(|b| b.id == target.id)
+                    .ok_or(Error::NotFound(target.id))?;
+                let upper = remaining.get(pos + 1).map(|b| b.order_key.clone());
+                (
+                    target.parent_id,
+                    Some(target.order_key.clone()),
+                    upper,
+                    false,
+                )
+            }
+            DropPlacement::Inside => {
+                let children = self.list_children(dest_page_id, Some(target.id))?;
+                if !target.collapsed
+                    && children.len() >= roots.len()
+                    && children[..roots.len()]
+                        .iter()
+                        .zip(&roots)
+                        .all(|(c, r)| c.id == r.id)
+                {
+                    return Ok(None);
+                }
+                let remaining: Vec<&Block> = children
+                    .iter()
+                    .filter(|b| !root_set.contains(&b.id))
+                    .collect();
+                let upper = remaining.first().map(|b| b.order_key.clone());
+                (Some(target.id), None, upper, target.collapsed)
+            }
+        };
+
+        let mut ops = Vec::with_capacity(roots.len() + usize::from(expand_target));
+        if expand_target {
+            ops.push(Op::SetCollapsed {
+                id: target.id,
+                collapsed: false,
+            });
+        }
+        let mut prev = lower;
+        for root in &roots {
+            let key = order::between(prev.as_deref(), upper.as_deref())?;
+            ops.push(Op::MoveBlock {
+                id: root.id,
+                page_id: dest_page_id,
+                parent_id: dest_parent_id,
+                order_key: key.clone(),
+                expected_version: Some(root.version),
+            });
+            prev = Some(key);
+        }
+        Ok(Some(self.apply_ops(&ops, meta)?))
+    }
+
     fn move_blocks_vertical(
         &mut self,
         ids: &[Id],
@@ -978,6 +1151,22 @@ impl Store {
             });
         }
         Ok(Some(self.apply_ops(&ops, meta)?))
+    }
+
+    fn visible_blocks_containing(&self, block: &Block) -> Result<Vec<VisibleBlock>> {
+        let visible = self.visible_blocks(block.page_id)?;
+        if visible.iter().any(|v| v.block.id == block.id) {
+            return Ok(visible);
+        }
+        let mut ancestor_id = block.parent_id;
+        while let Some(current_id) = ancestor_id {
+            let ancestor = self.live_block(current_id)?;
+            if ancestor.collapsed {
+                return self.walk_tree(block.page_id, Some(ancestor.id), false);
+            }
+            ancestor_id = ancestor.parent_id;
+        }
+        self.walk_tree(block.page_id, None, true)
     }
 
     fn selected_roots_in_order(&self, ids: &[Id]) -> Result<Vec<Block>> {

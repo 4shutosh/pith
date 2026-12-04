@@ -22,6 +22,45 @@ public struct DocumentEdit: Equatable {
         )
     }
 
+    public func applied(to text: String) -> String? {
+        let scalars = text.unicodeScalars
+        guard start >= 0, end >= start,
+              let from = scalars.index(scalars.startIndex, offsetBy: start, limitedBy: scalars.endIndex),
+              let to = scalars.index(from, offsetBy: end - start, limitedBy: scalars.endIndex) else {
+            return nil
+        }
+        return String(scalars[..<from]) + replacement + String(scalars[to...])
+    }
+
+    public func then(_ next: DocumentEdit, producing final: String) -> DocumentEdit? {
+        let replaced = replacement.unicodeScalars.count
+        let low = min(start, next.start)
+        let highAfterFirst = max(start + replaced, next.end)
+        let highBefore = highAfterFirst - replaced + (end - start)
+        let highFinal = highAfterFirst + next.replacement.unicodeScalars.count - (next.end - next.start)
+        let scalars = final.unicodeScalars
+        guard low >= 0, highBefore >= low, highFinal >= low,
+              let from = scalars.index(scalars.startIndex, offsetBy: low, limitedBy: scalars.endIndex),
+              let to = scalars.index(from, offsetBy: highFinal - low, limitedBy: scalars.endIndex) else {
+            return nil
+        }
+        return DocumentEdit(start: low, end: highBefore, replacement: String(scalars[from..<to]))
+    }
+
+    public static func compose(_ edits: [(before: String, edit: DocumentEdit)]) -> (before: String, edit: DocumentEdit)? {
+        guard let first = edits.first,
+              var running = first.edit.applied(to: first.before) else { return nil }
+        var combined = first.edit
+        for next in edits.dropFirst() {
+            guard next.before == running,
+                  let nextRunning = next.edit.applied(to: running),
+                  let nextCombined = combined.then(next.edit, producing: nextRunning) else { return nil }
+            running = nextRunning
+            combined = nextCombined
+        }
+        return (first.before, combined)
+    }
+
     public static func mapOffset(_ offset: Int, from old: String, to new: String) -> Int {
         let ends = Ends(old, new)
         let oldCount = ends.prefix + ends.oldMiddle + ends.suffix

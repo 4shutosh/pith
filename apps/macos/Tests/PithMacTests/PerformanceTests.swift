@@ -191,7 +191,7 @@ final class PerformanceTests: XCTestCase {
         _ = try graph.setPageDocumentMode(pageId: page.id, documentMode: true, meta: setup)
         let text = (0..<2000).map { "Paragraph \($0) with **bold** and `code` text." }.joined(separator: "\n\n")
         let empty = try graph.readDocument(pageId: page.id)
-        _ = try graph.applyDocumentEdit(pageId: page.id, base: empty.paragraphs, editStart: 0, editEnd: 0, replacement: text, meta: setup)
+        _ = try graph.applyDocumentEdit(pageId: page.id, base: empty.paragraphs, edit: FfiDocumentEdit(start: 0, end: 0, replacement: text), meta: setup, withPatch: false)
         var doc = try graph.readDocument(pageId: page.id)
         let middle = doc.paragraphs[1000]
         var stats: [Stat] = []
@@ -202,7 +202,7 @@ final class PerformanceTests: XCTestCase {
         for _ in 0..<20 {
             let end = doc.paragraphs[1000].end
             let start = ContinuousClock.now
-            _ = try graph.applyDocumentEdit(pageId: page.id, base: doc.paragraphs, editStart: end, editEnd: end, replacement: "a", meta: setup)
+            _ = try graph.applyDocumentEdit(pageId: page.id, base: doc.paragraphs, edit: FfiDocumentEdit(start: end, end: end, replacement: "a"), meta: setup, withPatch: false)
             applySamples.append(milliseconds(ContinuousClock.now - start))
             doc = try graph.readDocument(pageId: page.id)
         }
@@ -237,7 +237,7 @@ final class PerformanceTests: XCTestCase {
         _ = try graph.setPageDocumentMode(pageId: page.id, documentMode: true, meta: setup)
         let text = (0..<2000).map { "Paragraph \($0) with **bold**, [[Link \($0 % 40)]] and `code` text." }.joined(separator: "\n\n")
         let empty = try graph.readDocument(pageId: page.id)
-        _ = try graph.applyDocumentEdit(pageId: page.id, base: empty.paragraphs, editStart: 0, editEnd: 0, replacement: text, meta: setup)
+        _ = try graph.applyDocumentEdit(pageId: page.id, base: empty.paragraphs, edit: FfiDocumentEdit(start: 0, end: 0, replacement: text), meta: setup, withPatch: false)
         let controller = try OutlinerController(graph: graph)
         controller.selectPage(page.id)
 

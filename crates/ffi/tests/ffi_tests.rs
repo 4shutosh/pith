@@ -144,10 +144,13 @@ fn ffi_document_mode_read_edit_find_and_convert() -> Result<()> {
     graph.apply_document_edit(
         page.id.clone(),
         empty.paragraphs,
-        0,
-        0,
-        "# Intro\n\nHello **world**".to_string(),
+        pith_ffi::FfiDocumentEdit {
+            start: 0,
+            end: 0,
+            replacement: "# Intro\n\nHello **world**".to_string(),
+        },
         user_meta("write"),
+        false,
     )?;
 
     let doc = graph.read_document(page.id.clone())?;
@@ -155,6 +158,21 @@ fn ffi_document_mode_read_edit_find_and_convert() -> Result<()> {
     assert_eq!(doc.text, "# Intro\n\nHello **world**");
     assert_eq!(doc.paragraphs.len(), 2);
     assert_eq!(doc.paragraphs[0].block_id, started.focus_block_id);
+
+    let noop = graph.apply_document_edit(
+        page.id.clone(),
+        doc.paragraphs.clone(),
+        pith_ffi::FfiDocumentEdit {
+            start: 0,
+            end: 0,
+            replacement: String::new(),
+        },
+        user_meta("noop"),
+        true,
+    )?;
+    assert_eq!(noop.applied.txn_id, None);
+    assert_eq!(noop.patch, None);
+    assert_eq!(noop.caret_offset, Some(0));
 
     let matches = graph.find_in_document(page.id.clone(), "world".to_string())?;
     assert_eq!(matches.len(), 1);

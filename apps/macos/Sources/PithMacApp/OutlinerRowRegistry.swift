@@ -1,0 +1,91 @@
+import AppKit
+import PithCore
+import PithMacCore
+import SwiftUI
+
+@MainActor
+final class OutlinerRowRegistry {
+    private struct Entry {
+        weak var view: NSView?
+    }
+
+    private var views: [String: Entry] = [:]
+    weak var containerView: NSView?
+
+    func register(_ view: NSView, for blockId: String) {
+        views[blockId] = Entry(view: view)
+    }
+
+    func unregister(_ view: NSView, for blockId: String) {
+        if views[blockId]?.view === view {
+            views.removeValue(forKey: blockId)
+        }
+    }
+
+    func blockId(atWindowPoint point: NSPoint, rows: [FfiFlatBlockRow]) -> String? {
+        guard let container = containerView else { return nil }
+        let local = container.convert(point, from: nil)
+        var best: (id: String, distance: CGFloat)?
+        for row in rows {
+            guard let view = views[row.id]?.view, view.window != nil else { continue }
+            let rect = container.convert(view.bounds, from: view)
+            if local.y >= rect.minY && local.y <= rect.maxY {
+                return row.id
+            }
+            let distance = min(abs(local.y - rect.minY), abs(local.y - rect.maxY))
+            if best == nil || distance < best!.distance {
+                best = (row.id, distance)
+            }
+        }
+        return best?.id
+    }
+
+    func geometries(for rows: [FfiFlatBlockRow]) -> [DropRowGeometry] {
+        guard let container = containerView else { return [] }
+        var result: [DropRowGeometry] = []
+        result.reserveCapacity(views.count)
+        for row in rows {
+            guard let view = views[row.id]?.view, view.window != nil else { continue }
+            let rect = container.convert(view.bounds, from: view)
+            result.append(DropRowGeometry(
+                id: row.id,
+                pageId: row.pageId,
+                parentId: row.parentId,
+                depth: row.depth,
+                hasChildren: row.hasChildren,
+                collapsed: row.collapsed,
+                minY: rect.minY,
+                maxY: rect.maxY
+            ))
+        }
+        return result
+    }
+
+    func containerPoint(fromWindowPoint point: NSPoint) -> CGPoint? {
+        guard let container = containerView else { return nil }
+        return container.convert(point, from: nil)
+    }
+
+    func autoscroll(with event: NSEvent) {
+        containerView?.enclosingScrollView?.documentView?.autoscroll(with: event)
+    }
+}
+
+final class FlippedAnchorView: NSView {
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+struct OutlinerContainerAnchor: NSViewRepresentable {
+    let registry: OutlinerRowRegistry
+
+    func makeNSView(context: Context) -> FlippedAnchorView {
+        let view = FlippedAnchorView()
+        registry.containerView = view
+        return view
+    }
+
+    func updateNSView(_ nsView: FlippedAnchorView, context: Context) {
+        registry.containerView = nsView
+    }
+}

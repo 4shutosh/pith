@@ -39,4 +39,14 @@ final class ParagraphMapTests: XCTestCase {
         XCTAssertFalse(map.isWithinOneParagraph(NSRange(location: 4, length: 4)))
         XCTAssertFalse(map.isWithinOneParagraph(NSRange(location: 6, length: 0)))
     }
+
+    func testOnlyAPlaceTouchingNoParagraphIsBetweenParagraphs() {
+        let map = threeParagraphs
+        XCTAssertTrue(map.isBetweenParagraphs(NSRange(location: 6, length: 0)))
+        XCTAssertTrue(map.isBetweenParagraphs(NSRange(location: 11, length: 0)))
+        XCTAssertFalse(map.isBetweenParagraphs(NSRange(location: 5, length: 0)))
+        XCTAssertFalse(map.isBetweenParagraphs(NSRange(location: 7, length: 0)))
+        XCTAssertFalse(map.isBetweenParagraphs(NSRange(location: 6, length: 2)))
+        XCTAssertFalse(ParagraphMap().isBetweenParagraphs(NSRange(location: 0, length: 0)))
+    }
 }

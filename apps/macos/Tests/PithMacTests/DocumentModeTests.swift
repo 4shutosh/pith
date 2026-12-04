@@ -124,7 +124,7 @@ final class DocumentModeTests: XCTestCase {
         let page = try XCTUnwrap(try controller.graph.getPageByTitle(title: "Doc"))
         _ = try controller.graph.setPageDocumentMode(pageId: page.id, documentMode: true, meta: meta)
         let empty = try controller.graph.readDocument(pageId: page.id)
-        _ = try controller.graph.applyDocumentEdit(pageId: page.id, base: empty.paragraphs, editStart: 0, editEnd: 0, replacement: text, meta: meta)
+        _ = try controller.graph.applyDocumentEdit(pageId: page.id, base: empty.paragraphs, edit: FfiDocumentEdit(start: 0, end: 0, replacement: text), meta: meta, withPatch: false)
         controller.applyChanges()
         controller.selectPage(page.id)
         return (controller, page.id)
@@ -136,6 +136,108 @@ final class DocumentModeTests: XCTestCase {
             ops: [.updateBlock(id: para.blockId, content: content, expectedVersion: nil)],
             meta: FfiTxMeta(writer: .agent, actor: "agent", session: nil, summary: "agent edit", undoGroup: nil)
         )
+    }
+
+    func testStructuralEditsKeepTheSessionsViewIdenticalToAFreshRead() throws {
+        let (controller, pageId) = try makeDocument("One\n\nTwo\n\nThree")
+        let session = controller.document
+        let steps: [(DocumentEdit, String)] = [
+            (DocumentEdit(start: 8, end: 8, replacement: "\n\n"), "One\n\nTwo\n\n\n\nThree"),
+            (DocumentEdit(start: 9, end: 9, replacement: "\nx\n"), "One\n\nTwo\n\nx\n\n\n\nThree"),
+            (DocumentEdit(start: 3, end: 4, replacement: ""), "One\nTwo\n\nx\n\n\n\nThree"),
+            (DocumentEdit(start: 9, end: 14, replacement: ""), "One\nTwo\n\nThree"),
+        ]
+        for (edit, expected) in steps {
+            let before = session.draftText
+            let after = try XCTUnwrap(edit.applied(to: before))
+            session.commit(edit, from: before, to: after)
+            let fresh = try controller.graph.readDocument(pageId: pageId)
+            XCTAssertEqual(fresh.text, expected)
+            XCTAssertEqual(session.view?.text, fresh.text)
+            XCTAssertEqual(session.view?.paragraphs.map { [$0.blockId, "\($0.start)", "\($0.end)", "\($0.version)"] }, fresh.paragraphs.map { [$0.blockId, "\($0.start)", "\($0.end)", "\($0.version)"] })
+            XCTAssertEqual(session.draftText, expected)
+        }
+    }
+
+    func testCommitRecoversFromVersionMismatchWithoutReportingAnError() throws {
+        let (controller, pageId) = try makeDocument("One\n\nTwo")
+        let session = controller.document
+        let doc = try XCTUnwrap(session.view)
+        let agentMeta = FfiTxMeta(writer: .agent, actor: "agent:test", session: nil, summary: "agent edit", undoGroup: nil)
+        _ = try controller.graph.applyOps(
+            ops: [.updateBlock(id: doc.paragraphs[0].blockId, content: "Oxe", expectedVersion: doc.paragraphs[0].version)],
+            meta: agentMeta
+        )
+        let edit = DocumentEdit(start: 0, end: 3, replacement: "Mine\n\nInserted")
+        let after = try XCTUnwrap(edit.applied(to: "One\n\nTwo"))
+        session.commit(edit, from: "One\n\nTwo", to: after)
+
+        XCTAssertEqual(controller.errorMessage, DocumentSession.conflictNotice)
+        let fresh = try controller.graph.readDocument(pageId: pageId)
+        XCTAssertEqual(fresh.text, "OxeMine\n\nInserted\n\nTwo")
+    }
+
+    func testOutOfBoundsEditApplicationAndCompositionReturnNilInsteadOfCrashing() {
+        let edit = DocumentEdit(start: 10, end: 12, replacement: "x")
+        XCTAssertNil(edit.applied(to: "short"))
+        XCTAssertNil(DocumentEdit.compose([(before: "short", edit: edit)]))
+        XCTAssertNil(DocumentEdit(start: 5, end: 3, replacement: "x").applied(to: "abcdef"))
+    }
+
+    func testCommitReturnsCoreCaretOffsetDirectly() throws {
+        let (controller, _) = try makeDocument("One\n\nTwo")
+        let session = controller.document
+        let edit = DocumentEdit(start: 3, end: 3, replacement: "\n\n")
+        let caret = session.commit(edit, from: "One\n\nTwo", to: try XCTUnwrap(edit.applied(to: "One\n\nTwo")))
+        XCTAssertEqual(caret, 5)
+    }
+
+    func testCommitReportsAnErrorOnlyOnceWhenLeadingFlushFails() throws {
+        let (controller, pageId) = try makeDocument("One\n\nTwo")
+        let session = controller.document
+        var reportedErrors = 0
+        let originalHost = try XCTUnwrap(session.host)
+        session.host = DocumentSession.Host(
+            meta: originalHost.meta,
+            isShowing: originalHost.isShowing,
+            didSave: originalHost.didSave,
+            report: { error in
+                reportedErrors += 1
+                originalHost.report(error)
+            },
+            notice: originalHost.notice,
+            debounceNanoseconds: originalHost.debounceNanoseconds
+        )
+        let page = try XCTUnwrap(try controller.graph.getPage(id: pageId))
+        _ = try controller.graph.applyOps(
+            ops: [.deletePage(id: pageId, expectedVersion: page.version)],
+            meta: FfiTxMeta(writer: .agent, actor: "agent:test", session: nil, summary: "delete", undoGroup: nil)
+        )
+        let edit = DocumentEdit(start: 4, end: 4, replacement: "\n\n")
+        let caret = session.commit(edit, from: "One!\n\nTwo", to: "One!\n\n\n\nTwo")
+        XCTAssertNil(caret)
+        XCTAssertEqual(reportedErrors, 1)
+    }
+
+    func testTwoEditsInARowComposeIntoTheOneEditTheyMakeTogether() {
+        let removeThenInsert = DocumentEdit.compose([
+            (before: "Q?\n\nかなWhy", edit: DocumentEdit(start: 4, end: 6, replacement: "")),
+            (before: "Q?\n\nWhy", edit: DocumentEdit(start: 3, end: 3, replacement: "\n仮名\n")),
+        ])
+        XCTAssertEqual(removeThenInsert?.before, "Q?\n\nかなWhy")
+        XCTAssertEqual(removeThenInsert?.edit, DocumentEdit(start: 3, end: 6, replacement: "\n仮名\n\n"))
+        XCTAssertEqual(removeThenInsert?.edit.applied(to: "Q?\n\nかなWhy"), "Q?\n\n仮名\n\nWhy")
+
+        let typedThenPaired = DocumentEdit.compose([
+            (before: "a🙂b", edit: DocumentEdit(start: 2, end: 2, replacement: "(")),
+            (before: "a🙂(b", edit: DocumentEdit(start: 3, end: 3, replacement: ")")),
+        ])
+        XCTAssertEqual(typedThenPaired?.edit, DocumentEdit(start: 2, end: 2, replacement: "()"))
+
+        XCTAssertNil(DocumentEdit.compose([
+            (before: "one", edit: DocumentEdit(start: 3, end: 3, replacement: "!")),
+            (before: "other", edit: DocumentEdit(start: 0, end: 0, replacement: "x")),
+        ]))
     }
 
     func testTheEditBetweenTwoTextsIsTheChangedRangeInScalars() {

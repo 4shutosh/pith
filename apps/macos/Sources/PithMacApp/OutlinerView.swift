@@ -10,6 +10,7 @@ struct OutlinerView: View {
     let contentLeading: CGFloat
     let contentWidth: CGFloat
     @State private var renameDraft = ""
+    @State private var rowRegistry = OutlinerRowRegistry()
     @FocusState private var titleFieldFocused: Bool
 
     var body: some View {
@@ -24,6 +25,22 @@ struct OutlinerView: View {
                                 .padding(.top, EditorLayout.contentTop)
                                 .padding(.bottom, 140)
                             Spacer(minLength: 0)
+                        }
+                        .background(OutlinerContainerAnchor(registry: rowRegistry))
+                        .overlay(alignment: .topLeading) {
+                            BlockDragOverlay(
+                                drag: controller.blockDrag,
+                                contentLeading: contentLeading,
+                                contentWidth: contentWidth
+                            )
+                        }
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            if controller.hasBlockSelection {
+                                controller.clearSelection()
+                            } else if controller.focusedBlockId != nil {
+                                controller.blurFocus()
+                            }
                         }
                     }
                     .onChange(of: controller.focusedBlockId) { newId in
@@ -308,6 +325,8 @@ struct OutlinerView: View {
             taskMarkStyle: settings.taskMarkStyle,
             compactIndent: OutlineMetrics.isCompact(contentWidth: contentWidth),
             canToggleCollapse: controller.canToggleCollapse(row),
+            contentLeading: contentLeading,
+            rowRegistry: rowRegistry,
             controller: controller
         )
         .equatable()
@@ -380,6 +399,8 @@ private struct OutlineRow: View, Equatable {
     let taskMarkStyle: TaskMarkStyle
     let compactIndent: Bool
     let canToggleCollapse: Bool
+    let contentLeading: CGFloat
+    let rowRegistry: OutlinerRowRegistry
     let controller: OutlinerController
 
     static func == (lhs: OutlineRow, rhs: OutlineRow) -> Bool {
@@ -396,6 +417,8 @@ private struct OutlineRow: View, Equatable {
             && lhs.taskMarkStyle == rhs.taskMarkStyle
             && lhs.compactIndent == rhs.compactIndent
             && lhs.canToggleCollapse == rhs.canToggleCollapse
+            && lhs.contentLeading == rhs.contentLeading
+            && lhs.rowRegistry === rhs.rowRegistry
             && lhs.controller === rhs.controller
     }
     @State private var isHovered = false
@@ -426,6 +449,7 @@ private struct OutlineRow: View, Equatable {
                 .frame(width: Self.disclosureWidth, height: markerHeight)
             marker(presentation.status)
                 .frame(width: Self.markerWidth, height: markerHeight)
+                .highPriorityGesture(blockDragGesture)
             blockBody(
                 presentation: presentation,
                 findMatches: findMatches,
@@ -541,6 +565,13 @@ private struct OutlineRow: View, Equatable {
                         requestedCursorOffset: cursorOffset,
                         cursorRequestSeq: cursorSeq,
                         onActivate: { controller.focusBlock(row.id, cursorOffset: $0) },
+                        onActivateForMouse: { controller.focusBlock(row.id, cursorOffset: $0, preserveSelection: true) },
+                        onCrossBlockDrag: { windowPoint, event in
+                            rowRegistry.autoscroll(with: event)
+                            if let targetId = rowRegistry.blockId(atWindowPoint: windowPoint, rows: controller.rows) {
+                                controller.selectBlockRange(from: row.id, to: targetId)
+                            }
+                        },
                         onShiftClick: { controller.shiftClickBlock(row.id) },
                         onOpenPage: { controller.openPage(id: $0) },
                         onRestoreDeletedPage: { controller.requestRestorePage(id: $0, title: $1) },
@@ -560,10 +591,13 @@ private struct OutlineRow: View, Equatable {
                         onReturn: { controller.handleReturn(at: $0) },
                         onCycleTask: { controller.cycleTask(caret: $0) },
                         onBackspaceAtStart: { controller.handleBackspaceAtStart() },
+                        onDeleteForwardAtEnd: { controller.handleDeleteForwardAtEnd() },
                         onTab: { controller.indentFocusedBlock() },
                         onShiftTab: { controller.outdentFocusedBlock() },
                         onMoveUp: { controller.moveFocusUp(column: $0) },
                         onMoveDown: { controller.moveFocusDown(column: $0) },
+                        onMoveLeftAtStart: { controller.moveFocusToPreviousEnd() },
+                        onMoveRightAtEnd: { controller.moveFocusToNextStart() },
                         onExtendSelectionUp: { controller.extendSelection(up: true) },
                         onExtendSelectionDown: { controller.extendSelection(up: false) },
                         onSelectAllBeyondText: { controller.expandSelection() },
@@ -580,7 +614,8 @@ private struct OutlineRow: View, Equatable {
                             NSPasteboard.general.setString(markdown, forType: .string)
                         },
                         onPaste: { controller.paste($0, selectionStart: $1, selectionEnd: $2) },
-                        shortcuts: controller.shortcuts
+                        shortcuts: controller.shortcuts,
+                        rowRegistry: rowRegistry
                     )
 
                     if !isFocused, case .quote = row.kind {
@@ -679,6 +714,52 @@ private struct OutlineRow: View, Equatable {
             .cursor(.pointingHand)
             .accessibilityLabel(row.hasChildren && row.collapsed ? "Zoom into collapsed block" : "Zoom into block")
         }
+    }
+
+    private var blockDragGesture: some Gesture {
+        DragGesture(minimumDistance: 5)
+            .onChanged { _ in
+                guard let window = NSApp.keyWindow else { return }
+                let windowPoint = window.convertPoint(fromScreen: NSEvent.mouseLocation)
+                guard let point = rowRegistry.containerPoint(fromWindowPoint: windowPoint) else { return }
+                if !controller.blockDrag.isDragging {
+                    let ids = controller.dragIds(startingAt: row.id)
+                    let preview: String
+                    if ids.count > 1 {
+                        preview = "\(ids.count) blocks"
+                    } else {
+                        let firstLine = row.renderedContent
+                            .split(separator: "\n", maxSplits: 1)
+                            .first
+                            .map(String.init) ?? ""
+                        preview = firstLine.isEmpty ? "Empty block" : firstLine
+                    }
+                    controller.blockDrag.begin(ids: ids, previewTitle: preview, at: point)
+                }
+                if let event = NSApp.currentEvent {
+                    rowRegistry.autoscroll(with: event)
+                }
+                let geometries = rowRegistry.geometries(for: controller.rows)
+                let resolved = BlockDropResolver.resolve(
+                    pointerY: point.y,
+                    pointerX: point.x,
+                    rows: geometries,
+                    draggedIds: controller.blockDrag.draggedIds,
+                    contentLeadingX: contentLeading,
+                    indentStep: effectiveIndent,
+                    compactIndent: compactIndent,
+                    allRows: controller.rows.map(DropTreeRow.init),
+                    zoomedRootId: controller.zoomedBlockId
+                )
+                controller.blockDrag.update(target: resolved, at: point)
+            }
+            .onEnded { _ in
+                if let target = controller.blockDrag.dropTarget {
+                    let ids = controller.dragIds(startingAt: row.id)
+                    controller.dropBlocks(ids, targetId: target.targetId, placement: target.placement)
+                }
+                controller.blockDrag.reset()
+            }
     }
 }
 
@@ -875,5 +956,55 @@ struct SelectionBandShape: Shape {
         path.addArc(tangent1End: CGPoint(x: rect.minX, y: rect.minY), tangent2End: CGPoint(x: rect.minX + top, y: rect.minY), radius: top)
         path.closeSubpath()
         return path
+    }
+}
+
+private struct BlockDragOverlay: View {
+    @ObservedObject var drag: BlockDragState
+    let contentLeading: CGFloat
+    let contentWidth: CGFloat
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            if drag.isDragging {
+                if let target = drag.dropTarget {
+                    let compact = OutlineMetrics.isCompact(contentWidth: contentWidth)
+                    let indentStep = OutlineMetrics.indentStep(contentWidth: contentWidth)
+                    let visualDepth = compact ? min(target.indicatorDepth, 5) : target.indicatorDepth
+                    let x = contentLeading + CGFloat(visualDepth) * indentStep
+                    let lineWidth = max(24, contentLeading + contentWidth - x)
+
+                    HStack(spacing: 0) {
+                        Circle()
+                            .fill(Theme.accent)
+                            .frame(width: 6, height: 6)
+                        Rectangle()
+                            .fill(Theme.accent)
+                            .frame(width: max(18, lineWidth - 6), height: 2)
+                    }
+                    .padding(.leading, x - 3)
+                    .padding(.top, max(0, target.indicatorY - 3))
+                }
+
+                Text(drag.previewTitle)
+                    .font(Typography.ui(TypeScale.ui))
+                    .foregroundColor(Theme.textPrimary)
+                    .lineLimit(1)
+                    .frame(maxWidth: 260, alignment: .leading)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6)
+                            .fill(Theme.elevated)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .stroke(Theme.elevatedBorder, lineWidth: 1)
+                            )
+                    )
+                    .padding(.leading, max(12, drag.pointerInContainer.x + 14))
+                    .padding(.top, max(12, drag.pointerInContainer.y - 12))
+            }
+        }
+        .allowsHitTesting(false)
     }
 }

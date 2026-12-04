@@ -1,0 +1,10 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 7bea820811e021e0d808ae0083a7cd682be6066933dd4099e0693c84c53f13c4 # shrinks to blocks = [SeedBlock { content: "", nested: false }, SeedBlock { content: "", nested: true }], actions = [Action { key: Char('a'), anchor: 10923, extent: 0 }]
+cc f97ab4b7405dc4d0a7181f8323568bf9e0debc7562a84cb7ec13f25959a45d79 # shrinks to blocks = [SeedBlock { content: "", nested: false }], actions = [Action { key: Char('a'), anchor: 0, extent: 0 }, Action { key: Char('a'), anchor: 0, extent: 0 }, Action { key: Char('a'), anchor: 0, extent: 21846 }]
+cc 36ea6b97fbcd56643c495defcd14e5339622b7f2cc17d71f47975da34ab5ea47 # shrinks to blocks = [SeedBlock { content: "aaa", nested: false }], actions = [Action { key: Return, anchor: 49152, extent: 0 }, Action { key: Char('a'), anchor: 43691, extent: 0 }, Action { key: Char('a'), anchor: 0, extent: 0 }, Action { key: Char('a'), anchor: 0, extent: 0 }, Action { key: Char('a'), anchor: 0, extent: 0 }]
+cc 2f89c9190c7a300d7cd8a4fed6019d13c4ab2085bc384455a9cb556294ab42e3 # shrinks to blocks = [SeedBlock { content: "aa", nested: false }, SeedBlock { content: "b", nested: true }], actions = [Action { key: Return, anchor: 0, extent: 0 }]

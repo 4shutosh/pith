@@ -10,6 +10,15 @@ final class DocumentTextView: EditorTextView {
     var onReturnInsertion: (() -> String?)?
     var onEscape: (() -> Void)?
     var onListIndent: ((_ outdent: Bool) -> Bool)?
+    struct MarkedBase {
+        let text: String
+        let start: Int
+        let end: Int
+    }
+
+    var onGapInsertion: ((NSRange) -> Bool)?
+    private(set) var isComposingMarkedText = false
+    private(set) var markedBase: MarkedBase?
     var shortcuts: ShortcutStore?
     var activeLineRange: NSRange = NSRange(location: NSNotFound, length: 0)
     private let hiddenGlyphs = HiddenGlyphs()
@@ -118,7 +127,35 @@ final class DocumentTextView: EditorTextView {
         super.keyDown(with: event)
     }
 
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        if !hasMarkedText() {
+            let baseText = self.string
+            let target = replacementRange.location != NSNotFound ? replacementRange : self.selectedRange()
+            let start = TextOffsets.scalar(fromUTF16: target.location, in: baseText)
+            let end = TextOffsets.scalar(fromUTF16: NSMaxRange(target), in: baseText)
+            markedBase = MarkedBase(text: baseText, start: start, end: end)
+        }
+        isComposingMarkedText = true
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        isComposingMarkedText = false
+        if !hasMarkedText() {
+            markedBase = nil
+        }
+    }
+
+    override func unmarkText() {
+        super.unmarkText()
+        markedBase = nil
+    }
+
+    func clearMarkedBase() {
+        markedBase = nil
+    }
+
     override func insertText(_ insertString: Any, replacementRange: NSRange) {
+        if insertIntoGap(insertString, replacementRange: replacementRange) {
+            return
+        }
         super.insertText(insertString, replacementRange: replacementRange)
         guard !hasMarkedText(), let inserted = insertString as? String, inserted.count == 1 else {
             return
@@ -136,6 +173,24 @@ final class DocumentTextView: EditorTextView {
         guard let paired = autoPair(text: line.text, caret: UInt32(caret)), replaceLines(line, with: paired) else { return }
         let offset = TextOffsets.utf16(fromAscendingScalars: [caret], in: paired)[0]
         setSelectedRange(NSRange(location: line.range.location + offset, length: 0))
+    }
+
+    override func paste(_ sender: Any?) {
+        if let text = NSPasteboard.general.string(forType: .string),
+           insertIntoGap(text, replacementRange: selectedRange()) {
+            return
+        }
+        super.paste(sender)
+    }
+
+    private func insertIntoGap(_ insertString: Any, replacementRange: NSRange) -> Bool {
+        guard let typed = (insertString as? String) ?? (insertString as? NSAttributedString)?.string else { return false }
+        let target = replacementRange.location != NSNotFound
+            ? replacementRange
+            : (hasMarkedText() ? markedRange() : selectedRange())
+        guard onGapInsertion?(target) == true else { return false }
+        super.insertText(documentGapInsertion(typed: typed), replacementRange: target)
+        return true
     }
 
     private func applyInlineFormat(_ format: FfiInlineFormat) {
@@ -383,7 +438,6 @@ struct DocumentEditorView: NSViewRepresentable {
             }
         }
 
-        let revisionChanged = context.coordinator.lastRevision != controller.document.revision
         let themeChanged = context.coordinator.lastColorScheme != colorScheme
         let findSig = FindSignature(
             query: find.query,
@@ -393,17 +447,12 @@ struct DocumentEditorView: NSViewRepresentable {
         )
         let findChanged = context.coordinator.lastFind != findSig
 
-        if revisionChanged, let doc = controller.document.view {
-            context.coordinator.lastRevision = controller.document.revision
-            context.coordinator.lastMapRevision = controller.document.mapRevision
+        let reloaded = context.coordinator.syncWithSession(in: view, find: find).reloaded
+        if reloaded {
             context.coordinator.lastColorScheme = colorScheme
             context.coordinator.lastFind = findSig
-            context.coordinator.loadDocument(doc, into: view, find: find)
-        } else if context.coordinator.lastMapRevision != controller.document.mapRevision, let doc = controller.document.view {
-            context.coordinator.lastMapRevision = controller.document.mapRevision
-            context.coordinator.adoptMap(doc, in: view)
         }
-        if !revisionChanged, themeChanged || findChanged {
+        if !reloaded, themeChanged || findChanged {
             context.coordinator.lastColorScheme = colorScheme
             context.coordinator.lastFind = findSig
             context.coordinator.restyleAll(in: view, find: find)
@@ -444,11 +493,11 @@ struct DocumentEditorView: NSViewRepresentable {
         private var isApplyingProgrammatically = false
         private var activeSlot: ParagraphSlot?
         private var activeLineRange: NSRange?
-        private var pendingStructuralEdit = false
         private var completionPopover: NSPopover?
         private var completionState: CompletionState?
         private var completionDismissal = CompletionDismissal()
         private var paragraphs = ParagraphMap()
+        private var structuralEdits: [(before: String, edit: DocumentEdit)] = []
 
         init(controller: OutlinerController) {
             self.controller = controller
@@ -495,6 +544,9 @@ struct DocumentEditorView: NSViewRepresentable {
                       let paragraph = self.paragraphs.slot(containing: view.selectedRange().location)?.range else { return false }
                 return view.indentListLines(in: paragraph, outdent: outdent)
             }
+            view.onGapInsertion = { [weak self] range in
+                self?.paragraphs.isBetweenParagraphs(range) ?? false
+            }
             view.onEscape = { [weak view] in
                 guard let view else { return }
                 view.window?.makeFirstResponder(nil)
@@ -521,27 +573,78 @@ struct DocumentEditorView: NSViewRepresentable {
             view.insertText(insertion, replacementRange: view.selectedRange())
         }
 
-        func loadDocument(_ doc: FfiDocumentView, into view: DocumentTextView, find: FindState) {
+        @discardableResult
+        func syncWithSession(in view: DocumentTextView, find: FindState, caret: Int? = nil) -> (reloaded: Bool, styledActive: Bool) {
+            let session = controller.document
+            guard let doc = session.view else { return (false, false) }
+            var reloaded = false
+            var styledActive = false
+            if lastRevision != session.revision {
+                lastRevision = session.revision
+                lastMapRevision = session.mapRevision
+                loadDocument(doc, draft: session.draftText, into: view, find: find, caret: caret)
+                reloaded = true
+                styledActive = true
+            } else {
+                if let caret, view.string == doc.text {
+                    let location = TextOffsets.utf16(fromScalar: caret, in: view.string)
+                    isApplyingProgrammatically = true
+                    view.setSelectedRange(NSRange(location: location, length: 0))
+                    isApplyingProgrammatically = false
+                }
+                if lastMapRevision != session.mapRevision {
+                    lastMapRevision = session.mapRevision
+                    styledActive = adoptMap(doc, in: view)
+                } else if caret != nil, view.string == doc.text {
+                    updateActive(in: view)
+                }
+            }
+            return (reloaded, styledActive)
+        }
+
+        private func loadDocument(_ doc: FfiDocumentView, draft: String, into view: DocumentTextView, find: FindState, caret: Int? = nil) {
             guard let storage = view.textStorage else { return }
             isApplyingProgrammatically = true
             defer { isApplyingProgrammatically = false }
 
-            let restoredRange = mappedSelection(view.selectedRange(), from: storage.string, to: doc.text)
+            let restoredRange: NSRange
+            if let caret, draft == doc.text {
+                restoredRange = NSRange(location: TextOffsets.utf16(fromScalar: caret, in: draft), length: 0)
+            } else {
+                restoredRange = mappedSelection(view.selectedRange(), from: storage.string, to: draft)
+            }
             storage.beginEditing()
-            storage.replaceCharacters(in: NSRange(location: 0, length: storage.length), with: doc.text)
+            storage.replaceCharacters(in: NSRange(location: 0, length: storage.length), with: draft)
             paragraphs = ParagraphMap(doc)
             looks = Dictionary(doc.paragraphs.map { ($0.blockId, DocumentLook($0)) }, uniquingKeysWith: { _, last in last })
+            let unchangedLengths = Dictionary(paragraphs.slots.map { ($0.blockId, $0.range.length) }, uniquingKeysWith: { _, last in last })
+            shiftMap(from: doc.text, to: draft)
             storage.setAttributes(BlockStyle.editingAttributes, range: NSRange(location: 0, length: storage.length))
-            let matches = computeFindMatches(find, in: doc.text)
+            let matches = computeFindMatches(find, in: draft)
+            var edited: [ParagraphSlot] = []
             for slot in paragraphs.slots {
-                if let look = looks[slot.blockId] {
+                if unchangedLengths[slot.blockId] == slot.range.length, let look = looks[slot.blockId] {
                     paint(look, slot: slot, in: view, selection: restoredRange, matches: matches)
+                } else {
+                    edited.append(slot)
                 }
             }
             storage.endEditing()
             view.setSelectedRange(restoredRange)
+            for slot in edited {
+                restyle(slot, in: view, matches: matches)
+            }
             updateActive(in: view)
             view.invalidateIntrinsicContentSize()
+        }
+
+        private func shiftMap(from stored: String, to draft: String) {
+            guard let edit = DocumentEdit.between(stored, draft) else { return }
+            let offsets = TextOffsets.utf16(fromAscendingScalars: [edit.start, edit.end], in: stored)
+            paragraphs.shift(
+                editing: NSRange(location: offsets[0], length: offsets[1] - offsets[0]),
+                insertedLength: (edit.replacement as NSString).length
+            )
         }
 
         func restyleAll(in view: DocumentTextView, find: FindState) {
@@ -579,23 +682,18 @@ struct DocumentEditorView: NSViewRepresentable {
             view.invalidateIntrinsicContentSize()
         }
 
-        func adoptMap(_ doc: FfiDocumentView, in view: DocumentTextView) {
+        @discardableResult
+        func adoptMap(_ doc: FfiDocumentView, in view: DocumentTextView) -> Bool {
             let previous = Dictionary(paragraphs.slots.map { ($0.blockId, $0.range.length) }, uniquingKeysWith: { _, last in last })
             let text = view.string
             paragraphs = ParagraphMap(doc)
-            if text != doc.text, let edit = DocumentEdit.between(doc.text, text) {
-                let offsets = TextOffsets.utf16(fromAscendingScalars: [edit.start, edit.end], in: doc.text)
-                paragraphs.shift(
-                    editing: NSRange(location: offsets[0], length: offsets[1] - offsets[0]),
-                    insertedLength: (edit.replacement as NSString).length
-                )
-            }
+            shiftMap(from: doc.text, to: text)
             let next = paragraphs.slots
             for para in doc.paragraphs where text == doc.text {
                 looks[para.blockId] = DocumentLook(para)
             }
             let changed = next.filter { previous[$0.blockId] != $0.range.length }
-            guard !changed.isEmpty, let storage = view.textStorage else { return }
+            guard !changed.isEmpty, let storage = view.textStorage else { return false }
             let matches = computeFindMatches(controller.find, in: storage.string)
             isApplyingProgrammatically = true
             defer { isApplyingProgrammatically = false }
@@ -610,30 +708,73 @@ struct DocumentEditorView: NSViewRepresentable {
             storage.endEditing()
             updateActive(in: view)
             view.invalidateIntrinsicContentSize()
+            return activeSlot.map { slot in changed.contains { $0.blockId == slot.blockId } } ?? true
         }
 
         func textView(_ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString: String?) -> Bool {
             guard !isApplyingProgrammatically else { return true }
-            let withinOneParagraph = paragraphs.isWithinOneParagraph(range)
-            pendingStructuralEdit = pendingStructuralEdit || !withinOneParagraph || (replacementString ?? "").contains("\n\n")
-            paragraphs.shift(editing: range, insertedLength: (replacementString as NSString?)?.length ?? 0)
+            let replacement = replacementString ?? ""
+            let composing = (textView as? DocumentTextView)?.isComposingMarkedText ?? false
+            if !composing, !isLocalEdit(range, replacement: replacement, in: textView.string) {
+                structuralEdits.append(exactEdit(range, replacement: replacement, in: textView))
+            }
+            paragraphs.shift(editing: range, insertedLength: (replacement as NSString).length)
             return true
+        }
+
+        private func exactEdit(_ range: NSRange, replacement: String, in textView: NSTextView) -> (before: String, edit: DocumentEdit) {
+            let text = textView.string
+            if textView.hasMarkedText(), range == textView.markedRange(),
+               let base = (textView as? DocumentTextView)?.markedBase {
+                return (base.text, DocumentEdit(start: base.start, end: base.end, replacement: replacement))
+            }
+            let start = TextOffsets.scalar(fromUTF16: range.location, in: text)
+            let end = TextOffsets.scalar(fromUTF16: NSMaxRange(range), in: text)
+            return (text, DocumentEdit(start: start, end: end, replacement: replacement))
+        }
+
+        private func isLocalEdit(_ range: NSRange, replacement: String, in text: String) -> Bool {
+            guard let slot = paragraphs.slot(containing: range.location),
+                  slot.range.location <= range.location,
+                  NSMaxRange(range) <= NSMaxRange(slot.range),
+                  NSMaxRange(slot.range) <= (text as NSString).length else { return false }
+            let segment = (text as NSString).substring(with: slot.range)
+            let start = TextOffsets.scalar(fromUTF16: range.location - slot.range.location, in: segment)
+            let end = TextOffsets.scalar(fromUTF16: NSMaxRange(range) - slot.range.location, in: segment)
+            return documentEditIsLocal(segment: segment, depth: slot.depth, start: UInt32(start), end: UInt32(end), replacement: replacement)
         }
 
         func textDidChange(_ notification: Notification) {
             guard !isApplyingProgrammatically, let view = textView else { return }
             guard !view.hasMarkedText() else {
+                structuralEdits = []
                 controller.document.updateDraft(view.string, isComposing: true)
                 return
             }
-            let structural = pendingStructuralEdit
-            pendingStructuralEdit = false
-            updateActive(in: view)
-            if let slot = activeSlot {
-                restyle(slot, in: view)
+            view.clearMarkedBase()
+            let edits = structuralEdits
+            structuralEdits = []
+            if edits.isEmpty {
+                controller.document.updateDraft(view.string)
+                updateActive(in: view)
+                if let slot = activeSlot {
+                    restyle(slot, in: view)
+                }
+            } else {
+                let caret: Int?
+                if let exact = DocumentEdit.compose(edits), exact.edit.applied(to: exact.before) == view.string {
+                    caret = controller.document.commit(exact.edit, from: exact.before, to: view.string)
+                } else {
+                    caret = controller.document.updateDraft(view.string, immediate: true)
+                }
+                if !syncWithSession(in: view, find: controller.find, caret: caret).styledActive {
+                    updateActive(in: view)
+                    if let slot = activeSlot {
+                        restyle(slot, in: view)
+                    }
+                }
             }
             view.needsDisplay = true
-            controller.document.updateDraft(view.string, immediate: structural)
             updateCompletion(in: view)
         }
 

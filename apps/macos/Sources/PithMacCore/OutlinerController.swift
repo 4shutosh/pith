@@ -95,9 +95,11 @@ public final class OutlinerController: ObservableObject {
     public let transfer = TransferState()
     public let tags = TaskTagsModel()
     public let tasks = TasksModel()
+    public let blockDrag = BlockDragState()
     public private(set) var sync: SyncStateModel!
     public let actor: String
-    public let todayTitle: String
+    @Published public private(set) var todayTitle: String
+    private let today: () throws -> String
     public var debounceNanoseconds: UInt64 = 300_000_000
     public var pageWindowLimit: UInt64 = 500
 
@@ -171,6 +173,8 @@ public final class OutlinerController: ObservableObject {
         await completeBlockReference(job)
     }
     private var lastEditedBlockId: String?
+    private var verticalMoveColumn: Int?
+    private var lastPlacedVerticalColumn: Int?
     private var isComposingIME: Bool = false
     private var isEditingRef: Bool = false
     private var debounceTask: Task<Void, Never>?
@@ -185,7 +189,8 @@ public final class OutlinerController: ObservableObject {
         background: GraphWorker? = nil,
         dbPath: String? = nil,
         credentialStore: SyncCredentialStore? = nil,
-        autoStartSync: Bool = false
+        autoStartSync: Bool = false,
+        today: @escaping () throws -> String = { try journalTitle(date: nil) }
     ) throws {
         self.graph = graph
         self.worker = worker ?? GraphWorker(graph: graph)
@@ -193,7 +198,8 @@ public final class OutlinerController: ObservableObject {
         self.document = DocumentSession(graph: graph, worker: self.worker)
         self.shortcuts = shortcuts ?? ShortcutStore.shared
         self.actor = actor
-        self.todayTitle = try journalTitle(date: nil)
+        self.today = today
+        self.todayTitle = try today()
         self.lastDataVersion = try graph.dataVersion()
         self.changeCursor = try graph.changeCursor()
         self.isJournalStream = true
@@ -1486,7 +1492,7 @@ public final class OutlinerController: ObservableObject {
             listScreen = nil
             zoomedBlockId = nil
             isJournalStream = true
-            if let today = try? graph.journalPage(date: nil) {
+            if let today = try? graph.journalPage(date: todayTitle) {
                 selectedPageId = today.id
                 pendingJournalTitle = nil
             } else {
@@ -1580,16 +1586,22 @@ public final class OutlinerController: ObservableObject {
         editingTitleOf = nil
     }
 
-    public func focusBlock(_ blockId: String, cursorOffset: Int? = nil) {
+    public func focusBlock(_ blockId: String, cursorOffset: Int? = nil, preserveSelection: Bool = false) {
         let interval = signposter.beginInterval("focus")
         defer { signposter.endInterval("focus", interval) }
+        verticalMoveColumn = nil
+        lastPlacedVerticalColumn = nil
         clearSelection()
         if focusedBlockId != blockId {
             leaveBlock()
             guard let row = rows.first(where: { $0.id == blockId }) else { return }
             beginEditing(row)
         }
-        requestCursor(cursorOffset ?? TextOffsets.length(draftText))
+        if preserveSelection {
+            requestedCursorOffset = nil
+        } else {
+            requestCursor(cursorOffset ?? TextOffsets.length(draftText))
+        }
     }
 
     public func blurFocus() {
@@ -1724,6 +1736,39 @@ public final class OutlinerController: ObservableObject {
         selectRange(fromIndex: anchorIdx, toIndex: targetIdx)
     }
 
+    public func selectBlockRange(from anchorId: String, to targetId: String) {
+        guard let anchorIdx = rows.firstIndex(where: { $0.id == anchorId }),
+              let targetIdx = rows.firstIndex(where: { $0.id == targetId }) else { return }
+        leaveBlock()
+        selectRange(fromIndex: anchorIdx, toIndex: targetIdx)
+    }
+
+    public func dragIds(startingAt blockId: String) -> [String] {
+        if selectedBlockIds.contains(blockId) {
+            return orderedSelectedBlockIds()
+        }
+        return [blockId]
+    }
+
+    public func dropBlocks(_ ids: [String], targetId: String, placement: FfiDropPlacement) {
+        guard !ids.isEmpty else { return }
+        flushDraft()
+        let keepSelection = !selectedBlockIds.isEmpty && Set(ids).isSubset(of: selectedBlockIds)
+        run {
+            if try graph.moveBlocksToTarget(
+                blockIds: ids,
+                targetId: targetId,
+                placement: placement,
+                meta: meta("move blocks")
+            ) != nil {
+                applyChanges()
+                if !keepSelection {
+                    clearSelection()
+                }
+            }
+        }
+    }
+
     public func orderedSelectedBlockIds() -> [String] {
         rows.map(\.id).filter { selectedBlockIds.contains($0) }
     }
@@ -1840,6 +1885,8 @@ public final class OutlinerController: ObservableObject {
 
     public func updateDraft(blockId: String, text: String, isComposing: Bool, caret: Int? = nil) {
         guard focusedBlockId == blockId else { return }
+        verticalMoveColumn = nil
+        lastPlacedVerticalColumn = nil
         draftText = text
         isComposingIME = isComposing
         if let caret, !isComposing {
@@ -1856,6 +1903,10 @@ public final class OutlinerController: ObservableObject {
 
     public func updateCaret(blockId: String, caret: Int) {
         guard focusedBlockId == blockId, !isComposingIME else { return }
+        if caret != draftCaret {
+            verticalMoveColumn = nil
+            lastPlacedVerticalColumn = nil
+        }
         draftCaret = caret
         let context = completionContext(text: draftText, caret: UInt32(caret))
         let wasEditingRef = isEditingRef
@@ -1949,6 +2000,25 @@ public final class OutlinerController: ObservableObject {
         }
     }
 
+    public func handleDeleteForwardAtEnd() {
+        guard let blockId = focusedBlockId else { return }
+        let content = BlockPresentation.combine(prefix: editPrefix, body: draftText)
+        let hadPendingSave = debounceTask != nil
+        cancelPendingSave()
+        run {
+            if let outcome = try graph.deleteForwardAtEnd(
+                blockId: blockId,
+                baseVersion: draftBaseVersion,
+                content: content,
+                meta: meta("delete forward at end")
+            ) {
+                apply(outcome)
+            } else if hadPendingSave {
+                flushDraft()
+            }
+        }
+    }
+
     public func indentFocusedBlock() {
         guard let blockId = focusedBlockId else { return }
         flushDraft()
@@ -1971,9 +2041,13 @@ public final class OutlinerController: ObservableObject {
               idx > 0 else {
             return
         }
+        let targetColumn = (lastPlacedVerticalColumn == column ? verticalMoveColumn : nil) ?? column
         let target = rows[idx - 1]
         let text = BlockPresentation.editable(target).text
-        focusBlock(target.id, cursorOffset: TextOffsets.offsetInLastLine(atColumn: column, in: text))
+        let offset = TextOffsets.offsetInLastLine(atColumn: targetColumn, in: text)
+        focusBlock(target.id, cursorOffset: offset)
+        verticalMoveColumn = targetColumn
+        lastPlacedVerticalColumn = TextOffsets.column(ofScalar: offset, in: text)
     }
 
     public func moveFocusDown(column: Int) {
@@ -1982,9 +2056,33 @@ public final class OutlinerController: ObservableObject {
               idx + 1 < rows.count else {
             return
         }
+        let targetColumn = (lastPlacedVerticalColumn == column ? verticalMoveColumn : nil) ?? column
         let target = rows[idx + 1]
         let text = BlockPresentation.editable(target).text
-        focusBlock(target.id, cursorOffset: TextOffsets.offsetInFirstLine(atColumn: column, in: text))
+        let offset = TextOffsets.offsetInFirstLine(atColumn: targetColumn, in: text)
+        focusBlock(target.id, cursorOffset: offset)
+        verticalMoveColumn = targetColumn
+        lastPlacedVerticalColumn = TextOffsets.column(ofScalar: offset, in: text)
+    }
+
+    public func moveFocusToPreviousEnd() {
+        guard let blockId = focusedBlockId,
+              let idx = rows.firstIndex(where: { $0.id == blockId }),
+              idx > 0 else {
+            return
+        }
+        let target = rows[idx - 1]
+        let text = BlockPresentation.editable(target).text
+        focusBlock(target.id, cursorOffset: TextOffsets.length(text))
+    }
+
+    public func moveFocusToNextStart() {
+        guard let blockId = focusedBlockId,
+              let idx = rows.firstIndex(where: { $0.id == blockId }),
+              idx + 1 < rows.count else {
+            return
+        }
+        focusBlock(rows[idx + 1].id, cursorOffset: 0)
     }
 
     public func cycleTask(caret: Int) {
@@ -2385,6 +2483,7 @@ public final class OutlinerController: ObservableObject {
     }
 
     public func pollExternalChanges() {
+        refreshToday()
         do {
             let currentVersion = try graph.dataVersion()
             guard currentVersion != lastDataVersion else { return }
@@ -2408,13 +2507,29 @@ public final class OutlinerController: ObservableObject {
         focusedBlockId != nil && draftText != draftBaseText
     }
 
+    public func refreshToday() {
+        let showsTodayStream = listScreen == nil && isJournalStream && zoomedBlockId == nil
+        guard !(showsTodayStream && (focusedBlockId != nil || hasBlockSelection)) else { return }
+        run {
+            let now = try today()
+            guard now != todayTitle else { return }
+            todayTitle = now
+            try reloadJournals()
+            if showsTodayStream {
+                isRestoringHistory = true
+                defer { isRestoringHistory = false }
+                openTodayJournal()
+            }
+        }
+    }
+
     private func showTodayJournal() throws {
-        if let journal = try graph.journalPage(date: nil) {
+        if let journal = try graph.journalPage(date: todayTitle) {
             pendingJournalTitle = nil
             selectedPageId = journal.id
         } else {
             selectedPageId = nil
-            pendingJournalTitle = try journalTitle(date: nil)
+            pendingJournalTitle = todayTitle
         }
         loadEverything()
     }

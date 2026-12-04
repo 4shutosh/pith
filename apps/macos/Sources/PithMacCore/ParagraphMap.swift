@@ -42,6 +42,10 @@ public struct ParagraphMap: Equatable {
         slots.first { $0.blockId == blockId }
     }
 
+    public func isBetweenParagraphs(_ range: NSRange) -> Bool {
+        !slots.isEmpty && !slots.contains { $0.range.location <= NSMaxRange(range) && range.location <= NSMaxRange($0.range) }
+    }
+
     public func isWithinOneParagraph(_ range: NSRange) -> Bool {
         slots.contains { $0.range.location <= range.location && NSMaxRange(range) <= NSMaxRange($0.range) }
     }

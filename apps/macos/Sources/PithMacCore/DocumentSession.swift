@@ -95,16 +95,16 @@ public final class DocumentSession: ObservableObject {
         return task
     }
 
-    public func updateDraft(_ text: String, isComposing: Bool = false, immediate: Bool = false) {
-        guard view != nil else { return }
+    @discardableResult
+    public func updateDraft(_ text: String, isComposing: Bool = false, immediate: Bool = false) -> Int? {
+        guard view != nil else { return nil }
         self.isComposing = isComposing
         debounceTask?.cancel()
         debounceTask = nil
-        guard !isComposing else { return }
+        guard !isComposing else { return nil }
         draftText = text
         if immediate {
-            flush()
-            return
+            return flush(adoptingProjection: true)
         }
         let delay = host?.debounceNanoseconds() ?? 0
         debounceTask = Task { [weak self] in
@@ -112,28 +112,43 @@ public final class DocumentSession: ObservableObject {
             guard !Task.isCancelled else { return }
             self?.flush()
         }
+        return nil
     }
 
     public func flush() {
+        _ = flush(adoptingProjection: false)
+    }
+
+    @discardableResult
+    private func flush(adoptingProjection: Bool) -> Int? {
         debounceTask?.cancel()
         debounceTask = nil
-        guard let host, !isComposing, isDirty, let pageId else { return }
+        guard !isComposing, isDirty else { return nil }
+        return saveRecovering(adoptingProjection: adoptingProjection).caret
+    }
+
+    private func saveRecovering(adoptingProjection: Bool, exactEdit: DocumentEdit? = nil) -> (ok: Bool, caret: Int?) {
+        guard let host, let pageId, view != nil else { return (true, nil) }
         let interval = signposter.beginInterval("save-doc")
         defer { signposter.endInterval("save-doc", interval) }
         do {
-            try save(pageId: pageId, host: host)
+            let caret = try save(pageId: pageId, host: host, adoptingProjection: adoptingProjection, exactEdit: exactEdit)
+            return (true, caret)
         } catch FfiError.Core(code: "version_mismatch", _) {
             do {
                 let overlapped = adopt(try graph.readDocument(pageId: pageId))
-                try save(pageId: pageId, host: host)
+                let caret = try save(pageId: pageId, host: host, adoptingProjection: adoptingProjection)
                 if overlapped {
                     host.notice(Self.conflictNotice)
                 }
+                return (true, caret)
             } catch {
                 host.report(error)
+                return (false, nil)
             }
         } catch {
             host.report(error)
+            return (false, nil)
         }
     }
 
@@ -146,6 +161,28 @@ public final class DocumentSession: ObservableObject {
         }
     }
 
+    static func patched(_ doc: FfiDocumentView, with patch: FfiDocumentPatch) -> FfiDocumentView {
+        let scalars = doc.text.unicodeScalars
+        let from = scalars.index(scalars.startIndex, offsetBy: Int(patch.textStart))
+        let to = scalars.index(from, offsetBy: Int(patch.textEnd - patch.textStart))
+        let text = String(scalars[..<from]) + patch.text + String(scalars[to...])
+        let shift = Int64(patch.text.unicodeScalars.count) - Int64(patch.textEnd - patch.textStart)
+        let first = Int(patch.first)
+        let after = first + Int(patch.removed)
+        let shifted = doc.paragraphs[after...].map { paragraph -> FfiDocumentParagraph in
+            var moved = paragraph
+            moved.start = UInt32(Int64(paragraph.start) + shift)
+            moved.end = UInt32(Int64(paragraph.end) + shift)
+            return moved
+        }
+        return FfiDocumentView(
+            page: patch.page,
+            properties: patch.properties,
+            text: text,
+            paragraphs: Array(doc.paragraphs[..<first]) + patch.paragraphs + shifted
+        )
+    }
+
     func requestFocus() {
         focusRequestSeq &+= 1
     }
@@ -154,28 +191,60 @@ public final class DocumentSession: ObservableObject {
         insertTableSeq &+= 1
     }
 
-    private func save(pageId: String, host: Host) throws {
+    @discardableResult
+    public func commit(_ edit: DocumentEdit, from before: String, to after: String) -> Int? {
+        guard let host, let pageId, view != nil else { return nil }
+        debounceTask?.cancel()
+        debounceTask = nil
+        isComposing = false
+        draftText = before
+        if isDirty {
+            let flushed = saveRecovering(adoptingProjection: true)
+            guard flushed.ok, !isDirty else { return nil }
+        }
+        if baseText != storeText {
+            do {
+                adopt(try graph.readDocument(pageId: pageId))
+            } catch {
+                host.report(error)
+                return nil
+            }
+        }
+        draftText = after
+        guard storeText == before, baseText == before else {
+            return saveRecovering(adoptingProjection: true).caret
+        }
+        return saveRecovering(adoptingProjection: true, exactEdit: edit).caret
+    }
+
+    private func save(pageId: String, host: Host, adoptingProjection: Bool, exactEdit: DocumentEdit? = nil) throws -> Int? {
         var overlapped = false
         if baseText != storeText {
             overlapped = adopt(try graph.readDocument(pageId: pageId))
         }
-        guard let doc = view, let edit = DocumentEdit.between(baseText, draftText) else {
+        guard let doc = view, let edit = exactEdit ?? DocumentEdit.between(baseText, draftText) else {
             if overlapped {
                 host.notice(Self.conflictNotice)
             }
-            return
+            return nil
         }
-        _ = try graph.applyDocumentEdit(
+        let result = try graph.applyDocumentEdit(
             pageId: pageId,
             base: doc.paragraphs,
-            editStart: UInt32(edit.start),
-            editEnd: UInt32(edit.end),
-            replacement: edit.replacement,
-            meta: host.meta("edit document", group(for: edit, in: doc.paragraphs))
+            edit: FfiDocumentEdit(start: UInt32(edit.start), end: UInt32(edit.end), replacement: edit.replacement),
+            meta: host.meta("edit document", group(for: edit, in: doc.paragraphs)),
+            withPatch: adoptingProjection
         )
         storeText = draftText
+        let caret = result.caretOffset.map(Int.init)
+        if result.applied.txnId == nil {
+            adopt(doc)
+        } else if adoptingProjection, let patch = result.patch {
+            adopt(Self.patched(doc, with: patch))
+        }
         host.didSave()
         host.notice(overlapped ? Self.conflictNotice : nil)
+        return (adoptingProjection || result.applied.txnId == nil) ? caret : nil
     }
 
     @discardableResult

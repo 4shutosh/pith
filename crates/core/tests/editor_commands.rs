@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use pith_core::{Error, Id, Op, Origin, RenderedSpan, Store, TxMeta, order};
+use pith_core::{DropPlacement, Error, Id, Op, Origin, RenderedSpan, Store, TxMeta, order};
 
 fn user_meta(summary: &str) -> TxMeta {
     TxMeta::new(Origin::User, "me", summary)
@@ -866,5 +866,190 @@ fn each_select_all_widens_the_selection_to_the_parent_then_the_whole_page() -> R
     assert_eq!(widen(&[step, second_root])?, vec![project, second_root]);
     assert_eq!(widen(&[project, second_root])?, vec![project, second_root]);
     assert_eq!(widen(&[])?, Vec::<Id>::new());
+    Ok(())
+}
+
+#[test]
+fn move_blocks_to_target_handles_before_after_inside_and_undo() -> Result<()> {
+    let mut f = Fixture::new()?;
+    let (a, ka) = f.block(None, None, "A")?;
+    let (b, kb) = f.block(None, Some(&ka), "B")?;
+    let (c, _) = f.block(None, Some(&kb), "C")?;
+    let (b1, _) = f.block(Some(b), None, "B1")?;
+    f.store.apply_ops(
+        &[Op::SetCollapsed {
+            id: b,
+            collapsed: true,
+        }],
+        &user_meta("collapse b"),
+    )?;
+
+    assert!(
+        f.store
+            .move_blocks_to_target(&[c], a, DropPlacement::Before, &user_meta("drop before"))?
+            .is_some()
+    );
+    assert_eq!(f.children_text(None)?, vec!["C", "A", "B"]);
+
+    assert!(
+        f.store
+            .move_blocks_to_target(&[c], a, DropPlacement::Before, &user_meta("drop noop"))?
+            .is_none()
+    );
+
+    assert!(
+        f.store
+            .move_blocks_to_target(&[a], b, DropPlacement::Inside, &user_meta("drop inside"))?
+            .is_some()
+    );
+    assert_eq!(f.children_text(None)?, vec!["C", "B"]);
+    assert_eq!(f.children_text(Some(b))?, vec!["A", "B1"]);
+    assert!(!f.store.get_block(b)?.context("b")?.collapsed);
+
+    assert!(
+        f.store
+            .move_blocks_to_target(&[b], b1, DropPlacement::After, &user_meta("cycle noop"))?
+            .is_none()
+    );
+    assert!(
+        f.store
+            .move_blocks_to_target(&[b], b, DropPlacement::Before, &user_meta("self noop"))?
+            .is_none()
+    );
+
+    assert!(
+        f.store
+            .move_blocks_to_target(&[a, b1], c, DropPlacement::After, &user_meta("drop multi"))?
+            .is_some()
+    );
+    assert_eq!(f.children_text(None)?, vec!["C", "A", "B1", "B"]);
+    assert!(f.children_text(Some(b))?.is_empty());
+
+    f.store.undo_last(&user_meta("undo multi"), false)?;
+    assert_eq!(f.children_text(None)?, vec!["C", "B"]);
+    assert_eq!(f.children_text(Some(b))?, vec!["A", "B1"]);
+    f.store.undo_last(&user_meta("undo inside"), false)?;
+    assert_eq!(f.children_text(None)?, vec!["C", "A", "B"]);
+    f.store.undo_last(&user_meta("undo before"), false)?;
+    assert_eq!(f.children_text(None)?, vec!["A", "B", "C"]);
+    f.store.check_invariants()?;
+    Ok(())
+}
+
+#[test]
+fn move_blocks_to_target_supports_cross_page_drop_and_undo() -> Result<()> {
+    let mut f = Fixture::new()?;
+    let other_page = Id::new();
+    f.store.apply_ops(
+        &[Op::CreatePage {
+            id: other_page,
+            title: "Other".to_string(),
+            journal_day: None,
+            document_mode: false,
+        }],
+        &user_meta("create other"),
+    )?;
+    let (a, _) = f.block(None, None, "A")?;
+    let (a1, _) = f.block(Some(a), None, "A1")?;
+    let target = Id::new();
+    f.store.apply_ops(
+        &[Op::InsertBlock {
+            id: target,
+            page_id: other_page,
+            parent_id: None,
+            order_key: "a0".to_string(),
+            content: "Target".to_string(),
+        }],
+        &user_meta("target"),
+    )?;
+
+    assert!(
+        f.store
+            .move_blocks_to_target(&[a], target, DropPlacement::After, &user_meta("cross page"))?
+            .is_some()
+    );
+    assert!(f.children_text(None)?.is_empty());
+    let other_roots: Vec<String> = f
+        .store
+        .list_children(other_page, None)?
+        .into_iter()
+        .map(|b| b.content)
+        .collect();
+    assert_eq!(other_roots, vec!["Target", "A"]);
+    assert_eq!(f.store.get_block(a1)?.context("a1")?.page_id, other_page);
+
+    f.store.undo_last(&user_meta("undo cross"), false)?;
+    assert_eq!(f.children_text(None)?, vec!["A"]);
+    assert_eq!(f.store.get_block(a1)?.context("a1")?.page_id, f.page);
+    f.store.check_invariants()?;
+    Ok(())
+}
+
+#[test]
+fn delete_forward_at_end_merges_next_block_and_undoes_cleanly() -> Result<()> {
+    let mut f = Fixture::new()?;
+    let (a, ka) = f.block(None, None, "Hello")?;
+    let (b, kb) = f.block(None, Some(&ka), " world")?;
+    let (c, _) = f.block(None, Some(&kb), "Parent")?;
+    f.block(Some(c), None, "Child")?;
+
+    let va = f.version(a)?;
+    let outcome = f
+        .store
+        .delete_forward_at_end(a, va, "Hello", &user_meta("forward delete"))?
+        .context("merge applies")?;
+    assert_eq!(outcome.focus_block, a);
+    assert_eq!(outcome.cursor, Some(5));
+    assert_eq!(f.children_text(None)?, vec!["Hello world", "Parent"]);
+    assert!(f.store.get_block(b)?.context("b")?.deleted_at.is_some());
+
+    let va2 = f.version(a)?;
+    assert!(
+        f.store
+            .delete_forward_at_end(a, va2, "Hello world", &user_meta("blocked by child"))?
+            .is_none()
+    );
+
+    f.store
+        .undo_last(&user_meta("undo forward delete"), false)?;
+    assert_eq!(f.children_text(None)?, vec!["Hello", " world", "Parent"]);
+    f.store.check_invariants()?;
+    Ok(())
+}
+
+#[test]
+fn delete_forward_at_end_works_inside_a_collapsed_zoomed_parent() -> Result<()> {
+    let mut f = Fixture::new()?;
+    let (parent, _) = f.block(None, None, "Parent")?;
+    let (first, k1) = f.block(Some(parent), None, "One")?;
+    let (second, _) = f.block(Some(parent), Some(&k1), "Two")?;
+    f.store.apply_ops(
+        &[Op::SetCollapsed {
+            id: parent,
+            collapsed: true,
+        }],
+        &user_meta("collapse parent"),
+    )?;
+
+    let v1 = f.version(first)?;
+    let outcome = f
+        .store
+        .delete_forward_at_end(first, v1, "One", &user_meta("forward delete zoomed"))?
+        .context("merge inside collapsed parent")?;
+    assert_eq!(outcome.focus_block, first);
+    assert_eq!(outcome.cursor, Some(3));
+    assert_eq!(f.children_text(Some(parent))?, vec!["OneTwo"]);
+    assert!(
+        f.store
+            .get_block(second)?
+            .context("second")?
+            .deleted_at
+            .is_some()
+    );
+
+    f.store
+        .undo_last(&user_meta("undo zoomed forward delete"), false)?;
+    assert_eq!(f.children_text(Some(parent))?, vec!["One", "Two"]);
+    f.store.check_invariants()?;
     Ok(())
 }
