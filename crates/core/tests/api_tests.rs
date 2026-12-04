@@ -380,3 +380,60 @@ fn agents_list_tags_and_tasks_and_track_tags_by_name() -> Result<()> {
     ));
     Ok(())
 }
+
+#[test]
+fn markdown_checkboxes_normalize_to_tasks_without_touching_links() -> Result<()> {
+    let nodes = pith_core::api::parse_markdown_tree(
+        "- [ ] Ship v1 #work\n  - [] Build API\n  - [x] Write parser\n  - [X] Run tests\n  - [x](https://example.com)\n  - [[Page]]",
+    )?;
+    assert_eq!(nodes.len(), 1);
+    assert_eq!(nodes[0].content, "TODO Ship v1 #work");
+    let children: Vec<&str> = nodes[0]
+        .children
+        .iter()
+        .map(|c| c.content.as_str())
+        .collect();
+    assert_eq!(
+        children,
+        vec![
+            "TODO Build API",
+            "DONE Write parser",
+            "DONE Run tests",
+            "[x](https://example.com)",
+            "[[Page]]",
+        ]
+    );
+
+    let single = pith_core::api::parse_markdown_tree("[ ] Buy milk")?;
+    assert_eq!(single.len(), 1);
+    assert_eq!(single[0].content, "TODO Buy milk");
+
+    let bare = pith_core::api::parse_markdown_tree("- [ ]\n- [x]")?;
+    assert_eq!(bare[0].content, "TODO");
+    assert_eq!(bare[1].content, "DONE");
+
+    let mut store = Store::open_in_memory()?;
+    let mut api = Api::new(&mut store);
+    api.track_tag("work", true, &agent_meta("track"), false)?;
+    api.journal_append(
+        "- [ ] Parent #work\n  - [] Subtask\n  - [x] Finished",
+        Some("2026-12-04"),
+        &agent_meta("journal"),
+        false,
+    )?;
+
+    let tasks: Vec<(String, String)> = api
+        .tasks(Some("work"), None)?
+        .into_iter()
+        .map(|t| (t.state, t.content))
+        .collect();
+    assert_eq!(
+        tasks,
+        vec![
+            ("TODO".to_string(), "TODO Parent #work".to_string()),
+            ("TODO".to_string(), "TODO Subtask".to_string()),
+            ("DONE".to_string(), "DONE Finished".to_string()),
+        ]
+    );
+    Ok(())
+}

@@ -91,13 +91,23 @@ struct Cli {
     command: Command,
 }
 
+const MARKDOWN_SYNTAX_HELP: &str = "\
+Block syntax:
+  Tasks:   start block with TODO, DOING, WAITING, DONE, or CANCELED
+           (Markdown checkboxes [ ] / [] / [x] are converted to TODO / DONE)
+  Nesting: use indented bullets (- , * , + ); first non-empty line must be a bullet
+  Links:   [[Page Title]], ((block-uuid)), #tag, #[[multi word tag]]
+  Props:   key:: value on its own line (tags on a parent inherit to nested tasks)";
+
 #[derive(Debug, Subcommand)]
 enum Command {
+    #[command(about = "Search pages and blocks")]
     Search {
         query: String,
         #[arg(long, default_value_t = 20)]
         limit: usize,
     },
+    #[command(about = "Show a page or block outline")]
     Show {
         target: String,
         #[arg(long)]
@@ -105,6 +115,7 @@ enum Command {
         #[arg(long)]
         document: bool,
     },
+    #[command(about = "Switch a page between outline and document mode")]
     Convert {
         target: String,
         #[arg(long = "to", value_enum)]
@@ -112,9 +123,14 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
+    #[command(about = "List blocks linking to a page or block")]
     Backlinks {
         target: String,
     },
+    #[command(
+        about = "Show or append Markdown blocks to a journal page",
+        after_help = MARKDOWN_SYNTAX_HELP
+    )]
     Journal {
         #[arg(allow_hyphen_values = true)]
         markdown: Option<String>,
@@ -125,6 +141,10 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
+    #[command(
+        about = "Insert Markdown blocks under a page or parent block",
+        after_help = MARKDOWN_SYNTAX_HELP
+    )]
     Insert {
         parent: String,
         #[arg(allow_hyphen_values = true)]
@@ -134,6 +154,9 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
+    #[command(
+        about = "Update a block's content (start with TODO/DOING/WAITING/DONE/CANCELED for tasks)"
+    )]
     Update {
         id: String,
         #[arg(allow_hyphen_values = true)]
@@ -143,6 +166,7 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
+    #[command(about = "Move a block under another page or parent block")]
     Move {
         id: String,
         #[arg(long = "to")]
@@ -154,6 +178,7 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
+    #[command(about = "Soft-delete a page or block")]
     Rm {
         id: String,
         #[arg(long)]
@@ -161,6 +186,7 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
+    #[command(about = "List transaction history")]
     History {
         #[arg(long = "by")]
         by: Option<String>,
@@ -169,6 +195,7 @@ enum Command {
         #[arg(long, default_value_t = 20)]
         limit: usize,
     },
+    #[command(about = "Undo a transaction")]
     Undo {
         txn_id: String,
         #[arg(long)]
@@ -176,23 +203,30 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
+    #[command(about = "List or manage tracked task tags")]
     Tags {
         #[command(subcommand)]
         action: Option<TagAction>,
     },
+    #[command(
+        about = "List tasks by tag or state (tasks start with TODO, DOING, WAITING, DONE, CANCELED)"
+    )]
     Tasks {
         #[arg(long)]
         tag: Option<String>,
         #[arg(long)]
         state: Option<CliTaskState>,
     },
+    #[command(about = "Import from Logseq DB or Markdown")]
     Import {
         #[command(subcommand)]
         source: ImportSource,
     },
+    #[command(about = "Export graph to Markdown")]
     Export {
         out_dir: PathBuf,
     },
+    #[command(about = "Print copy-pasteable CLI examples")]
     Example {
         cmd: Option<String>,
     },
@@ -809,23 +843,23 @@ fn report_failure(format: OutputFormat, failure: &Failure) {
 fn print_example(cmd: Option<&str>) {
     match cmd {
         Some("journal") => println!(
-            "pith journal\npith journal \"Ship M2 [[Roadmap]] #pith\"\npith journal --date 2026-11-25 \"- Item A\\n  - Subitem\""
+            "pith journal\npith journal \"TODO Ship M2 [[Roadmap]] #pith\"\npith journal --date 2026-11-25 \"- TODO Ship M2 #pith\\n  - DOING Build CLI\\n  - DONE Write parser\""
         ),
         Some("search") => println!("pith search \"roadmap\"\npith search \"pr\" --output json"),
         Some("show") => println!("pith show \"Roadmap\"\npith show a1b2c3 --depth 2"),
         Some("insert") => println!(
-            "pith insert \"Roadmap\" \"- New task\\n  - Detail\"\npith insert a1b2c3 \"Child note\" --after d4e5f6"
+            "pith insert \"Roadmap\" \"- TODO Ship v1 #pith\\n  - TODO Build API\\n  - DONE Add tests\"\npith insert a1b2c3 \"TODO Child task\" --after d4e5f6"
         ),
-        Some("update") => {
-            println!("pith update a1b2c3 \"Updated text\" --expected-version 1 --dry-run")
-        }
+        Some("update") => println!(
+            "pith update a1b2c3 \"DONE Updated task\" --expected-version 1\npith update a1b2c3 \"Updated text\" --expected-version 1 --dry-run"
+        ),
         Some("move") => println!("pith move a1b2c3 --to \"Inbox\" --expected-version 1"),
         Some("rm") => println!("pith rm a1b2c3 --expected-version 1"),
         Some("tags") => println!(
             "pith tags\npith tags track pith\npith tags default inbox\npith tags untrack pith --dry-run"
         ),
         Some("tasks") => println!(
-            "pith tasks --state doing\npith tasks --tag pith\npith tasks --tag pith --state todo --output json"
+            "pith tasks --state doing\npith tasks --tag pith\npith tasks --tag pith --state todo --output json\n\n# Create tasks by starting a block with TODO, DOING, WAITING, DONE, or CANCELED:\npith insert \"Roadmap\" \"- TODO Parent task #pith\\n  - TODO Subtask\""
         ),
         Some("history") => println!("pith history\npith history --by agent:claude --limit 10"),
         Some("undo") => println!("pith undo 9f1c2e\npith undo 9f1c2e --force"),
@@ -834,7 +868,7 @@ fn print_example(cmd: Option<&str>) {
         ),
         Some("export") => println!("pith export ./markdown-backup\npith export ./backup --json"),
         _ => println!(
-            "pith journal \"Hello [[Roadmap]]\"\npith show \"Roadmap\"\npith search \"Hello\"\npith backlinks \"Roadmap\"\npith import logseq export.sqlite --dry-run\npith export ./backup\npith tags\npith tasks --state doing\npith history\npith undo <txn-id>\n\nRun `pith example <cmd>` for command-specific examples."
+            "pith journal \"TODO Ship M2 [[Roadmap]] #pith\"\npith insert \"Roadmap\" \"- TODO Parent task #pith\\n  - TODO Subtask\"\npith show \"Roadmap\"\npith search \"Hello\"\npith backlinks \"Roadmap\"\npith tags\npith tasks --state doing\npith history\npith undo <txn-id>\n\nRun `pith example <cmd>` for command-specific examples."
         ),
     }
 }

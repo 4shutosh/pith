@@ -851,7 +851,7 @@ pub fn parse_markdown_tree(markdown: &str) -> Result<Vec<MarkdownNode>> {
 
     if !has_bullets {
         return Ok(vec![MarkdownNode {
-            content: markdown.trim().to_string(),
+            content: normalize_checkbox(markdown.trim()),
             children: Vec::new(),
         }]);
     }
@@ -879,7 +879,7 @@ pub fn parse_markdown_tree(markdown: &str) -> Result<Vec<MarkdownNode>> {
                 stack.pop();
             }
             let node = MarkdownNode {
-                content: body.to_string(),
+                content: normalize_checkbox(body),
                 children: Vec::new(),
             };
             let path = if let Some(parent) = stack.last() {
@@ -924,6 +924,29 @@ pub fn parse_markdown_tree(markdown: &str) -> Result<Vec<MarkdownNode>> {
         return Err(Error::EmptyInput);
     }
     Ok(roots)
+}
+
+fn normalize_checkbox(text: &str) -> String {
+    const PREFIXES: &[(&str, &str)] = &[
+        ("[ ]", "TODO"),
+        ("[]", "TODO"),
+        ("[x]", "DONE"),
+        ("[X]", "DONE"),
+    ];
+    for &(marker, keyword) in PREFIXES {
+        if let Some(rest) = text.strip_prefix(marker) {
+            if rest.is_empty() || rest.starts_with('\n') {
+                return format!("{keyword}{rest}");
+            }
+            if let Some(after_space) = rest.strip_prefix(' ') {
+                return format!("{keyword} {after_space}");
+            }
+            if let Some(after_tab) = rest.strip_prefix('\t') {
+                return format!("{keyword} {after_tab}");
+            }
+        }
+    }
+    text.to_string()
 }
 
 fn append_tree_ops(

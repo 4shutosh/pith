@@ -315,3 +315,51 @@ fn cli_document_mode_convert_show_and_markdown_import() -> Result<()> {
     let _ = std::fs::remove_dir_all(&md_dir);
     Ok(())
 }
+
+#[test]
+fn cli_help_examples_and_checkbox_tasks() -> Result<()> {
+    let db = TempDb::new();
+
+    let help = run_pith(db.path(), &["insert", "--help"])?;
+    assert!(help.status.success());
+    let help_text = String::from_utf8(help.stdout)?;
+    assert!(help_text.contains("TODO, DOING, WAITING, DONE, or CANCELED"));
+    assert!(help_text.contains("indented bullets"));
+
+    let example = run_pith(db.path(), &["example", "insert"])?;
+    assert!(example.status.success());
+    let example_text = String::from_utf8(example.stdout)?;
+    assert!(example_text.contains("- TODO "));
+
+    let _ = run_json(
+        db.path(),
+        &[
+            "journal",
+            "--date",
+            "2026-12-04",
+            "- [ ] Parent task\n  - [] Nested todo\n  - [x] Nested done",
+        ],
+    )?;
+
+    let tasks = run_json(db.path(), &["tasks"])?;
+    let items: Vec<(&str, &str)> = tasks
+        .as_array()
+        .context("tasks array")?
+        .iter()
+        .map(|t| {
+            (
+                t["state"].as_str().unwrap_or(""),
+                t["content"].as_str().unwrap_or(""),
+            )
+        })
+        .collect();
+    assert_eq!(
+        items,
+        vec![
+            ("TODO", "TODO Parent task"),
+            ("TODO", "TODO Nested todo"),
+            ("DONE", "DONE Nested done"),
+        ]
+    );
+    Ok(())
+}
