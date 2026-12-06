@@ -148,7 +148,7 @@ struct TaskWorkspaceView: View {
             scrolling { rows }
                 .onChange(of: highlightedId) { id in
                     if let id {
-                        withAnimation(Motion.fast) { proxy.scrollTo(id) }
+                        proxy.scrollTo(id)
                     }
                 }
         }
@@ -475,7 +475,6 @@ struct TaskWorkspaceView: View {
             )
             .equatable()
             .padding(.leading, CGFloat(row.depth) * TaskWorkspaceMetrics.outlineIndent)
-            .id(item.row.id)
         }
     }
 

@@ -150,7 +150,6 @@ struct JournalCalendarView: View {
                                 JournalMonthHeader(month: month)
                                     .background(PointerRegion(pointer: pointer, region: .blocker))
                             }
-                            .id(month.id)
                         }
                     }
                     .padding(.bottom, 24)

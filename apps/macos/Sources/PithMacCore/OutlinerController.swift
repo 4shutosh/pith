@@ -509,6 +509,7 @@ public final class OutlinerController: ObservableObject {
     }
 
     public func showTasks(_ scope: TaskScope) {
+        record("show tasks")
         pushHistoryIfNeeded(for: .tasks(scope))
         clearSelection()
         leaveBlock()
@@ -833,6 +834,11 @@ public final class OutlinerController: ObservableObject {
         }
     }
 
+    private func record(_ kind: String, _ detail: String = "") {
+        let pane = String(UInt(bitPattern: ObjectIdentifier(self).hashValue) % 0xFFFF, radix: 16)
+        FlightRecorder.shared.note(kind, detail.isEmpty ? "pane=\(pane)" : "pane=\(pane) \(detail)")
+    }
+
     public func noteScrolled() {
         autoLoadsSinceScroll = 0
         if let starved = starvedAutoLoad {
@@ -842,6 +848,7 @@ public final class OutlinerController: ObservableObject {
     }
 
     public func loadOlderJournals() {
+        record("load older journals", "days=\(journalSections.count) rows=\(rows.count)")
         guard isJournalStream, hasOlderJournals else { return }
         journalStreamDays += Self.journalStreamStep
         do {
@@ -888,6 +895,7 @@ public final class OutlinerController: ObservableObject {
     }
 
     public func loadMoreRows() {
+        record("load more rows", "rows=\(rows.count)")
         guard hasMoreRows, let pageId = selectedPageId else { return }
         let interval = signposter.beginInterval("loadMore")
         defer { signposter.endInterval("loadMore", interval) }
@@ -905,6 +913,7 @@ public final class OutlinerController: ObservableObject {
     }
 
     public func loadEarlierRows() {
+        record("load earlier rows", "rows=\(rows.count)")
         guard hasEarlierRows, let pageId = selectedPageId else { return }
         let interval = signposter.beginInterval("loadEarlier")
         defer { signposter.endInterval("loadEarlier", interval) }
@@ -923,6 +932,7 @@ public final class OutlinerController: ObservableObject {
     }
 
     public func selectPage(_ pageId: String) {
+        record("open page", pageId)
         if openInterceptor?(.page(pageId)) == true { return }
         pushHistoryIfNeeded(for: .page(id: pageId, zoomedBlockId: nil))
         clearSelection()
@@ -939,6 +949,7 @@ public final class OutlinerController: ObservableObject {
     }
 
     public func openTodayJournal() {
+        record("open journals")
         openJournal(date: todayTitle, asStream: true)
     }
 
@@ -966,6 +977,7 @@ public final class OutlinerController: ObservableObject {
     }
 
     private func openJournal(date: String, asStream: Bool) {
+        record("open journal", "\(date) stream=\(asStream)")
         let target: NavTarget = if asStream {
             .journals
         } else if let existing = try? graph.journalPage(date: date) {
@@ -1007,6 +1019,7 @@ public final class OutlinerController: ObservableObject {
     }
 
     public func showAllPages() {
+        record("show all pages")
         if listScreen != .allPages {
             directory.selectedTab = .journals
             directory.journalCalendar = nil
@@ -1557,6 +1570,7 @@ public final class OutlinerController: ObservableObject {
     }
 
     public func goBack() {
+        record("back")
         if let previous = backStack.popLast() {
             if let current = currentNavTarget() {
                 forwardStack.append(current)
@@ -1569,6 +1583,7 @@ public final class OutlinerController: ObservableObject {
     }
 
     public func goForward() {
+        record("forward")
         guard let next = forwardStack.popLast() else { return }
         if let current = currentNavTarget() {
             backStack.append(current)
@@ -1727,6 +1742,7 @@ public final class OutlinerController: ObservableObject {
     }
 
     public func focusBlock(_ blockId: String, cursorOffset: Int? = nil, preserveSelection: Bool = false) {
+        record("focus block", "\(blockId) row=\(rows.firstIndex { $0.id == blockId } ?? -1) of \(rows.count)")
         let interval = signposter.beginInterval("focus")
         defer { signposter.endInterval("focus", interval) }
         verticalMoveColumn = nil
@@ -1745,6 +1761,7 @@ public final class OutlinerController: ObservableObject {
     }
 
     public func blurFocus() {
+        record("blur")
         leaveBlock()
         document.requestBlur()
     }
@@ -2100,6 +2117,7 @@ public final class OutlinerController: ObservableObject {
     }
 
     public func handleReturn(at cursorOffset: Int) {
+        record("return", "at=\(cursorOffset) block=\(focusedBlockId ?? "none")")
         guard let blockId = focusedBlockId else { return }
         cancelPendingSave()
         let (before, after) = TextOffsets.split(draftText, atScalar: cursorOffset)
@@ -2177,6 +2195,7 @@ public final class OutlinerController: ObservableObject {
     }
 
     public func moveFocusUp(column: Int) {
+        record("focus up", focusedBlockId ?? "none")
         guard let blockId = focusedBlockId,
               let idx = rows.firstIndex(where: { $0.id == blockId }),
               idx > 0 else {
@@ -2192,6 +2211,7 @@ public final class OutlinerController: ObservableObject {
     }
 
     public func moveFocusDown(column: Int) {
+        record("focus down", focusedBlockId ?? "none")
         guard let blockId = focusedBlockId,
               let idx = rows.firstIndex(where: { $0.id == blockId }),
               idx + 1 < rows.count else {
@@ -2358,6 +2378,7 @@ public final class OutlinerController: ObservableObject {
     }
 
     public func zoom(into blockId: String) {
+        record("zoom", blockId)
         let pageId = rows.first(where: { $0.id == blockId })?.pageId ?? selectedPageId
         if let pageId {
             pushHistoryIfNeeded(for: .page(id: pageId, zoomedBlockId: blockId))

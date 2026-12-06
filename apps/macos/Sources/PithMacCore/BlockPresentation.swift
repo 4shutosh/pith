@@ -83,6 +83,17 @@ public enum RunStyle: Equatable {
     var isTag: Bool {
         if case .tag = self { true } else { false }
     }
+
+    public var isInteractiveLink: Bool {
+        switch self {
+        case .externalLink, .blockRef:
+            return true
+        case let .link(pageId, _), let .tag(pageId, _):
+            return pageId != nil
+        default:
+            return false
+        }
+    }
 }
 
 public struct DisplayRun: Equatable {

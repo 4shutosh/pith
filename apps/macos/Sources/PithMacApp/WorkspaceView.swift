@@ -111,6 +111,7 @@ struct WorkspaceView: View {
                     PaneHost(
                         controller: controller,
                         gate: workspace.gate(for: surface.id),
+                        isShown: surface.isShown,
                         isDimmed: surface.isDimmed,
                         onFocus: { if surface.isShown { workspace.focus(surface.id) } },
                         content: screen(controller, surface.rect.width)
@@ -192,6 +193,7 @@ struct PaneSurface: Identifiable, Equatable {
 private struct PaneHost: View {
     let controller: OutlinerController
     let gate: KeyScopeGate
+    let isShown: Bool
     let isDimmed: Bool
     let onFocus: () -> Void
     let content: PaneScreen
@@ -212,13 +214,13 @@ private struct PaneHost: View {
             .overlay(surface.strokeBorder(Theme.divider, lineWidth: 1).allowsHitTesting(false))
             .background(surface.fill(Theme.canvas).shadow(color: Theme.shadow.opacity(0.35), radius: 3, y: 1))
             .simultaneousGesture(TapGesture().onEnded { onFocus() })
-            .onReceive(controller.$focusedBlockId) { if $0 != nil { onFocus() } }
-            .onReceive(controller.$selectedBlockIds) { if !$0.isEmpty { onFocus() } }
-            .onReceive(controller.$statusMenu) { if $0 != nil { onFocus() } }
-            .onReceive(controller.$tagPickerBlockId) { if $0 != nil { onFocus() } }
-            .onReceive(controller.document.editingBegan) { onFocus() }
+            .onReceive(controller.$focusedBlockId) { if isShown, $0 != nil { onFocus() } }
+            .onReceive(controller.$selectedBlockIds) { if isShown, !$0.isEmpty { onFocus() } }
+            .onReceive(controller.$statusMenu) { if isShown, $0 != nil { onFocus() } }
+            .onReceive(controller.$tagPickerBlockId) { if isShown, $0 != nil { onFocus() } }
+            .onReceive(controller.document.editingBegan) { if isShown { onFocus() } }
             .accessibilityElement(children: .contain)
-            .accessibilityLabel("Pane: \(Workspace.title(for: controller))")
+            .accessibilityLabel(isShown ? "Pane: \(Workspace.title(for: controller))" : "")
     }
 }
 

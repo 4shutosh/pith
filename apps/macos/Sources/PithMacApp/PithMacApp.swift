@@ -23,7 +23,7 @@ struct ContentView: View {
     @StateObject private var keyRouter: KeyRouter
     private let monitorSystemEvents: Bool
     @State private var focusBeforePalette: String?
-    private let timer = Timer.publish(every: 1.0, on: .main, in: .common).autoconnect()
+    private let timer = Timer.publish(every: 1.0, on: .main, in: .default).autoconnect()
 
     init(
         controller: OutlinerController,
@@ -398,7 +398,20 @@ struct ContentView: View {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var reopenMainWindow: (() -> Void)?
 
+    func applicationDidBecomeActive(_ notification: Notification) {
+        FlightRecorder.shared.note("app active")
+    }
+
+    func applicationDidResignActive(_ notification: Notification) {
+        FlightRecorder.shared.note("app inactive")
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if ProcessInfo.processInfo.environment["PITH_SNAPSHOT"] == nil {
+            FlightRecorder.shared.watchMainThread(
+                writingTo: URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".pith/diagnostics", isDirectory: true)
+            )
+        }
         NSApp.setActivationPolicy(.regular)
         if #available(macOS 14.0, *) {
             NSApp.activate()

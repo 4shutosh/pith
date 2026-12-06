@@ -5,7 +5,13 @@ import SwiftUI
 @MainActor
 final class Workspace: ObservableObject {
     @Published private(set) var layout: WorkspaceLayout {
-        didSet { refreshNewlyVisible(since: oldValue) }
+        didSet {
+            FlightRecorder.shared.note(
+                "layout",
+                "tabs=\(layout.tabs.count) active=\(layout.activeIndex) panes=\(layout.activeTab.layout.paneIds.count) maximized=\(layout.activeTab.isMaximized)"
+            )
+            refreshNewlyVisible(since: oldValue)
+        }
     }
     @Published private(set) var notice: String?
     @Published var dockPreview: PaneDirection?

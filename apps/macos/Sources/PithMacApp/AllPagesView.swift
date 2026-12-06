@@ -162,60 +162,57 @@ struct PageListView: View {
     private var listRows: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                HStack(spacing: 0) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        if summaries.isEmpty && !offersCreate && directory.isLoaded {
-                            emptyState
-                        } else {
-                            LazyVStack(spacing: 0) {
-                                ForEach(Array(summaries.enumerated()), id: \.element.page.id) { index, summary in
-                                    let isRenaming = renamingPageId == summary.page.id
-                                    PageDirectoryRow(
-                                        summary: summary,
-                                        dateFormat: settings.dateFormat,
-                                        updated: updatedLabel(summary.page),
-                                        layout: layout,
-                                        isHighlighted: index == highlightedIndex && !isRenaming,
-                                        isRenaming: isRenaming,
-                                        renameDraft: $renameDraft,
-                                        onOpen: { controller.selectPage(summary.page.id) },
-                                        onOpenElsewhere: controller.openElsewhere.map { open in { open(.page(summary.page.id), $0) } },
-                                        onToggleFavorite: { controller.toggleFavorite(summary.page.id) },
-                                        onBeginRename: {
-                                            renamingPageId = summary.page.id
-                                            renameDraft = summary.page.title
-                                        },
-                                        onCommitRename: {
-                                            controller.renamePage(summary.page.id, to: renameDraft)
-                                            renamingPageId = nil
-                                        },
-                                        onCancelRename: { renamingPageId = nil },
-                                        onDelete: summary.page.journalDay == nil
-                                            ? { controller.requestDelete(summary.page.id) }
-                                            : nil,
-                                        onHover: { inside in
-                                            hoverChanged(pageId: summary.page.id, inside: inside)
-                                        }
-                                    )
-                                    .equatable()
-                                    .id(summary.page.id)
-                                }
-
-                                if offersCreate {
-                                    CreateInlineRow(title: trimmedQuery) {
-                                        controller.openPageByTitle(trimmedQuery)
+                VStack(alignment: .leading, spacing: 0) {
+                    if summaries.isEmpty && !offersCreate && directory.isLoaded {
+                        emptyState
+                    } else {
+                        LazyVStack(spacing: 0) {
+                            ForEach(Array(summaries.enumerated()), id: \.element.page.id) { index, summary in
+                                let isRenaming = renamingPageId == summary.page.id
+                                PageDirectoryRow(
+                                    summary: summary,
+                                    dateFormat: settings.dateFormat,
+                                    updated: updatedLabel(summary.page),
+                                    layout: layout,
+                                    isHighlighted: index == highlightedIndex && !isRenaming,
+                                    isRenaming: isRenaming,
+                                    renameDraft: $renameDraft,
+                                    onOpen: { controller.selectPage(summary.page.id) },
+                                    onOpenElsewhere: controller.openElsewhere.map { open in { open(.page(summary.page.id), $0) } },
+                                    onToggleFavorite: { controller.toggleFavorite(summary.page.id) },
+                                    onBeginRename: {
+                                        renamingPageId = summary.page.id
+                                        renameDraft = summary.page.title
+                                    },
+                                    onCommitRename: {
+                                        controller.renamePage(summary.page.id, to: renameDraft)
+                                        renamingPageId = nil
+                                    },
+                                    onCancelRename: { renamingPageId = nil },
+                                    onDelete: summary.page.journalDay == nil
+                                        ? { controller.requestDelete(summary.page.id) }
+                                        : nil,
+                                    onHover: { inside in
+                                        hoverChanged(pageId: summary.page.id, inside: inside)
                                     }
-                                    .padding(.top, 4)
-                                }
+                                )
+                                .equatable()
                             }
-                            .padding(.top, 4)
+
+                            if offersCreate {
+                                CreateInlineRow(title: trimmedQuery) {
+                                    controller.openPageByTitle(trimmedQuery)
+                                }
+                                .padding(.top, 4)
+                            }
                         }
+                        .padding(.top, 4)
                     }
-                    .frame(width: contentWidth, alignment: .leading)
-                    .padding(.leading, contentLeading)
-                    .padding(.bottom, 100)
-                    Spacer(minLength: 0)
                 }
+                .frame(width: contentWidth, alignment: .leading)
+                .padding(.leading, contentLeading)
+                .padding(.bottom, 100)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
             }
             .onChange(of: keyboardScrollTarget) { id in
                 guard let id else { return }

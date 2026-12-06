@@ -1,4 +1,5 @@
 import AppKit
+import PithMacCore
 import SwiftUI
 
 struct ScrollActivityProbe: NSViewRepresentable {
@@ -89,6 +90,10 @@ final class ScrollActivityView: NSView {
         ) { [weak self, weak clip] _ in
             guard let self, let origin = clip?.bounds.origin, origin != self.lastOrigin else { return }
             self.lastOrigin = origin
+            FlightRecorder.shared.note(
+                "scroll",
+                "y=\(Int(origin.y)) of \(Int(clip?.documentView?.frame.height ?? 0)) width=\(clip?.bounds.width ?? 0)"
+            )
             self.scrolled()
         }
     }

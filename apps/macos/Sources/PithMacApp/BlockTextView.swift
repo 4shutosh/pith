@@ -18,6 +18,7 @@ final class PithTextView: EditorTextView {
     var onSelectAllBeyondText: (() -> Void)?
     var shortcuts: ShortcutStore?
     var registeredBlockId: String?
+    var hasLinks = false
     weak var rowRegistry: OutlinerRowRegistry?
 
     private var caret: Int {
@@ -182,7 +183,7 @@ final class PithTextView: EditorTextView {
             return
         }
         addCursorRect(bounds, cursor: .iBeam)
-        guard let layout = layoutManager, let container = textContainer, let storage = textStorage,
+        guard hasLinks, let layout = layoutManager, let container = textContainer, let storage = textStorage,
               storage.length > 0 else { return }
         let full = NSRange(location: 0, length: storage.length)
         for key in [NSAttributedString.Key.pithPageId, NSAttributedString.Key.pithBlockRefId, NSAttributedString.Key.pithExternalURL] {
@@ -384,6 +385,8 @@ struct BlockTextView: NSViewRepresentable {
         textView.delegate = context.coordinator
         textView.isRichText = false
         textView.allowsUndo = false
+        textView.isEditable = false
+        textView.isSelectable = false
         textView.drawsBackground = false
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
@@ -419,7 +422,7 @@ struct BlockTextView: NSViewRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: PithTextView, context: Context) -> CGSize? {
         let width = proposal.width ?? (nsView.frame.width > 0 ? nsView.frame.width : BlockStyle.fallbackWidth)
         guard width.isFinite, width > 0 else {
-            return CGSize(width: width, height: BlockStyle.lineHeight)
+            return CGSize(width: width.isInfinite ? BlockStyle.fallbackWidth : 0, height: BlockStyle.lineHeight)
         }
         return CGSize(width: width, height: nsView.fittingHeight(forWidth: width))
     }
@@ -456,6 +459,7 @@ struct BlockTextView: NSViewRepresentable {
         textView.onPaste = onPaste
         textView.onSelectAllBeyondText = onSelectAllBeyondText
         textView.shortcuts = shortcuts
+        textView.hasLinks = runs.contains { $0.style.isInteractiveLink }
 
         let accentChanged = context.coordinator.lastAccent != accent
         if accentChanged {

@@ -131,6 +131,7 @@ struct ActionPerformer {
     var onDismissPalette: (() -> Void)? = nil
 
     func perform(_ action: AppAction) {
+        FlightRecorder.shared.note("action \(action)")
         switch action {
         case .openPalette:
             controller.search.placement = nil

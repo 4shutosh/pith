@@ -3,6 +3,10 @@ import PithCore
 import PithMacCore
 import SwiftUI
 
+private enum OutlinerSpace {
+    static let name = "pithOutlinerViewport"
+}
+
 struct OutlinerView: View {
     @ObservedObject var controller: OutlinerController
     @ObservedObject var find: FindState
@@ -33,6 +37,7 @@ struct OutlinerView: View {
                                 }
                             }
                     }
+                    .coordinateSpace(name: OutlinerSpace.name)
                     .background(OutlinerContainerAnchor(registry: rowRegistry))
                     .overlay(alignment: .topLeading) {
                         BlockDragOverlay(
@@ -74,6 +79,17 @@ struct OutlinerView: View {
         .animation(Motion.fast, value: find.isOpen)
         .keyScope(.screen) { handleKey($0) }
         .environment(\.openURL, OpenURLAction { url in
+            if let action = BlockLinkURL.parse(url) {
+                switch action {
+                case let .page(pageId):
+                    controller.openPage(id: pageId)
+                case let .block(blockId):
+                    controller.openBlock(id: blockId)
+                case let .restore(pageId, title):
+                    controller.requestRestorePage(id: pageId, title: title)
+                }
+                return .handled
+            }
             if let pageId = InlineFormatter.pageId(from: url) {
                 controller.openPage(id: pageId)
                 return .handled
@@ -238,7 +254,8 @@ struct OutlinerView: View {
             }
 
             if !controller.backlinks.isEmpty {
-                LinkedReferences(controller: controller)
+                LinkedReferences(backlinks: controller.backlinks, controller: controller)
+                    .equatable()
                     .padding(.top, 52)
             }
 
@@ -291,6 +308,7 @@ struct OutlinerView: View {
                     JournalHeading(title: settings.formatJournalTitle(section.title)) {
                         controller.openJournal(date: section.title)
                     }
+                    .equatable()
                 }
                 if index == 0 && section.rowRange.isEmpty {
                     startWriting
@@ -328,6 +346,8 @@ struct OutlinerView: View {
             compactIndent: OutlineMetrics.isCompact(contentWidth: contentWidth),
             canToggleCollapse: controller.canToggleCollapse(row),
             contentLeading: contentLeading,
+            contentWidth: contentWidth,
+            isDragging: controller.blockDrag.isDragging,
             rowRegistry: rowRegistry,
             controller: controller
         )
@@ -401,6 +421,8 @@ private struct OutlineRow: View, Equatable {
     let compactIndent: Bool
     let canToggleCollapse: Bool
     let contentLeading: CGFloat
+    let contentWidth: CGFloat
+    let isDragging: Bool
     let rowRegistry: OutlinerRowRegistry
     let controller: OutlinerController
 
@@ -419,6 +441,8 @@ private struct OutlineRow: View, Equatable {
             && lhs.compactIndent == rhs.compactIndent
             && lhs.canToggleCollapse == rhs.canToggleCollapse
             && lhs.contentLeading == rhs.contentLeading
+            && lhs.contentWidth == rhs.contentWidth
+            && lhs.isDragging == rhs.isDragging
             && lhs.rowRegistry === rhs.rowRegistry
             && lhs.controller === rhs.controller
     }
@@ -476,17 +500,32 @@ private struct OutlineRow: View, Equatable {
         .padding(.top, topPadding)
         .padding(.bottom, Self.rowPadding)
         .background {
-            if let band {
-                SelectionBandShape(roundsTop: band.roundsTop, roundsBottom: band.roundsBottom)
-                    .fill(Theme.selected)
-                    .padding(.horizontal, -6)
-                    .padding(.top, band.roundsTop ? 0 : -0.5)
-                    .padding(.bottom, band.roundsBottom ? 0 : -0.5)
-                    .transition(.opacity)
+            if band != nil || hasGuides {
+                ZStack(alignment: .topLeading) {
+                    if let band {
+                        SelectionBandShape(roundsTop: band.roundsTop, roundsBottom: band.roundsBottom)
+                            .fill(Theme.selected)
+                            .padding(.horizontal, -6)
+                            .padding(.top, band.roundsTop ? 0 : -0.5)
+                            .padding(.bottom, band.roundsBottom ? 0 : -0.5)
+                    }
+                    if hasGuides {
+                        guides
+                    }
+                }
+            }
+            if isDragging {
+                GeometryReader { proxy in
+                    Color.clear
+                        .onAppear {
+                            rowRegistry.registerFrame(proxy.frame(in: .named(OutlinerSpace.name)), for: row.id)
+                        }
+                        .onChange(of: proxy.frame(in: .named(OutlinerSpace.name))) { rect in
+                            rowRegistry.registerFrame(rect, for: row.id)
+                        }
+                }
             }
         }
-        .animation(Motion.fast, value: band)
-        .background(alignment: .topLeading) { guides }
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
         .contextMenu {
@@ -550,10 +589,10 @@ private struct OutlineRow: View, Equatable {
             }
         } else {
             VStack(alignment: .leading, spacing: 6) {
-                if isFocused || !presentation.runs.isEmpty || row.props.isEmpty {
+                if isFocused {
                     let editor = BlockTextView(
                         blockId: row.id,
-                        isEditing: isFocused,
+                        isEditing: true,
                         accent: accent,
                         display: BlockStyle.display(
                             presentation.runs,
@@ -619,17 +658,31 @@ private struct OutlineRow: View, Equatable {
                         shortcuts: controller.shortcuts,
                         rowRegistry: rowRegistry
                     )
+                    editor
+                } else if !presentation.runs.isEmpty || row.props.isEmpty {
+                    let available = max(120, contentWidth - CGFloat(visualDepth) * effectiveIndent - Self.markerWidth - Self.textGap)
+                    let reader = BlockReadView(
+                        runs: presentation.runs,
+                        closed: presentation.status?.isClosed ?? false,
+                        kind: row.kind,
+                        findMatches: findMatches,
+                        activeFindOrdinal: activeFindOrdinal,
+                        minHeight: markerHeight,
+                        availableWidth: available,
+                        onActivate: { controller.focusBlock(row.id, cursorOffset: $0) },
+                        onShiftClick: { controller.shiftClickBlock(row.id) }
+                    )
 
-                    if !isFocused, case .quote = row.kind {
+                    if case .quote = row.kind {
                         HStack(alignment: .top, spacing: 10) {
                             RoundedRectangle(cornerRadius: 1)
                                 .fill(Theme.bullet)
                                 .frame(width: 2)
                                 .padding(.vertical, 3)
-                            editor
+                            reader
                         }
                     } else {
-                        editor
+                        reader
                     }
                 }
 
@@ -640,6 +693,10 @@ private struct OutlineRow: View, Equatable {
                 }
             }
         }
+    }
+
+    private var hasGuides: Bool {
+        row.depth > 0 || (row.hasChildren && !row.collapsed)
     }
 
     private var guides: some View {
@@ -888,10 +945,14 @@ private struct TrailButton: View {
     }
 }
 
-private struct JournalHeading: View {
+private struct JournalHeading: View, Equatable {
     let title: String
     let action: () -> Void
     @State private var isHovered = false
+
+    static func == (lhs: JournalHeading, rhs: JournalHeading) -> Bool {
+        lhs.title == rhs.title
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {

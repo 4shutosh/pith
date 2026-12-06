@@ -10,6 +10,7 @@ final class OutlinerRowRegistry {
     }
 
     private var views: [String: Entry] = [:]
+    private var frames: [String: CGRect] = [:]
     weak var containerView: NSView?
 
     func register(_ view: NSView, for blockId: String) {
@@ -20,6 +21,14 @@ final class OutlinerRowRegistry {
         if views[blockId]?.view === view {
             views.removeValue(forKey: blockId)
         }
+    }
+
+    func registerFrame(_ rect: CGRect, for blockId: String) {
+        frames[blockId] = rect
+    }
+
+    func clearFrames() {
+        frames.removeAll(keepingCapacity: true)
     }
 
     static let revealMargin: CGFloat = 12
@@ -35,8 +44,14 @@ final class OutlinerRowRegistry {
         let local = container.convert(point, from: nil)
         var best: (id: String, distance: CGFloat)?
         for row in rows {
-            guard let view = views[row.id]?.view, view.window != nil else { continue }
-            let rect = container.convert(view.bounds, from: view)
+            let rect: CGRect
+            if let view = views[row.id]?.view, view.window != nil {
+                rect = container.convert(view.bounds, from: view)
+            } else if let frame = frames[row.id] {
+                rect = frame
+            } else {
+                continue
+            }
             if local.y >= rect.minY && local.y <= rect.maxY {
                 return row.id
             }
@@ -51,10 +66,16 @@ final class OutlinerRowRegistry {
     func geometries(for rows: [FfiFlatBlockRow]) -> [DropRowGeometry] {
         guard let container = containerView else { return [] }
         var result: [DropRowGeometry] = []
-        result.reserveCapacity(views.count)
+        result.reserveCapacity(max(views.count, frames.count))
         for row in rows {
-            guard let view = views[row.id]?.view, view.window != nil else { continue }
-            let rect = container.convert(view.bounds, from: view)
+            let rect: CGRect
+            if let view = views[row.id]?.view, view.window != nil {
+                rect = container.convert(view.bounds, from: view)
+            } else if let frame = frames[row.id] {
+                rect = frame
+            } else {
+                continue
+            }
             result.append(DropRowGeometry(
                 id: row.id,
                 pageId: row.pageId,

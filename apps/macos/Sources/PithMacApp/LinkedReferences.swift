@@ -2,18 +2,23 @@ import PithCore
 import PithMacCore
 import SwiftUI
 
-struct LinkedReferences: View {
-    @ObservedObject var controller: OutlinerController
+struct LinkedReferences: View, Equatable {
+    let backlinks: [FfiBacklink]
+    let controller: OutlinerController
     @AppStorage("pith.linkedReferencesCollapsed", store: AppDefaults.store) private var isCollapsed = false
+
+    static func == (lhs: LinkedReferences, rhs: LinkedReferences) -> Bool {
+        lhs.backlinks == rhs.backlinks && lhs.controller === rhs.controller
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Rectangle().fill(Theme.divider).frame(height: 1)
-            SectionToggle(count: controller.backlinks.count, isCollapsed: $isCollapsed)
+            SectionToggle(count: backlinks.count, isCollapsed: $isCollapsed)
                 .padding(.top, 16)
             if !isCollapsed {
                 LazyVStack(alignment: .leading, spacing: 16) {
-                    ForEach(BacklinkGroups.group(controller.backlinks), id: \.pageId) { group in
+                    ForEach(BacklinkGroups.group(backlinks), id: \.pageId) { group in
                         VStack(alignment: .leading, spacing: 2) {
                             SourcePageLabel(title: group.pageTitle) {
                                 controller.selectPage(group.pageId)
