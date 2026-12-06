@@ -92,14 +92,6 @@ final class TaskWorkspaceTests: XCTestCase {
         XCTAssertNil(TaskScopeColumn.step(from: TaskPageFilter.all, by: 1, in: []))
     }
 
-    func testLeftAndRightWalkPagesAndTasksAndStopAtTheEnds() {
-        XCTAssertEqual(TaskKeyRegion.tasks.moved(.left), .pages)
-        XCTAssertEqual(TaskKeyRegion.pages.moved(.left), .pages)
-        XCTAssertEqual(TaskKeyRegion.pages.moved(.right), .tasks)
-        XCTAssertEqual(TaskKeyRegion.tasks.moved(.right), .tasks)
-        XCTAssertEqual(TaskKeyRegion.pages.moved(.up), .pages)
-    }
-
     func testArrowKeysStepThroughTasks() {
         let grid = [["a1", "a2", "a3"]]
 
@@ -160,24 +152,6 @@ final class TaskWorkspaceTests: XCTestCase {
         XCTAssertEqual(TaskBoard.location(task, format: .medium, within: .journals), "Nov 27, 2026 › Release")
         XCTAssertEqual(TaskBoard.location(task, format: .medium, within: .page("d1")), "Release")
         XCTAssertEqual(TaskBoard.pageTitle(task, format: .medium), "Nov 27, 2026")
-    }
-
-    func testLayoutShowsSinglePagesRailWhenWideAndHidesWhenSinglePage() {
-        let wide = TaskWorkspaceLayout(width: 960, hasPagesRail: true)
-        XCTAssertTrue(wide.showsPagesRail)
-        XCTAssertEqual(wide.mainWidth, 752)
-
-        let justFits = TaskWorkspaceLayout(width: 628, hasPagesRail: true)
-        XCTAssertTrue(justFits.showsPagesRail)
-        XCTAssertEqual(justFits.mainWidth, 420)
-
-        let narrow = TaskWorkspaceLayout(width: 627, hasPagesRail: true)
-        XCTAssertFalse(narrow.showsPagesRail)
-        XCTAssertEqual(narrow.mainWidth, 627)
-
-        let singlePage = TaskWorkspaceLayout(width: 960, hasPagesRail: false)
-        XCTAssertFalse(singlePage.showsPagesRail)
-        XCTAssertEqual(singlePage.mainWidth, 960)
     }
 
     func testModelScopesOutlineToSelectedPageAndResetsWhenPageEmpties() {

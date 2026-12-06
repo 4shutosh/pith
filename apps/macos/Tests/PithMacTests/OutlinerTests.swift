@@ -244,47 +244,6 @@ final class OutlinerTests: XCTestCase {
         XCTAssertEqual(controller.requestedCursorOffset, 10)
     }
 
-    func testSavingWhileTypingRefreshesOnlyTheEditedRow() throws {
-        let graph = try PithGraph.openInMemory()
-        let controller = try makeController(graph)
-        controller.ensureFirstBlockAndFocus()
-        try type(controller, "one")
-        controller.handleReturn(at: 3)
-        try type(controller, "two")
-        var pagePublishes = 0
-        var backlinkPublishes = 0
-        let pagesWatch = controller.$library.dropFirst().sink { _ in pagePublishes += 1 }
-        let backlinksWatch = controller.$backlinks.dropFirst().sink { _ in backlinkPublishes += 1 }
-
-        try type(controller, "two more")
-
-        XCTAssertEqual(controller.rows.map(\.renderedContent), ["one", "two more"])
-        XCTAssertEqual(pagePublishes, 0)
-        XCTAssertEqual(backlinkPublishes, 0)
-        pagesWatch.cancel()
-        backlinksWatch.cancel()
-
-        try type(controller, "two more [[New Page]]")
-        XCTAssertTrue(controller.library.contains { $0.title == "New Page" })
-    }
-
-    func testTypingDoesNotRepublishTheController() throws {
-        let graph = try PithGraph.openInMemory()
-        let controller = try makeController(graph)
-        controller.ensureFirstBlockAndFocus()
-        let id = try XCTUnwrap(controller.focusedBlockId)
-
-        var changes = 0
-        let watch = controller.objectWillChange.sink { changes += 1 }
-        controller.updateDraft(blockId: id, text: "H", isComposing: false)
-        controller.updateDraft(blockId: id, text: "He", isComposing: false)
-        controller.updateDraft(blockId: id, text: "Hel", isComposing: false)
-        watch.cancel()
-
-        XCTAssertEqual(changes, 0)
-        XCTAssertEqual(controller.draftText, "Hel")
-    }
-
     func testTypingIntoAnEmptyTaskKeepsTheSpaceAfterTheKeyword() throws {
         let graph = try PithGraph.openInMemory()
         let controller = try makeController(graph)

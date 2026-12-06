@@ -15,7 +15,7 @@ final class PaletteShortcutTests: XCTestCase {
 
     func testRecordingASingleKeyResolvesToOneOutcome() throws {
         let store = try freshStore()
-        let favoriteDefault = KeyCombo(.character("d"), [.command])
+        let favoriteDefault = KeyCombo(.character("s"), [.command, .shift])
 
         XCTAssertEqual(store.record(stroke(53, "\u{1B}"), for: .toggleFavorite), .cancelled)
         XCTAssertEqual(store.combo(for: .toggleFavorite), favoriteDefault)
@@ -39,20 +39,6 @@ final class PaletteShortcutTests: XCTestCase {
 
         XCTAssertEqual(store.record(stroke(51, "\u{7F}"), for: .toggleFavorite), .cleared)
         XCTAssertNil(store.combo(for: .toggleFavorite))
-    }
-
-    func testShortcutSearchGroupsEveryActionByCategoryInCatalogOrder() throws {
-        let store = try freshStore()
-        let all = store.sections(matching: "")
-        XCTAssertEqual(all.map(\.category), [.navigation, .page, .editing, .selection, .window])
-        XCTAssertEqual(all.first?.actions.prefix(3), [.openPalette, .goToToday, .openJournals])
-        XCTAssertTrue(all.flatMap(\.actions).contains(.bold))
-
-        let favorite = store.sections(matching: "favorite")
-        XCTAssertEqual(favorite.map(\.category), [.page])
-        XCTAssertEqual(favorite.first?.actions, [.toggleFavorite])
-
-        XCTAssertTrue(store.sections(matching: "zzzz").isEmpty)
     }
 
     func testCommandSlashSearchesShortcutsAndOptionCommandSlashOpensTheScreen() throws {

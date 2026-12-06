@@ -151,8 +151,8 @@ public enum Theme {
     public static func link(for palette: AccentPalette) -> Color {
         Color(nsColor: adaptive(dark: palette.darkAccentHex, light: palette.lightLinkHex))
     }
-    public static let nsSidebar = surface(warmDark: 0x131210, warmLight: 0xF3F1EC, pureDark: 0x0A0A0A, pureLight: 0xF5F5F5)
-    public static let nsCanvas = surface(warmDark: 0x181715, warmLight: 0xFBFAF7, pureDark: 0x000000, pureLight: 0xFFFFFF)
+    public static let nsSidebar = surface(warmDark: 0x131210, warmLight: 0xF3F1EC, pureDark: 0x000000, pureLight: 0xF5F5F5)
+    public static let nsCanvas = surface(warmDark: 0x181715, warmLight: 0xFBFAF7, pureDark: 0x0A0A0A, pureLight: 0xFFFFFF)
     public static let nsDivider = surface(warmDark: 0x252320, warmLight: 0xE7E3DB, pureDark: 0x1E1E1E, pureLight: 0xE5E5E5)
     public static let nsHover = surface(warmDark: 0x22201D, warmLight: 0xEFECE6, pureDark: 0x141414, pureLight: 0xF0F0F0)
     public static let nsSelected = surface(warmDark: 0x292622, warmLight: 0xE8E4DC, pureDark: 0x1D1D1D, pureLight: 0xE6E6E6)
@@ -196,8 +196,8 @@ public enum Theme {
     public static let nsClosedText = nsTextTertiary
     public static let nsClosedStrike = nsBullet
 
-    public static var sidebar: Color { surfaceColor(warmDark: 0x131210, warmLight: 0xF3F1EC, pureDark: 0x0A0A0A, pureLight: 0xF5F5F5) }
-    public static var canvas: Color { surfaceColor(warmDark: 0x181715, warmLight: 0xFBFAF7, pureDark: 0x000000, pureLight: 0xFFFFFF) }
+    public static var sidebar: Color { surfaceColor(warmDark: 0x131210, warmLight: 0xF3F1EC, pureDark: 0x000000, pureLight: 0xF5F5F5) }
+    public static var canvas: Color { surfaceColor(warmDark: 0x181715, warmLight: 0xFBFAF7, pureDark: 0x0A0A0A, pureLight: 0xFFFFFF) }
     public static var divider: Color { surfaceColor(warmDark: 0x252320, warmLight: 0xE7E3DB, pureDark: 0x1E1E1E, pureLight: 0xE5E5E5) }
     public static var hover: Color { surfaceColor(warmDark: 0x22201D, warmLight: 0xEFECE6, pureDark: 0x141414, pureLight: 0xF0F0F0) }
     public static var selected: Color { surfaceColor(warmDark: 0x292622, warmLight: 0xE8E4DC, pureDark: 0x1D1D1D, pureLight: 0xE6E6E6) }

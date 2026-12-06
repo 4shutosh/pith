@@ -1,4 +1,5 @@
 import AppKit
+import PithMacCore
 import SwiftUI
 
 struct WindowChromeArea: NSViewRepresentable {
@@ -42,12 +43,39 @@ final class WindowChromeView: NSView {
         }
     }
 
+    private var observers: [NSObjectProtocol] = []
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
         if let window {
             onWindow?(window)
+            let names = [
+                NSWindow.didResizeNotification,
+                NSWindow.didEndLiveResizeNotification,
+                NSWindow.didExitFullScreenNotification,
+                NSWindow.didBecomeKeyNotification,
+            ]
+            observers = names.map { name in
+                NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                    self?.reportTrafficLights()
+                }
+            }
         }
         reportTrafficLights()
+    }
+
+    private func centerTrafficLights(in window: NSWindow) {
+        let center = EditorLayout.chromeHeight / 2
+        for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            guard let button = window.standardWindowButton(kind), let container = button.superview else { continue }
+            let half = button.frame.height / 2
+            let y = container.isFlipped ? center - half : container.bounds.height - center - half
+            if abs(button.frame.origin.y - y) > 0.5 {
+                button.setFrameOrigin(NSPoint(x: button.frame.origin.x, y: y))
+            }
+        }
     }
 
     override func layout() {
@@ -59,10 +87,11 @@ final class WindowChromeView: NSView {
         guard let window else { return }
         if window.styleMask.contains(.fullScreen) {
             DispatchQueue.main.async { [weak self] in
-                self?.onMetrics?(16, 12)
+                self?.onMetrics?(EditorLayout.chromeHeight / 2, 12)
             }
             return
         }
+        centerTrafficLights(in: window)
         guard let close = window.standardWindowButton(.closeButton),
               let container = close.superview else { return }
         let closeFrame = container.convert(close.frame, to: nil)

@@ -5,6 +5,24 @@ import PithMacCore
 import SwiftUI
 
 final class DocumentTextView: EditorTextView {
+    var onEditingChange: ((Bool) -> Void)?
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted {
+            onEditingChange?(true)
+        }
+        return accepted
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let accepted = super.resignFirstResponder()
+        if accepted {
+            onEditingChange?(false)
+        }
+        return accepted
+    }
+
     var onCompletionKey: ((KeyStroke) -> Bool)?
     var onStyleActiveParagraph: (() -> Void)?
     var onReturnInsertion: (() -> String?)?
@@ -470,6 +488,13 @@ struct DocumentEditorView: NSViewRepresentable {
             context.coordinator.lastFocusSeq = controller.document.focusRequestSeq
             view.window?.makeFirstResponder(view)
         }
+
+        if context.coordinator.lastBlurSeq != controller.document.blurRequestSeq {
+            context.coordinator.lastBlurSeq = controller.document.blurRequestSeq
+            if view.window?.firstResponder === view {
+                view.window?.makeFirstResponder(nil)
+            }
+        }
     }
 
     struct FindSignature: Equatable {
@@ -487,6 +512,7 @@ struct DocumentEditorView: NSViewRepresentable {
         var lastMapRevision: UInt64 = 0
         private var looks: [String: DocumentLook] = [:]
         var lastFocusSeq: UInt64 = 0
+        var lastBlurSeq: UInt64 = 0
         var lastInsertTableSeq: UInt64 = 0
         var lastColorScheme: ColorScheme?
         var lastFind: FindSignature?
@@ -546,6 +572,9 @@ struct DocumentEditorView: NSViewRepresentable {
             }
             view.onGapInsertion = { [weak self] range in
                 self?.paragraphs.isBetweenParagraphs(range) ?? false
+            }
+            view.onEditingChange = { [weak self] editing in
+                self?.controller.document.noteEditing(editing)
             }
             view.onEscape = { [weak view] in
                 guard let view else { return }

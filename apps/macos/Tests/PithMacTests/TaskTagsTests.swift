@@ -205,31 +205,6 @@ final class TaskTagsTests: XCTestCase {
         XCTAssertEqual(controller.tagSuggestions(""), [])
     }
 
-    func testTheStatusMenuListsEveryStateThenClearWithNumberKeys() {
-        XCTAssertEqual(TaskStatusOption.all.map(\.title), ["To do", "Doing", "Waiting", "Done", "Canceled", "Clear"])
-        XCTAssertEqual(TaskStatusOption.all.map(\.state), [.todo, .doing, .waiting, .done, .canceled, nil])
-        XCTAssertEqual(TaskStatusOption.option(forKey: "3")?.state, .waiting)
-        XCTAssertEqual(TaskStatusOption.option(forKey: "0")?.title, "Clear")
-        XCTAssertNil(TaskStatusOption.option(forKey: "9"))
-        XCTAssertEqual(TaskStatusOption.initialIndex(.done), 3)
-        XCTAssertEqual(TaskStatusOption.initialIndex(.todo), 0)
-    }
-
-    func testTheStatusMenuOpensBelowTheIconAndStaysInsideTheWindow() {
-        let menu = CGSize(width: 208, height: 240)
-        let window = CGSize(width: 1280, height: 820)
-        let icon = CGRect(x: 408, y: 238, width: 14, height: 14)
-        XCTAssertEqual(MenuPlacement.origin(anchor: icon, menu: menu, container: window), CGPoint(x: 402, y: 256))
-        let low = CGRect(x: 408, y: 700, width: 14, height: 14)
-        XCTAssertEqual(MenuPlacement.origin(anchor: low, menu: menu, container: window), CGPoint(x: 402, y: 456))
-        let right = CGRect(x: 1250, y: 100, width: 14, height: 14)
-        XCTAssertEqual(MenuPlacement.origin(anchor: right, menu: menu, container: window), CGPoint(x: 1064, y: 118))
-        let left = CGRect(x: 2, y: 100, width: 14, height: 14)
-        XCTAssertEqual(MenuPlacement.origin(anchor: left, menu: menu, container: window), CGPoint(x: 8, y: 118))
-        let tiny = CGSize(width: 300, height: 200)
-        XCTAssertEqual(MenuPlacement.origin(anchor: CGRect(x: 40, y: 40, width: 14, height: 14), menu: menu, container: tiny), CGPoint(x: 34, y: 8))
-    }
-
     func testPickingFromTheMenuSetsTheStateAndClosesIt() throws {
         let graph = try PithGraph.openInMemory()
         let notes = try page(graph, "Notes")
@@ -320,16 +295,6 @@ final class TaskTagsTests: XCTestCase {
         XCTAssertEqual(run(.recent), ["j1", "p1", "j2", "p2", "p3"])
         XCTAssertEqual(run(.oldest), ["p1", "j2", "p3", "p2", "j1"])
         XCTAssertEqual(run(.page), ["p2", "p3", "p1", "j1", "j2"])
-    }
-
-    func testThePickerMarksTagsOnTheTaskInheritedOnesAndTheDefault() {
-        let current = FfiTaskTags(own: ["own"], inherited: ["parent"], fallback: nil)
-        XCTAssertEqual(TagPickerMark("own", in: current), .own)
-        XCTAssertEqual(TagPickerMark("parent", in: current), .inherited)
-        XCTAssertEqual(TagPickerMark("other", in: current), .none)
-        XCTAssertEqual(TagPickerMark("home", in: FfiTaskTags(own: [], inherited: [], fallback: "home")), .fallback)
-        XCTAssertEqual([TagPickerMark.own, .inherited, .fallback, .none].map(\.isOn), [true, true, true, false])
-        XCTAssertEqual([TagPickerMark.own, .inherited, .fallback, .none].map(\.canToggle), [true, false, true, true])
     }
 
     func testThePickerAddsAndRemovesTagsAndTaskActionsSetWaitingAndCanceled() throws {

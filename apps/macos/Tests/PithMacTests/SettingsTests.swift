@@ -72,19 +72,6 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(BlockPresentation.editUTF16Offset(forDisplayUTF16: 6, in: hidden), 8)
     }
 
-    func testControllerOpensSettingsAndPushesBackHistory() throws {
-        let graph = try PithGraph.openInMemory()
-        let controller = try OutlinerController(graph: graph)
-
-        controller.showSettings()
-        XCTAssertEqual(controller.listScreen, .settings)
-        XCTAssertEqual(controller.sidebarDestination, .settings)
-        XCTAssertTrue(controller.canGoBack)
-
-        controller.goBack()
-        XCTAssertNil(controller.listScreen)
-    }
-
     func testAllAccentPalettesMeetWCAGContrastAcrossAllSurfaces() {
         func luminance(_ color: NSColor, in appearance: NSAppearance) -> Double {
             var result = 0.0

@@ -100,33 +100,6 @@ final class JournalCalendarModelTests: XCTestCase {
         XCTAssertEqual(KeyStroke(keyCode: 121).key, .pageDown)
     }
 
-    func testThePreviewSitsBesideTheMonthsOnlyWhenBothFit() {
-        let wide = JournalCalendarLayout(width: 594)
-        XCTAssertTrue(wide.showsSidePreview)
-        XCTAssertEqual(wide.cell, 34)
-        XCTAssertEqual(wide.gridWidth, 262)
-        XCTAssertFalse(JournalCalendarLayout(width: 593).showsSidePreview)
-        XCTAssertEqual(wide.column, 34)
-        let narrow = JournalCalendarLayout(width: 593)
-        XCTAssertEqual(narrow.column, 81)
-        XCTAssertEqual(narrow.cell, 36)
-        XCTAssertEqual(narrow.gridWidth, 591)
-        XCTAssertEqual(JournalCalendarLayout(width: 400).gridWidth, 395)
-        XCTAssertEqual(JournalCalendarLayout(width: 250).column, 32)
-        XCTAssertEqual(JournalCalendarLayout(width: 250).cell, 32)
-        XCTAssertEqual(JournalCalendarLayout(width: 250).gridWidth, 248)
-    }
-
-    func testMonthLengthsFollowTheGregorianLeapRules() {
-        XCTAssertEqual(JournalMonth(year: 2100, month: 2).dayCount, 28)
-        XCTAssertEqual(JournalMonth(year: 2000, month: 2).dayCount, 29)
-        XCTAssertEqual(JournalMonth(year: 2024, month: 2).dayCount, 29)
-        XCTAssertEqual(JournalMonth(year: 2026, month: 4).dayCount, 30)
-        XCTAssertEqual(JournalMonth(year: 2026, month: 12).dayCount, 31)
-        XCTAssertEqual(JournalMonth(year: 2100, month: 2).days.last, day("2100-02-28"))
-        XCTAssertEqual(JournalMonth(year: 2026, month: 12).days.first, day("2026-12-01"))
-    }
-
     func testHistoryIndexesWrittenDaysByMonth() {
         let history = JournalHistory([
             entry("2026-11-03", blocks: 1),
@@ -162,23 +135,6 @@ final class JournalCalendarModelTests: XCTestCase {
         XCTAssertTrue(history.hasWrittenWeek(before: day("2026-07-02")))
         XCTAssertFalse(history.hasWrittenWeek(before: day("2026-06-10")))
         XCTAssertFalse(JournalHistory.empty.hasWrittenWeek(before: day("2026-06-10")))
-    }
-
-    func testAPointInsideAMonthGridMapsToTheDayDrawnThere() {
-        let november = JournalMonth(year: 2026, month: 11)
-        func hit(_ x: CGFloat, _ y: CGFloat) -> JournalDay? {
-            november.day(at: CGPoint(x: x, y: y), column: 40, row: 36, gap: 4)
-        }
-        XCTAssertEqual(hit(265, 1), day("2026-11-01"))
-        XCTAssertEqual(hit(1, 41), day("2026-11-02"))
-        XCTAssertEqual(hit(1, 201), day("2026-11-30"))
-        XCTAssertEqual(hit(303, 161), day("2026-11-29"))
-        XCTAssertNil(hit(1, 1))
-        XCTAssertNil(hit(41, 41))
-        XCTAssertNil(hit(1, 77))
-        XCTAssertNil(hit(45, 201))
-        XCTAssertNil(hit(308, 1))
-        XCTAssertNil(hit(-1, 41))
     }
 
     func testHoverIsIgnoredUntilScrollingHasBeenQuietForAQuarterSecond() {

@@ -431,6 +431,7 @@ struct Sidebar: View {
             isSelected: destination == .page(page.id),
             selectionNamespace: selectionNamespace,
             onOpen: { controller.selectPage(page.id) },
+            onOpenElsewhere: controller.openElsewhere.map { open in { open(.page(page.id), $0) } },
             onToggleFavorite: { controller.toggleFavorite(page.id) },
             onTrackTag: page.journalDay == nil ? { controller.setTagTracked(page.id, true) } : nil,
             onNewSectionWithPage: {
@@ -896,6 +897,7 @@ private struct SidebarPageItem: View {
     let isSelected: Bool
     let selectionNamespace: Namespace.ID
     let onOpen: () -> Void
+    var onOpenElsewhere: ((OpenPlacement) -> Void)? = nil
     let onToggleFavorite: () -> Void
     let onTrackTag: (() -> Void)?
     let onNewSectionWithPage: () -> Void
@@ -924,6 +926,7 @@ private struct SidebarPageItem: View {
         .onHover { isHovered = $0 }
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .contextMenu {
+            OpenElsewhereButtons(noun: "Open", open: onOpenElsewhere)
             Button(page.favorite ? "Remove from Favorites" : "Add to Favorites", action: onToggleFavorite)
             if let onTrackTag {
                 Button("Track as Tag", action: onTrackTag)

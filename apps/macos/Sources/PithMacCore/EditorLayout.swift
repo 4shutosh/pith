@@ -11,6 +11,7 @@ public struct EditorLayout: Equatable {
     public static let minimumWindowWidth: CGFloat = 360
     public static let minimumWindowHeight: CGFloat = 400
     public static let contentTop: CGFloat = 48
+    public static let chromeHeight: CGFloat = 40
 
     public let leading: CGFloat
     public let width: CGFloat

@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Foundation
 import PithCore
 import PithMacCore
@@ -9,13 +10,14 @@ struct ContentView: View {
     @ObservedObject var shortcuts: ShortcutStore
     @ObservedObject var settings: AppSettings = .shared
     let bootstrap: AppBootstrap?
+    @ObservedObject var workspace: Workspace
     @Binding var showSearch: Bool
     @Binding var showSidebar: Bool
     @Binding var sidebarCompact: Bool
     @Binding var sidebarPeek: Bool
     @Binding var themeMode: ThemeMode
     @State private var isPeeking = false
-    @State private var trafficLightCenterY: CGFloat = 16
+    @State private var trafficLightCenterY: CGFloat = EditorLayout.chromeHeight / 2
     @State private var titleBarControlsLeading: CGFloat = 78
     @State private var peekZones: Set<SidebarPeek.Zone> = []
     @StateObject private var keyRouter: KeyRouter
@@ -27,6 +29,7 @@ struct ContentView: View {
         controller: OutlinerController,
         shortcuts: ShortcutStore,
         bootstrap: AppBootstrap? = nil,
+        workspace: Workspace? = nil,
         showSearch: Binding<Bool>,
         showSidebar: Binding<Bool>,
         sidebarCompact: Binding<Bool>,
@@ -38,6 +41,7 @@ struct ContentView: View {
         self.controller = controller
         self.shortcuts = shortcuts
         self.bootstrap = bootstrap
+        self._workspace = ObservedObject(wrappedValue: workspace ?? Workspace(primary: controller))
         self._showSearch = showSearch
         self._showSidebar = showSidebar
         self._sidebarCompact = sidebarCompact
@@ -48,7 +52,7 @@ struct ContentView: View {
     }
 
     private static let sidebarWidth = EditorLayout.sidebarWidth
-    private static let minimumTopBarHeight: CGFloat = 32
+    private static let minimumTopBarHeight: CGFloat = EditorLayout.chromeHeight
 
     private func topBar(compact: Bool, docked: Bool, sidebarShown: Bool) -> some View {
         HStack(spacing: 2) {
@@ -59,7 +63,13 @@ struct ContentView: View {
             }
             .onHover { if compact { peek(.toggle, $0) } }
             ThemeToggleButton(mode: $themeMode)
-            Spacer(minLength: 0)
+            WorkspaceTabStrip(
+                workspace: workspace,
+                shortcuts: shortcuts,
+                onNewTab: { performer.perform(.newTab) },
+                onSplit: { performer.chooseSplit($0) }
+            )
+            .padding(.leading, tabStripGap(docked: docked))
         }
         .padding(.leading, titleBarControlsLeading)
         .frame(height: topBarHeight)
@@ -75,8 +85,7 @@ struct ContentView: View {
         )
         .background {
             ZStack(alignment: .leading) {
-                Theme.canvas
-                    .opacity(docked ? 0 : 1)
+                Theme.sidebar
                 if compact && sidebarShown {
                     HStack(spacing: 0) {
                         Theme.sidebar
@@ -90,6 +99,25 @@ struct ContentView: View {
         }
         .animation(Motion.drawer, value: docked)
         .animation(Motion.drawer, value: sidebarShown)
+    }
+
+    private func tabStripGap(docked: Bool) -> CGFloat {
+        let controlsEnd = titleBarControlsLeading + 2 * 28 + 2 * 2
+        let editorEdge = Self.sidebarWidth + 1
+        return docked ? max(PaneMetrics.stripInset, editorEdge - controlsEnd) : PaneMetrics.stripInset
+    }
+
+    private func paneScreen(_ paneController: OutlinerController, width: CGFloat) -> PaneScreen {
+        PaneScreen(
+            controller: paneController,
+            shortcuts: shortcuts,
+            settings: settings,
+            sync: workspace.primary.sync,
+            bootstrap: bootstrap,
+            showSearch: $showSearch,
+            themeMode: $themeMode,
+            width: width
+        )
     }
 
     private var topBarHeight: CGFloat {
@@ -117,75 +145,18 @@ struct ContentView: View {
             let docked = showSidebar && !compact
             let sidebarShown = compact ? (isPeeking || sidebarPeek) : showSidebar
             let hasOverlay = showSearch || controller.tagPickerBlockId != nil || controller.statusMenu != nil
-            let layout = EditorLayout.compute(windowWidth: proxy.size.width, sidebarOpen: docked)
 
             ZStack(alignment: .top) {
             ZStack(alignment: .topLeading) {
-                Group {
-                    if controller.listScreen == .allPages {
-                        let directory = EditorLayout.compute(
-                            windowWidth: proxy.size.width,
-                            sidebarOpen: docked,
-                            maximumWidth: EditorLayout.directoryWidth
-                        )
-                        PageListView(
-                            controller: controller,
-                            directory: controller.directory,
-                            showSearch: $showSearch,
-                            contentLeading: directory.leading,
-                            contentWidth: directory.width
-                        )
-                    } else if controller.listScreen == .shortcuts {
-                        let directory = EditorLayout.compute(
-                            windowWidth: proxy.size.width,
-                            sidebarOpen: docked,
-                            maximumWidth: EditorLayout.directoryWidth
-                        )
-                        ShortcutsView(
-                            shortcuts: shortcuts,
-                            contentLeading: directory.leading,
-                            contentWidth: directory.width
-                        )
-                    } else if controller.listScreen?.taskScope != nil {
-                        let directory = EditorLayout.compute(
-                            windowWidth: proxy.size.width,
-                            sidebarOpen: docked,
-                            maximumWidth: EditorLayout.boardWidth
-                        )
-                        TaskWorkspaceView(
-                            controller: controller,
-                            tasks: controller.tasks,
-                            tags: controller.tags,
-                            contentLeading: directory.leading,
-                            contentWidth: directory.width
-                        )
-                    } else if controller.listScreen == .settings {
-                        let directory = EditorLayout.compute(
-                            windowWidth: proxy.size.width,
-                            sidebarOpen: docked,
-                            maximumWidth: EditorLayout.directoryWidth
-                        )
-                        SettingsView(
-                            controller: controller,
-                            sync: controller.sync,
-                            settings: settings,
-                            bootstrap: bootstrap,
-                            themeMode: $themeMode,
-                            todayTitle: controller.todayTitle,
-                            contentLeading: directory.leading,
-                            contentWidth: directory.width
-                        )
-                    } else {
-                        OutlinerView(
-                            controller: controller,
-                            find: controller.find,
-                            contentLeading: layout.leading,
-                            contentWidth: layout.width
-                        )
-                    }
+                WorkspaceView(workspace: workspace) { paneController, paneWidth in
+                    paneScreen(paneController, width: paneWidth)
                 }
+                .padding(.leading, docked ? Self.sidebarWidth + 1 : PaneMetrics.surfaceGap)
+                .padding(.trailing, PaneMetrics.surfaceGap)
+                .padding(.bottom, PaneMetrics.surfaceGap)
+                .padding(.top, topBarHeight)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Theme.canvas)
+                .background(Theme.sidebar)
                 .accessibilityHidden(hasOverlay)
 
                 if compact && sidebarPeek {
@@ -199,12 +170,12 @@ struct ContentView: View {
 
 
                 HStack(spacing: 0) {
-                    Sidebar(controller: controller, shortcuts: shortcuts, tags: controller.tags, sync: controller.sync, showSearch: $showSearch)
+                    Sidebar(controller: controller, shortcuts: shortcuts, tags: controller.tags, sync: workspace.primary.sync, showSearch: $showSearch)
                         .padding(.top, topBarHeight)
                         .frame(width: Self.sidebarWidth)
                         .background(Theme.sidebar)
                     Rectangle()
-                        .fill(Theme.divider)
+                        .fill(compact ? Theme.divider : Color.clear)
                         .frame(width: 1)
                 }
                 .onHover { if compact { peek(.sidebar, $0, sidebarVisible: sidebarShown) } }
@@ -312,7 +283,7 @@ struct ContentView: View {
         }
         .keyScope(.global, whileEditingText: true) { handleGlobalKey($0) }
         .environmentObject(keyRouter)
-        .background(Theme.canvas)
+        .background(Theme.sidebar)
         .ignoresSafeArea()
         .onAppear {
             if monitorSystemEvents {
@@ -320,7 +291,7 @@ struct ContentView: View {
             }
         }
         .onDisappear {
-            controller.flushDraft()
+            flushDrafts()
             keyRouter.stopMonitoring()
         }
         .onChange(of: showSearch) { open in
@@ -330,11 +301,11 @@ struct ContentView: View {
         }
         .onReceive(timer) { _ in
             if keyRouter.targetWindow?.occlusionState.contains(.visible) ?? true {
-                controller.pollExternalChanges()
+                pollExternalChanges()
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            controller.pollExternalChanges()
+            pollExternalChanges()
         }
         .confirmationDialog(
             "Delete page “\(controller.pendingPageDelete?.title ?? "")”?",
@@ -363,23 +334,33 @@ struct ContentView: View {
         .task {
             await DesignSnapshot.run(
                 controller: controller,
+                workspace: workspace,
                 showSidebar: $showSidebar,
                 themeMode: $themeMode,
                 showSearch: $showSearch
             )
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)) { _ in
-            controller.flushDraft()
+            flushDrafts()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
-            controller.flushDraft()
+            flushDrafts()
         }
+    }
+
+    private func pollExternalChanges() {
+        workspace.pollExternalChanges()
+    }
+
+    private func flushDrafts() {
+        workspace.flushDrafts()
     }
 
     private var performer: ActionPerformer {
         ActionPerformer(
             controller: controller,
             bootstrap: bootstrap,
+            workspace: workspace,
             showSidebar: $showSidebar,
             sidebarCompact: $sidebarCompact,
             sidebarPeek: $sidebarPeek,
@@ -390,6 +371,9 @@ struct ContentView: View {
     }
 
     private func handleGlobalKey(_ stroke: KeyStroke) -> Bool {
+        if !showSearch, workspace.handleTabNumber(stroke) {
+            return true
+        }
         guard let action = shortcuts.action(matching: stroke, in: .global), controller.isAvailable(action) else {
             return false
         }
@@ -438,6 +422,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @MainActor
 final class AppBootstrap: ObservableObject {
     @Published var controller: OutlinerController?
+    @Published private(set) var workspace: Workspace?
+    private var workspaceChanges: AnyCancellable?
     @Published var controllerId: UUID = UUID()
     @Published var startupError: String?
     @Published var switchError: String?
@@ -587,11 +573,28 @@ final class AppBootstrap: ObservableObject {
     }
 
     private func replaceController(with next: OutlinerController) {
+        workspace?.flushDrafts()
         controller?.flushDraft()
         controller?.sync.stop()
+        let nextWorkspace = Workspace(primary: next)
+        workspaceChanges = nextWorkspace.$layout
+            .map { MenuShape(focusedPane: $0.focusedPane, tabs: $0.tabs.count, panes: $0.activeTab.layout.paneIds.count, isMaximized: $0.activeTab.isMaximized) }
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in
+                self?.objectWillChange.send()
+            }
+        workspace = nextWorkspace
         controller = next
         controllerId = UUID()
     }
+}
+
+private struct MenuShape: Equatable {
+    let focusedPane: UUID
+    let tabs: Int
+    let panes: Int
+    let isMaximized: Bool
 }
 
 struct StartupErrorView: View {
@@ -668,11 +671,12 @@ struct PithMacApp: App {
     var body: some Scene {
         Window("Pith", id: "main") {
             Group {
-                if let controller = bootstrap.controller {
+                if let controller = bootstrap.workspace?.focusedController ?? bootstrap.controller {
                     ContentView(
                         controller: controller,
                         shortcuts: shortcuts,
                         bootstrap: bootstrap,
+                        workspace: bootstrap.workspace,
                         showSearch: $showSearch,
                         showSidebar: $showSidebar,
                         sidebarCompact: $sidebarCompact,
@@ -705,7 +709,7 @@ struct PithMacApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .commands {
-            if let controller = bootstrap.controller {
+            if let controller = bootstrap.workspace?.focusedController ?? bootstrap.controller {
                 AppCommands(
                     controller: controller,
                     bootstrap: bootstrap,
@@ -737,6 +741,7 @@ struct AppCommands: Commands {
         ActionPerformer(
             controller: controller,
             bootstrap: bootstrap,
+            workspace: bootstrap.workspace,
             showSidebar: $showSidebar,
             sidebarCompact: $sidebarCompact,
             sidebarPeek: $sidebarPeek,

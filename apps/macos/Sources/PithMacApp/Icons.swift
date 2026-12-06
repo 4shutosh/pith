@@ -586,3 +586,52 @@ struct TreeIcon: View {
         .frame(width: 14, height: 14)
     }
 }
+
+struct SplitIcon: View {
+    var body: some View {
+        Canvas { context, size in
+            let rect = CGRect(x: 1, y: 2, width: size.width - 2, height: size.height - 4)
+            context.stroke(Path(roundedRect: rect, cornerRadius: 2.5), with: .foreground, lineWidth: 1.25)
+            var divider = Path()
+            divider.move(to: CGPoint(x: rect.midX, y: rect.minY))
+            divider.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
+            context.stroke(divider, with: .foreground, lineWidth: 1.25)
+        }
+        .frame(width: 15, height: 15)
+    }
+}
+
+struct CloseIcon: View {
+    var body: some View {
+        Canvas { context, size in
+            let inset = size.width * 0.3
+            var cross = Path()
+            cross.move(to: CGPoint(x: inset, y: inset))
+            cross.addLine(to: CGPoint(x: size.width - inset, y: size.height - inset))
+            cross.move(to: CGPoint(x: size.width - inset, y: inset))
+            cross.addLine(to: CGPoint(x: inset, y: size.height - inset))
+            context.stroke(cross, with: .foreground, style: StrokeStyle(lineWidth: 1.25, lineCap: .round))
+        }
+        .frame(width: 14, height: 14)
+    }
+}
+
+struct PaneMapIcon: View {
+    let layout: PaneLayout
+    let focused: UUID
+    let isMaximized: Bool
+
+    var body: some View {
+        Canvas { context, size in
+            let bounds = CGRect(origin: .zero, size: size)
+            for frame in layout.frames(in: bounds) {
+                let cell = Path(roundedRect: frame.rect.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 1)
+                let lit = isMaximized || frame.id == focused
+                context.opacity = lit ? 1 : 0.4
+                context.fill(cell, with: .foreground)
+            }
+        }
+        .frame(width: 16, height: 12)
+        .accessibilityHidden(true)
+    }
+}

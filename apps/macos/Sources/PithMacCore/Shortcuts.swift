@@ -255,8 +255,39 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
     case openSettings
     case newTree
     case openTree
+    case newTab
+    case previousTab
+    case nextTab
+    case splitRight
+    case splitDown
+    case closePane
+    case maximizePane
+    case focusPaneLeft
+    case focusPaneRight
+    case focusPaneUp
+    case focusPaneDown
 
     public var id: String { rawValue }
+
+    public var paneDirection: PaneDirection? {
+        switch self {
+        case .focusPaneLeft: return .left
+        case .focusPaneRight: return .right
+        case .focusPaneUp: return .up
+        case .focusPaneDown: return .down
+        default: return nil
+        }
+    }
+
+    public var isPaneAction: Bool {
+        switch self {
+        case .newTab, .previousTab, .nextTab, .splitRight, .splitDown, .closePane, .maximizePane,
+             .focusPaneLeft, .focusPaneRight, .focusPaneUp, .focusPaneDown:
+            return true
+        default:
+            return false
+        }
+    }
 
     public var title: String {
         switch self {
@@ -311,6 +342,17 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .openSettings: return "Settings"
         case .newTree: return "New Tree…"
         case .openTree: return "Open Tree…"
+        case .newTab: return "New Tab"
+        case .previousTab: return "Previous Tab"
+        case .nextTab: return "Next Tab"
+        case .splitRight: return "Split Right"
+        case .splitDown: return "Split Down"
+        case .closePane: return "Close Pane"
+        case .maximizePane: return "Maximize Pane"
+        case .focusPaneLeft: return "Focus Pane on the Left"
+        case .focusPaneRight: return "Focus Pane on the Right"
+        case .focusPaneUp: return "Focus Pane Above"
+        case .focusPaneDown: return "Focus Pane Below"
         }
     }
 
@@ -367,6 +409,17 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .openSettings: return "settings preferences theme accent color date format trees database"
         case .newTree: return "tree database db graph workspace create new switch"
         case .openTree: return "tree database db graph workspace open choose switch file"
+        case .newTab: return "tab open add workspace page search"
+        case .previousTab: return "tab switch left before"
+        case .nextTab: return "tab switch right after"
+        case .splitRight: return "split pane side by side vertical column view"
+        case .splitDown: return "split pane stack horizontal row below view"
+        case .closePane: return "close pane tab split window remove"
+        case .maximizePane: return "maximize zoom pane fill restore fullscreen split"
+        case .focusPaneLeft: return "pane focus move switch left split"
+        case .focusPaneRight: return "pane focus move switch right split"
+        case .focusPaneUp: return "pane focus move switch up above split"
+        case .focusPaneDown: return "pane focus move switch down below split"
         }
     }
 
@@ -385,7 +438,9 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
             return .editing
         case .moveSelectionUp, .moveSelectionDown, .cycleSelectedTasks, .expandSelection:
             return .selection
-        case .toggleSidebar, .toggleTheme, .openSettings, .newTree, .openTree:
+        case .toggleSidebar, .toggleTheme, .openSettings, .newTree, .openTree,
+             .newTab, .previousTab, .nextTab, .splitRight, .splitDown, .closePane, .maximizePane,
+             .focusPaneLeft, .focusPaneRight, .focusPaneUp, .focusPaneDown:
             return .window
         }
     }
@@ -405,12 +460,12 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
     public var defaultCombo: KeyCombo? {
         switch self {
         case .openPalette: return KeyCombo(.character("k"), [.command])
-        case .goToToday: return KeyCombo(.character("t"), [.command])
+        case .goToToday: return KeyCombo(.character("t"), [.command, .option])
         case .newPage: return KeyCombo(.character("n"), [.command])
         case .focusEditor: return KeyCombo(.character("e"), [.command])
         case .openJournals: return KeyCombo(.character("j"), [.command])
         case .openAllPages: return KeyCombo(.character("p"), [.command, .shift])
-        case .openTasks: return KeyCombo(.character("d"), [.command, .shift])
+        case .openTasks: return KeyCombo(.character("o"), [.command, .shift])
         case .toggleTrackedTag: return nil
         case .setDefaultTag: return nil
         case .addTagToSidebar, .editTaskTags, .markTaskWaiting, .cancelTask: return nil
@@ -423,9 +478,9 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .findInPage: return KeyCombo(.character("f"), [.command])
         case .expandAll: return KeyCombo(.character("."), [.command, .option])
         case .collapseAll: return KeyCombo(.character("."), [.command, .shift])
-        case .zoomIn: return KeyCombo(.right, [.command, .option])
-        case .zoomOut: return KeyCombo(.left, [.command, .option])
-        case .toggleFavorite: return KeyCombo(.character("d"), [.command])
+        case .zoomIn: return KeyCombo(.right, [.command, .control])
+        case .zoomOut: return KeyCombo(.left, [.command, .control])
+        case .toggleFavorite: return KeyCombo(.character("s"), [.command, .shift])
         case .renamePage: return KeyCombo(.character("r"), [.command, .shift])
         case .deletePage: return nil
         case .importLogseqGraph: return nil
@@ -450,6 +505,17 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .toggleSidebar: return KeyCombo(.character("\\"), [.command])
         case .toggleTheme: return KeyCombo(.character("l"), [.command, .shift])
         case .openSettings: return KeyCombo(.character(","), [.command])
+        case .newTab: return KeyCombo(.character("t"), [.command])
+        case .previousTab: return KeyCombo(.character("["), [.command, .shift])
+        case .nextTab: return KeyCombo(.character("]"), [.command, .shift])
+        case .splitRight: return KeyCombo(.character("d"), [.command])
+        case .splitDown: return KeyCombo(.character("d"), [.command, .shift])
+        case .closePane: return KeyCombo(.character("w"), [.command])
+        case .maximizePane: return KeyCombo(.returnKey, [.command, .shift])
+        case .focusPaneLeft: return KeyCombo(.left, [.command, .option])
+        case .focusPaneRight: return KeyCombo(.right, [.command, .option])
+        case .focusPaneUp: return KeyCombo(.up, [.command, .option])
+        case .focusPaneDown: return KeyCombo(.down, [.command, .option])
         case .newTree, .openTree: return nil
         }
     }
@@ -469,7 +535,6 @@ public extension KeyCombo {
         KeyCombo(.character("z"), [.command, .shift]): "Redo",
         KeyCombo(.character("a"), [.command]): "Select All",
         KeyCombo(.character("q"), [.command]): "Quit",
-        KeyCombo(.character("w"), [.command]): "Close Window",
         KeyCombo(.character("h"), [.command]): "Hide",
         KeyCombo(.character("m"), [.command]): "Minimize",
         KeyCombo(.character(","), [.command]): "Settings",
@@ -676,6 +741,7 @@ public enum BuiltInContext: String, CaseIterable, Identifiable {
     case allPages
     case tasks
     case palette
+    case panes
 
     public var id: String { rawValue }
 
@@ -687,6 +753,7 @@ public enum BuiltInContext: String, CaseIterable, Identifiable {
         case .allPages: return "All pages"
         case .tasks: return "Tasks"
         case .palette: return "Command palette"
+        case .panes: return "Tabs and panes"
         }
     }
 }
@@ -756,12 +823,16 @@ public struct BuiltInKey: Equatable, Identifiable {
         BuiltInKey(keycaps: ["0"], title: "Status menu: clear the status", context: .tasks),
         BuiltInKey(keycaps: ["↑", "↓"], title: "Move through results", context: .palette),
         BuiltInKey(keycaps: ["↵"], title: "Open or run", context: .palette),
-        BuiltInKey(keycaps: ["⌘", "↵"], title: "Change the selected command's shortcut, or create a page from the search", context: .palette),
+        BuiltInKey(keycaps: ["⌘", "↵"], title: "Open the result in a new tab, or change the selected command's shortcut", context: .palette),
+        BuiltInKey(keycaps: ["⇧", "↵"], title: "Create a page from the search", context: .palette),
         BuiltInKey(keycaps: ["⇥"], title: "Next filter: All, Pages, Blocks, Commands", context: .palette),
         BuiltInKey(keycaps: ["⇧", "⇥"], title: "Previous filter", context: .palette),
         BuiltInKey(keycaps: [">"], title: "Search commands only (type first)", context: .palette),
-        BuiltInKey(keycaps: ["⌫"], title: "Leave the shortcuts filter (empty search)", context: .palette),
+        BuiltInKey(keycaps: ["⌫"], title: "Leave the shortcuts filter or new-tab mode (empty search)", context: .palette),
         BuiltInKey(keycaps: ["esc"], title: "Close", context: .palette),
+        BuiltInKey(keycaps: ["⌘", "1", "–", "9"], title: "Go to a tab by its position", context: .panes),
+        BuiltInKey(keycaps: ["⌘", "click"], title: "Open a page, link, task or bullet in a new tab", context: .panes),
+        BuiltInKey(keycaps: ["⌥", "⌘", "click"], title: "Open it in a split on the right", context: .panes),
     ]
 
     public static func matching(_ query: String) -> [BuiltInKey] {

@@ -203,9 +203,12 @@ final class PithTextView: EditorTextView {
         }
     }
 
+    private var isMeasuring = false
+
     override func setFrameSize(_ newSize: NSSize) {
         let widthChanged = abs(newSize.width - frame.width) > 0.5
         super.setFrameSize(newSize)
+        guard !isMeasuring else { return }
         textContainer?.containerSize = NSSize(width: newSize.width, height: .greatestFiniteMagnitude)
         if widthChanged, abs(fittingHeight(forWidth: newSize.width) - newSize.height) > 0.5 {
             invalidateIntrinsicContentSize()
@@ -219,11 +222,44 @@ final class PithTextView: EditorTextView {
         }
     }
 
+    private var measuredHeights: [CGFloat: CGFloat] = [:]
+    private var storageObserver: NSObjectProtocol?
+
+    private func observeStorageEdits() {
+        guard storageObserver == nil, let storage = textStorage else { return }
+        storageObserver = NotificationCenter.default.addObserver(
+            forName: NSTextStorage.didProcessEditingNotification,
+            object: storage,
+            queue: nil
+        ) { [weak self] _ in
+            self?.measuredHeights.removeAll(keepingCapacity: true)
+        }
+    }
+
+    deinit {
+        if let storageObserver {
+            NotificationCenter.default.removeObserver(storageObserver)
+        }
+    }
+
     func fittingHeight(forWidth width: CGFloat) -> CGFloat {
         guard let container = textContainer, let layout = layoutManager else { return BlockStyle.lineHeight }
+        observeStorageEdits()
+        let key = (width * 2).rounded() / 2
+        if let known = measuredHeights[key] {
+            return known
+        }
+        let wasMeasuring = isMeasuring
+        isMeasuring = true
+        defer { isMeasuring = wasMeasuring }
         container.containerSize = NSSize(width: width, height: .greatestFiniteMagnitude)
         layout.ensureLayout(for: container)
-        return max(BlockStyle.lineHeight, ceil(layout.usedRect(for: container).height))
+        let height = max(BlockStyle.lineHeight, ceil(layout.usedRect(for: container).height))
+        if frame.width > 0, abs(frame.width - width) > 0.5 {
+            container.containerSize = NSSize(width: frame.width, height: .greatestFiniteMagnitude)
+        }
+        measuredHeights[key] = height
+        return height
     }
 
     func isCaretOnFirstVisualLine() -> Bool {
@@ -250,6 +286,9 @@ final class PithTextView: EditorTextView {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         insertionPointColor = Theme.nsCaret
+        selectedTextAttributes = [
+            .backgroundColor: Theme.nsSelection,
+        ]
         needsDisplay = true
     }
 
@@ -379,6 +418,9 @@ struct BlockTextView: NSViewRepresentable {
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: PithTextView, context: Context) -> CGSize? {
         let width = proposal.width ?? (nsView.frame.width > 0 ? nsView.frame.width : BlockStyle.fallbackWidth)
+        guard width.isFinite, width > 0 else {
+            return CGSize(width: width, height: BlockStyle.lineHeight)
+        }
         return CGSize(width: width, height: nsView.fittingHeight(forWidth: width))
     }
 
@@ -402,10 +444,6 @@ struct BlockTextView: NSViewRepresentable {
         textView.displayToEditUTF16 = { index in
             BlockPresentation.editUTF16Offset(forDisplayUTF16: index, in: runs)
         }
-        textView.insertionPointColor = Theme.nsCaret
-        textView.selectedTextAttributes = [
-            .backgroundColor: Theme.nsSelection,
-        ]
         textView.onShiftClick = onShiftClick
         textView.onOpenPage = onOpenPage
         textView.onRestoreDeletedPage = onRestoreDeletedPage
@@ -422,6 +460,10 @@ struct BlockTextView: NSViewRepresentable {
         let accentChanged = context.coordinator.lastAccent != accent
         if accentChanged {
             context.coordinator.lastAccent = accent
+            textView.insertionPointColor = Theme.nsCaret
+            textView.selectedTextAttributes = [
+                .backgroundColor: Theme.nsSelection,
+            ]
             textView.needsDisplay = true
         }
 

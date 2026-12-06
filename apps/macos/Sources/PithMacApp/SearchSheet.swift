@@ -47,7 +47,7 @@ struct QuickSearchSheet: View {
             query: text,
             filter: activeFilter,
             hits: hits,
-            commands: commands,
+            commands: search.placement == nil ? commands : [],
             recents: controller.recentPages,
             expanded: expanded
         )
@@ -119,6 +119,7 @@ struct QuickSearchSheet: View {
         .frame(width: layout.width, height: layout.height)
         .background(Theme.elevated)
         .animation(Motion.fast, value: recording)
+        .onDisappear { search.placement = nil }
         .onAppear {
             filter = .all
             search.input = ""
@@ -154,19 +155,28 @@ struct QuickSearchSheet: View {
         preview = (row.id, loaded)
     }
 
+    private var placeholder: String {
+        if scope == .shortcuts { return "Search shortcuts" }
+        switch search.placement {
+        case .newTab: return "Open a page or block in a new tab"
+        case .split: return "Choose a page, block or open tab for the split"
+        case nil: return "Search pages and blocks, or type > for commands"
+        }
+    }
+
     private var searchField: some View {
         HStack(spacing: 10) {
             SearchIcon(size: 15)
                 .foregroundColor(Theme.textTertiary)
-            if scope == .shortcuts {
-                Text("Shortcuts")
+            if scope == .shortcuts || search.placement != nil {
+                Text(scope == .shortcuts ? "Shortcuts" : placementTitle)
                     .font(Typography.ui(TypeScale.meta, .medium))
                     .foregroundColor(Theme.textPrimary)
                     .padding(.horizontal, 8)
                     .frame(height: 24)
                     .background(RoundedRectangle(cornerRadius: 6).fill(Theme.hover))
             }
-            TextField(scope == .shortcuts ? "Search shortcuts" : "Search pages and blocks, or type > for commands", text: $search.input)
+            TextField(placeholder, text: $search.input)
                 .textFieldStyle(.plain)
                 .font(Typography.ui(TypeScale.searchInput))
                 .foregroundColor(Theme.textStrong)
@@ -190,7 +200,7 @@ struct QuickSearchSheet: View {
     private func filterRow(_ built: PaletteResults) -> some View {
         HStack(spacing: 0) {
             ChipRow {
-                ForEach(PaletteFilter.allCases, id: \.self) { option in
+                ForEach(filters, id: \.self) { option in
                     FilterChip(
                         title: option.title,
                         count: built.count(option),
@@ -266,7 +276,7 @@ struct QuickSearchSheet: View {
     private func keycaps(for row: PaletteRow) -> [String] {
         switch row.kind {
         case let .command(item): return shortcuts.keycaps(for: item.action)
-        case .create: return ["⌘", "↵"]
+        case .create: return ["⇧", "↵"]
         default: return []
         }
     }
@@ -363,8 +373,11 @@ struct QuickSearchSheet: View {
                     }
                     if selectedCommand(in: built) != nil {
                         KeyHint(keys: "⌘↵", label: "Change shortcut")
-                    } else if canCreate(in: built) {
-                        KeyHint(keys: "⌘↵", label: "Create page")
+                    } else if search.placement == nil, controller.openElsewhere != nil, activeRow.flatMap(openRequest) != nil {
+                        KeyHint(keys: "⌘↵", label: "New tab")
+                    }
+                    if canCreate(in: built) {
+                        KeyHint(keys: "⇧↵", label: "Create page")
                     }
                 case .shortcuts:
                     KeyHint(keys: "↵", label: "Change shortcut")
@@ -379,8 +392,19 @@ struct QuickSearchSheet: View {
         .overlay(alignment: .top) { Rectangle().fill(Theme.divider).frame(height: 1) }
     }
 
+    private var placementTitle: String {
+        switch search.placement {
+        case .split(.right): return "Split right"
+        case .split(.left): return "Split left"
+        case .split(.down): return "Split down"
+        case .split(.up): return "Split up"
+        case .newTab, nil: return "New tab"
+        }
+    }
+
     private func primaryLabel(for row: PaletteRow?) -> String? {
         switch row?.kind {
+        case .tab: return "Move here"
         case .page, .block: return "Open"
         case .command: return "Run"
         case .more: return "Show all"
@@ -408,18 +432,24 @@ struct QuickSearchSheet: View {
             onDismiss()
         case (.returnKey, []):
             submit()
+        case (.returnKey, [.shift]):
+            guard canCreate(in: results) else { return false }
+            createPage()
         case (.returnKey, [.command]):
             if let action = selectedCommand {
                 startRecording(action)
-            } else if canCreate(in: results) {
-                createPage()
+            } else if let request = selectedRow.flatMap(openRequest), let open = controller.openElsewhere {
+                isPresented = false
+                open(request, .newTab)
             }
         case (.tab, []) where scope == .everything && !parsed.forcesCommands:
-            choose(filter.next)
+            choose(skippingHidden(filter.next, \.next))
         case (.tab, [.shift]) where scope == .everything && !parsed.forcesCommands:
-            choose(filter.previous)
+            choose(skippingHidden(filter.previous, \.previous))
         case (.backspace, []) where scope == .shortcuts && query.isEmpty:
             search.scope = .everything
+        case (.backspace, []) where search.placement != nil && query.isEmpty:
+            search.placement = nil
         case (.down, []):
             moveSelection(1)
         case (.up, []):
@@ -428,6 +458,14 @@ struct QuickSearchSheet: View {
             return false
         }
         return true
+    }
+
+    private var filters: [PaletteFilter] {
+        PaletteFilter.allCases.filter { !(search.placement != nil && $0 == .commands) }
+    }
+
+    private func skippingHidden(_ option: PaletteFilter, _ step: KeyPath<PaletteFilter, PaletteFilter>) -> PaletteFilter {
+        filters.contains(option) ? option : option[keyPath: step]
     }
 
     private func choose(_ option: PaletteFilter) {
@@ -516,14 +554,32 @@ struct QuickSearchSheet: View {
         case let .more(pageId, _, hidden):
             expanded.insert(pageId)
             selectedId = hidden.first.map { PaletteRow.id(for: $0) }
-        case .page, .block, .create:
-            controller.open(row)
+        case .page, .block, .create, .tab:
+            if let placement = search.placement, let request = openRequest(for: row), let open = controller.openElsewhere {
+                open(request, placement)
+            } else {
+                controller.open(row)
+            }
             isPresented = false
         }
     }
 
+    private func openRequest(for row: PaletteRow) -> OpenRequest? {
+        switch row.kind {
+        case let .page(page): return .page(page.id)
+        case let .block(block): return .block(block.id)
+        case let .create(title): return search.placement != nil ? .pageTitled(title) : nil
+        case let .tab(tab): return .tab(tab.index)
+        case .command, .more: return nil
+        }
+    }
+
     private func createPage() {
-        controller.openPageByTitle(parsed.text)
+        if let placement = search.placement, let open = controller.openElsewhere {
+            open(.pageTitled(parsed.text), placement)
+        } else {
+            controller.openPageByTitle(parsed.text)
+        }
         isPresented = false
     }
 }
@@ -576,6 +632,8 @@ private struct RowIcon: View {
                 MoreIcon()
             case .create:
                 PlusIcon().frame(width: 14, height: 14)
+            case .tab:
+                SplitIcon()
             }
         }
         .foregroundColor(iconColor)
@@ -653,6 +711,11 @@ private struct ResultRow: View {
                 .font(Typography.ui(TypeScale.listRow))
                 .foregroundColor(Theme.textSecondary)
                 .lineLimit(1)
+        case let .tab(tab):
+            Text(tab.title)
+                .font(Typography.ui(TypeScale.listRow))
+                .foregroundColor(Theme.textPrimary)
+                .lineLimit(1)
         case let .create(title):
             (Text("Create page ").foregroundColor(Theme.textStrong) + Text("“\(title)”").foregroundColor(Theme.textSecondary))
                 .font(Typography.ui(TypeScale.listRow, .medium))
@@ -693,6 +756,14 @@ private struct ResultRow: View {
             } else if !keycaps.isEmpty {
                 KeycapRow(caps: keycaps, tint: isCustomized ? Theme.accent : Theme.textSecondary)
                     .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4.5 }
+            }
+        case let .tab(tab):
+            if tab.paneCount > 1 {
+                Text("\(tab.paneCount) panes")
+                    .font(Typography.ui(TypeScale.meta))
+                    .foregroundColor(Theme.textTertiary)
+                    .lineLimit(1)
+                    .fixedSize()
             }
         case .block, .more:
             EmptyView()

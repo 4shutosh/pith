@@ -7,6 +7,7 @@ public final class PaletteSearch: ObservableObject {
     @Published public private(set) var hits: [FfiSearchHit] = []
     @Published public var scope: PaletteScope = .everything
     @Published public var input: String = ""
+    @Published public var placement: OpenPlacement?
 
     public init() {}
 

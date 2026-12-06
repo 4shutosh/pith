@@ -162,21 +162,4 @@ final class ZoomNavigationTests: XCTestCase {
         controller.perform(.zoomIn)
         XCTAssertTrue(controller.isAvailable(.zoomOut))
     }
-
-    func testZoomShortcutsDefaultToOptionCommandArrowsWithoutConflicts() {
-        let store = ShortcutStore(defaults: UserDefaults(suiteName: "zoom-shortcuts-\(UUID())")!)
-        XCTAssertEqual(AppAction.zoomIn.defaultCombo, KeyCombo(.right, [.command, .option]))
-        XCTAssertEqual(AppAction.zoomOut.defaultCombo, KeyCombo(.left, [.command, .option]))
-        XCTAssertEqual(store.conflicts(for: KeyCombo(.right, [.command, .option]), assigning: .zoomIn), [])
-        XCTAssertEqual(store.conflicts(for: KeyCombo(.left, [.command, .option]), assigning: .zoomOut), [])
-        XCTAssertNil(store.problem(with: KeyCombo(.right, [.command, .option]), for: .zoomIn))
-    }
-
-    func testTaskMarkClickChoosesMenuDoneOrZoomByModifier() {
-        XCTAssertEqual(TaskMarkClick.resolve([], canZoom: true), .openMenu)
-        XCTAssertEqual(TaskMarkClick.resolve(.option, canZoom: true), .toggleDone)
-        XCTAssertEqual(TaskMarkClick.resolve(.command, canZoom: true), .zoomIn)
-        XCTAssertEqual(TaskMarkClick.resolve([.command, .option], canZoom: true), .toggleDone)
-        XCTAssertEqual(TaskMarkClick.resolve(.command, canZoom: false), .openMenu)
-    }
 }

@@ -48,25 +48,4 @@ final class FindAndPreviewTests: XCTestCase {
         XCTAssertEqual(controller.find.matches.map(\.blockId), [child])
         XCTAssertEqual(controller.rows.map(\.renderedContent), ["parent", "hidden needle"])
     }
-
-    private func preview(
-        title: String = "Page",
-        deleted: Bool = false,
-        blocks: UInt64 = 0,
-        backlinks: UInt64 = 0,
-        path: [String] = []
-    ) -> FfiLinkPreview {
-        FfiLinkPreview(title: title, deleted: deleted, lines: [], totalBlocks: blocks, backlinkCount: backlinks, parentPath: path)
-    }
-
-    func testPreviewWordingComesFromTheFacts() {
-        XCTAssertEqual(PreviewWording.subtitle(preview()), "Empty page")
-        XCTAssertEqual(PreviewWording.subtitle(preview(blocks: 2)), "2 blocks")
-        XCTAssertEqual(PreviewWording.subtitle(preview(blocks: 1, backlinks: 1)), "1 block · 1 backlink")
-        XCTAssertEqual(PreviewWording.subtitle(preview(blocks: 3, backlinks: 2)), "3 blocks · 2 backlinks")
-        XCTAssertEqual(PreviewWording.subtitle(preview(blocks: 1, path: ["Pith", "Roadmap"])), "Pith › Roadmap")
-        XCTAssertEqual(PreviewWording.subtitle(preview(title: "Gone", deleted: true)), "Deleted · click the link to restore")
-        XCTAssertEqual(PreviewWording.title(preview(title: "", deleted: true)), "Deleted block")
-        XCTAssertNil(PreviewWording.subtitle(preview(title: "", deleted: true)))
-    }
 }

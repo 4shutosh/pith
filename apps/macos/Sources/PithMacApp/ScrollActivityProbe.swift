@@ -30,6 +30,7 @@ final class ScrollActivityView: NSView {
     private weak var observedClip: NSClipView?
     private var observer: NSObjectProtocol?
     private var settle: DispatchWorkItem?
+    private var lastOrigin: NSPoint?
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         nil
@@ -78,14 +79,17 @@ final class ScrollActivityView: NSView {
         }
         observer = nil
         observedClip = clip
+        lastOrigin = clip?.bounds.origin
         guard let clip else { return }
         clip.postsBoundsChangedNotifications = true
         observer = NotificationCenter.default.addObserver(
             forName: NSView.boundsDidChangeNotification,
             object: clip,
             queue: .main
-        ) { [weak self] _ in
-            self?.scrolled()
+        ) { [weak self, weak clip] _ in
+            guard let self, let origin = clip?.bounds.origin, origin != self.lastOrigin else { return }
+            self.lastOrigin = origin
+            self.scrolled()
         }
     }
 

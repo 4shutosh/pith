@@ -18,11 +18,39 @@ public enum NavTarget: Equatable {
     }
 }
 
+public enum OpenRequest: Equatable {
+    case page(String)
+    case block(String)
+    case zoom(String)
+    case journal(String)
+    case pageTitled(String)
+    case screen(ListScreen)
+    case tab(Int)
+}
+
+public enum AutoLoad: Equatable {
+    case earlierRows
+    case moreRows
+    case olderJournals
+}
+
+struct AutoLoadView: Equatable {
+    let pageId: String?
+    let zoomedBlockId: String?
+    let isJournalStream: Bool
+}
+
+public enum OpenPlacement: Equatable {
+    case newTab
+    case split(PaneDirection)
+}
+
 public enum ListScreen: Equatable {
     case allPages
     case shortcuts
     case settings
     case tasks(TaskScope)
+    case picker
 
     public var taskScope: TaskScope? {
         if case let .tasks(scope) = self { return scope }
@@ -52,6 +80,10 @@ public final class OutlinerController: ObservableObject {
     @Published public private(set) var hasOlderJournals: Bool = false
     public var journalStreamDays: Int = 7
     public static let journalStreamStep = 7
+    public static let unscrolledAutoLoadLimit = 3
+    private var autoLoadsSinceScroll = 0
+    private var starvedAutoLoad: AutoLoad?
+    private var autoLoadView: AutoLoadView?
     static let libraryPatchLimit = 200
     @Published public var selectedPageId: String?
     @Published public private(set) var pendingPage: PendingPage?
@@ -71,6 +103,9 @@ public final class OutlinerController: ObservableObject {
             if listScreen?.taskScope == nil && tasks.scope != nil {
                 tasks.close()
             }
+            if (oldValue == .picker) != (listScreen == .picker) {
+                pickerChanged?()
+            }
         }
     }
     @Published public var tagPickerBlockId: String?
@@ -83,6 +118,14 @@ public final class OutlinerController: ObservableObject {
     @Published public var errorMessage: String?
     @Published public var canGoBack: Bool = false
     @Published public var canGoForward: Bool = false
+    public var openInterceptor: ((OpenRequest) -> Bool)?
+    public var openElsewhere: ((OpenRequest, OpenPlacement) -> Void)?
+    public var paneActionAvailable: ((AppAction) -> Bool)?
+    public var onChangesApplied: ((_ fromRemote: Bool) -> Void)?
+    public var pickerTabs: (() -> [PaletteTab])?
+    public var pickTab: ((Int) -> Void)?
+    public var dismissPicker: (() -> Void)?
+    public var pickerChanged: (() -> Void)?
 
     public let graph: PithGraph
     public let worker: GraphWorker
@@ -92,7 +135,7 @@ public final class OutlinerController: ObservableObject {
     public let find = FindState()
     public let directory = PageDirectoryModel()
     public let unlinked = UnlinkedReferencesModel()
-    public let transfer = TransferState()
+    public let transfer: TransferState
     public let tags = TaskTagsModel()
     public let tasks = TasksModel()
     public let blockDrag = BlockDragState()
@@ -114,6 +157,7 @@ public final class OutlinerController: ObservableObject {
     private var undoGroup: String = newId()
     private var lastDataVersion: Int64 = 0
     private var changeCursor: FfiChangeCursor
+    private var hasAdoptedPageLists = false
     private var completionTicket: UInt64 = 0
     private var completionDismissal = CompletionDismissal()
     private lazy var summariesFlight: SingleFlight<Void> = SingleFlight { [weak self] _ in
@@ -190,7 +234,8 @@ public final class OutlinerController: ObservableObject {
         dbPath: String? = nil,
         credentialStore: SyncCredentialStore? = nil,
         autoStartSync: Bool = false,
-        today: @escaping () throws -> String = { try journalTitle(date: nil) }
+        today: @escaping () throws -> String = { try journalTitle(date: nil) },
+        adopting source: OutlinerController? = nil
     ) throws {
         self.graph = graph
         self.worker = worker ?? GraphWorker(graph: graph)
@@ -203,7 +248,8 @@ public final class OutlinerController: ObservableObject {
         self.lastDataVersion = try graph.dataVersion()
         self.changeCursor = try graph.changeCursor()
         self.isJournalStream = true
-        self.sync = SyncStateModel(
+        self.transfer = source?.transfer ?? TransferState()
+        self.sync = source?.sync ?? SyncStateModel(
             background: self.background,
             credentialStore: credentialStore ?? InMemoryCredentialStore(),
             accountKey: dbPath ?? "in-memory",
@@ -225,6 +271,12 @@ public final class OutlinerController: ObservableObject {
             notice: { [weak self] message in self?.errorMessage = message },
             debounceNanoseconds: { [weak self] in self?.debounceNanoseconds ?? 0 }
         )
+        if let source {
+            library = source.library
+            journals = source.journals
+            changeCursor = source.changeCursor
+            hasAdoptedPageLists = true
+        }
         try showTodayJournal()
         refreshTags()
     }
@@ -320,6 +372,7 @@ public final class OutlinerController: ObservableObject {
         case .settings: return .settings
         case .tasks(.open): return .tasks
         case let .tasks(.tag(id)): return .tag(id)
+        case .picker: return nil
         case nil: break
         }
         if let page = currentPage, page.tracked, zoomedBlockId == nil {
@@ -336,6 +389,12 @@ public final class OutlinerController: ObservableObject {
     }
 
     private func loadEverything() {
+        if hasAdoptedPageLists {
+            hasAdoptedPageLists = false
+            loadView()
+            refreshTasks()
+            return
+        }
         do {
             let fresh = try graph.changeCursor()
             try reloadPageLists()
@@ -380,6 +439,9 @@ public final class OutlinerController: ObservableObject {
             changeCursor = changes.cursor
             if !fromRemote && changes.cursor != previousCursor {
                 sync.noteLocalWrite()
+            }
+            if changes.cursor != previousCursor {
+                onChangesApplied?(fromRemote)
             }
             if changes.reloadAll || changes.tasksChanged {
                 refreshTags()
@@ -753,6 +815,32 @@ public final class OutlinerController: ObservableObject {
         }
     }
 
+    public func autoLoad(_ kind: AutoLoad) {
+        let view = AutoLoadView(pageId: selectedPageId, zoomedBlockId: zoomedBlockId, isJournalStream: isJournalStream)
+        if view != autoLoadView {
+            autoLoadView = view
+            resetAutoLoadAllowance()
+        }
+        guard autoLoadsSinceScroll < Self.unscrolledAutoLoadLimit else {
+            starvedAutoLoad = kind
+            return
+        }
+        autoLoadsSinceScroll += 1
+        switch kind {
+        case .earlierRows: loadEarlierRows()
+        case .moreRows: loadMoreRows()
+        case .olderJournals: loadOlderJournals()
+        }
+    }
+
+    public func noteScrolled() {
+        autoLoadsSinceScroll = 0
+        if let starved = starvedAutoLoad {
+            starvedAutoLoad = nil
+            autoLoad(starved)
+        }
+    }
+
     public func loadOlderJournals() {
         guard isJournalStream, hasOlderJournals else { return }
         journalStreamDays += Self.journalStreamStep
@@ -835,6 +923,7 @@ public final class OutlinerController: ObservableObject {
     }
 
     public func selectPage(_ pageId: String) {
+        if openInterceptor?(.page(pageId)) == true { return }
         pushHistoryIfNeeded(for: .page(id: pageId, zoomedBlockId: nil))
         clearSelection()
         leaveBlock()
@@ -854,6 +943,7 @@ public final class OutlinerController: ObservableObject {
     }
 
     public func openJournal(date: String) {
+        if openInterceptor?(.journal(date)) == true { return }
         openJournal(date: date, asStream: false)
     }
 
@@ -933,6 +1023,24 @@ public final class OutlinerController: ObservableObject {
     @discardableResult
     public func refreshPageSummaries() -> Task<Void, Never> {
         summariesFlight.submit(())
+    }
+
+    public func showPicker() {
+        clearSelection()
+        leaveBlock()
+        closeFind()
+        isJournalStream = false
+        search.input = ""
+        listScreen = .picker
+    }
+
+    public func pick(_ row: PaletteRow) {
+        if case let .tab(tab) = row.kind {
+            pickTab?(tab.index)
+            return
+        }
+        open(row)
+        forgetHistory()
     }
 
     public func showShortcuts() {
@@ -1056,6 +1164,9 @@ public final class OutlinerController: ObservableObject {
             return focusedBlockId != nil
         case .moveSelectionUp, .moveSelectionDown, .cycleSelectedTasks, .expandSelection:
             return hasBlockSelection
+        case .newTab, .previousTab, .nextTab, .splitRight, .splitDown, .closePane, .maximizePane,
+             .focusPaneLeft, .focusPaneRight, .focusPaneUp, .focusPaneDown:
+            return paneActionAvailable?(action) ?? false
         }
     }
 
@@ -1102,9 +1213,23 @@ public final class OutlinerController: ObservableObject {
         case .expandSelection: expandSelection()
         case .openPalette, .searchShortcuts, .toggleSidebar, .toggleTheme, .cycleTask, .bold, .italic, .strikethrough,
              .highlight, .moveBlockUp, .moveBlockDown, .toggleBlockCollapse, .copyBlockMarkdown,
-             .importLogseqGraph, .importMarkdown, .exportMarkdown, .newTree, .openTree:
+             .importLogseqGraph, .importMarkdown, .exportMarkdown, .newTree, .openTree,
+             .newTab, .previousTab, .nextTab, .splitRight, .splitDown, .closePane, .maximizePane,
+             .focusPaneLeft, .focusPaneRight, .focusPaneUp, .focusPaneDown:
             break
         }
+    }
+
+    public func makeSibling() throws -> OutlinerController {
+        try OutlinerController(
+            graph: graph,
+            actor: actor,
+            shortcuts: shortcuts,
+            worker: worker,
+            background: background,
+            today: today,
+            adopting: self
+        )
     }
 
     public func startLogseqImport(sourcePath: String) {
@@ -1251,6 +1376,7 @@ public final class OutlinerController: ObservableObject {
     }
 
     public func openBlock(id blockId: String) {
+        if openInterceptor?(.block(blockId)) == true { return }
         run {
             let loc = try graph.revealBlockLocation(blockId: blockId, meta: meta("reveal block"))
             if selectedPageId != loc.pageId || zoomedBlockId != nil || listScreen != nil || isJournalStream {
@@ -1464,10 +1590,17 @@ public final class OutlinerController: ObservableObject {
 
     private func pushHistoryIfNeeded(for next: NavTarget) {
         guard !isRestoringHistory, let current = currentNavTarget(), current != next else { return }
+        resetAutoLoadAllowance()
         backStack.append(current)
         if backStack.count > 100 {
             backStack.removeFirst(backStack.count - 100)
         }
+        forwardStack.removeAll()
+        syncHistoryFlags()
+    }
+
+    public func forgetHistory() {
+        backStack.removeAll()
         forwardStack.removeAll()
         syncHistoryFlags()
     }
@@ -1477,7 +1610,13 @@ public final class OutlinerController: ObservableObject {
         canGoForward = !forwardStack.isEmpty
     }
 
+    private func resetAutoLoadAllowance() {
+        autoLoadsSinceScroll = 0
+        starvedAutoLoad = nil
+    }
+
     private func navigate(to target: NavTarget) {
+        resetAutoLoadAllowance()
         isRestoringHistory = true
         defer { isRestoringHistory = false }
         clearSelection()
@@ -1537,6 +1676,7 @@ public final class OutlinerController: ObservableObject {
     }
 
     public func openPageByTitle(_ title: String) {
+        if openInterceptor?(.pageTitled(title)) == true { return }
         leaveBlock()
         do {
             if let existing = try graph.getPageByTitle(title: title) {
@@ -1606,6 +1746,7 @@ public final class OutlinerController: ObservableObject {
 
     public func blurFocus() {
         leaveBlock()
+        document.requestBlur()
     }
 
     public func goToToday() {
@@ -2176,7 +2317,7 @@ public final class OutlinerController: ObservableObject {
             openBlock(block.id, on: block.pageId, cursor: block.cursor)
         case let .create(title):
             openPageByTitle(title)
-        case .command, .more:
+        case .command, .more, .tab:
             break
         }
     }
@@ -2188,7 +2329,7 @@ public final class OutlinerController: ObservableObject {
                 return try await worker.run { try $0.previewPage(pageId: page.id, maxLines: 14) }.map(PalettePreview.page)
             case let .block(block):
                 return try await worker.run { try $0.searchContext(blockId: block.id, before: 3, after: 6) }.map(PalettePreview.block)
-            case .command, .more, .create:
+            case .command, .more, .create, .tab:
                 return nil
             }
         } catch {
@@ -2198,6 +2339,7 @@ public final class OutlinerController: ObservableObject {
     }
 
     private func openBlock(_ blockId: String, on pageId: String, cursor: UInt32) {
+        if openInterceptor?(.block(blockId)) == true { return }
         selectPage(pageId)
         run {
             let index = try graph.revealBlock(blockId: blockId, meta: meta("reveal block"))
@@ -2208,6 +2350,11 @@ public final class OutlinerController: ObservableObject {
         }
         guard let row = rows.first(where: { $0.id == blockId }) else { return }
         focusBlock(blockId, cursorOffset: editOffset(fromRendered: Int(cursor), in: row))
+    }
+
+    public func zoomFromBullet(_ blockId: String) {
+        if openInterceptor?(.zoom(blockId)) == true { return }
+        zoom(into: blockId)
     }
 
     public func zoom(into blockId: String) {

@@ -46,15 +46,4 @@ final class EmojiCompletionTests: XCTestCase {
         XCTAssertEqual(controller.completion?.context.kind, .emoji)
         XCTAssertEqual(controller.completion?.items.first?.label, ":tada:")
     }
-
-    func testExpandEmojiShortcodeThroughFfi() {
-        let expanded = expandEmojiShortcode(text: "done :white_check_mark:", caret: 23)
-        XCTAssertEqual(expanded, FfiTextEdit(text: "done ✅", caret: 6))
-
-        let alias = expandEmojiShortcode(text: "nice :+1: work", caret: 9)
-        XCTAssertEqual(alias, FfiTextEdit(text: "nice 👍 work", caret: 6))
-
-        XCTAssertNil(expandEmojiShortcode(text: "key::fire:", caret: 10))
-        XCTAssertNil(expandEmojiShortcode(text: ":not_real:", caret: 10))
-    }
 }

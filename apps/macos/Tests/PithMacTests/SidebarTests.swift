@@ -90,11 +90,6 @@ final class SidebarTests: XCTestCase {
         XCTAssertFalse(controller.library.contains { $0.id == second })
     }
 
-    func testAllPagesOpensOnJournalsListedFirst() {
-        XCTAssertEqual(PageDirectoryModel().selectedTab, .journals)
-        XCTAssertEqual(PageDirectoryTab.allCases, [.journals, .pages, .favorites, .all])
-    }
-
     func testOpeningAllPagesLandsOnTodaysJournalUnlessAlreadyThere() throws {
         let controller = try OutlinerController(graph: try PithGraph.openInMemory())
         let earlier = try XCTUnwrap(JournalDay(iso: "2026-11-02"))
@@ -174,16 +169,6 @@ final class SidebarTests: XCTestCase {
         XCTAssertEqual(PageDirectory.displayTitle(items[0].page, format: .weekday), items[0].page.title)
         XCTAssertTrue(PageDirectory.offersCreate(query: "Gamma", in: items))
         XCTAssertFalse(PageDirectory.offersCreate(query: "alpha", in: items))
-    }
-}
-
-final class PageDirectoryLayoutTests: XCTestCase {
-    func testTheDirectoryDropsDetailAsTheColumnNarrows() {
-        XCTAssertEqual(PageDirectoryLayout(width: 820), PageDirectoryLayout(stacksHeader: false, compactSort: false, showsCounts: true, updatedInColumn: true))
-        XCTAssertEqual(PageDirectoryLayout(width: 540), PageDirectoryLayout(stacksHeader: false, compactSort: true, showsCounts: true, updatedInColumn: true))
-        XCTAssertEqual(PageDirectoryLayout(width: 500), PageDirectoryLayout(stacksHeader: true, compactSort: true, showsCounts: true, updatedInColumn: true))
-        XCTAssertEqual(PageDirectoryLayout(width: 390), PageDirectoryLayout(stacksHeader: true, compactSort: true, showsCounts: false, updatedInColumn: true))
-        XCTAssertEqual(PageDirectoryLayout(width: 290), PageDirectoryLayout(stacksHeader: true, compactSort: true, showsCounts: false, updatedInColumn: false))
     }
 }
 

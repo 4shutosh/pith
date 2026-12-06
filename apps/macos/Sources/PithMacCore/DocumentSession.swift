@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import OSLog
 import PithCore
@@ -20,6 +21,9 @@ public final class DocumentSession: ObservableObject {
     @Published public private(set) var mapRevision: UInt64 = 0
     @Published public private(set) var focusRequestSeq: UInt64 = 0
     @Published public private(set) var insertTableSeq: UInt64 = 0
+    @Published public private(set) var blurRequestSeq: UInt64 = 0
+    public private(set) var isEditing = false
+    public let editingBegan = PassthroughSubject<Void, Never>()
     public private(set) var draftText = ""
     public private(set) var refreshTask: Task<Void, Never>?
     var host: Host?
@@ -185,6 +189,19 @@ public final class DocumentSession: ObservableObject {
 
     func requestFocus() {
         focusRequestSeq &+= 1
+    }
+
+    func requestBlur() {
+        guard isEditing else { return }
+        blurRequestSeq &+= 1
+    }
+
+    public func noteEditing(_ editing: Bool) {
+        guard editing != isEditing else { return }
+        isEditing = editing
+        if editing {
+            editingBegan.send()
+        }
     }
 
     func requestInsertTable() {

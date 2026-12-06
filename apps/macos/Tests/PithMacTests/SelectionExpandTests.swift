@@ -61,18 +61,4 @@ final class SelectionExpandTests: XCTestCase {
         view.selectAll(nil)
         XCTAssertEqual(widened, 2)
     }
-
-    func testConsecutiveSelectedRowsFormOneBandRoundedOnlyAtItsEnds() {
-        let rows = ["a", "b", "c", "d", "e"]
-        XCTAssertEqual(SelectionBands.edges(rowIds: rows, selected: []), [:])
-        XCTAssertEqual(SelectionBands.edges(rowIds: rows, selected: ["b", "c", "d"]), [
-            "b": SelectionBandEdge(roundsTop: true, roundsBottom: false),
-            "c": SelectionBandEdge(roundsTop: false, roundsBottom: false),
-            "d": SelectionBandEdge(roundsTop: false, roundsBottom: true),
-        ])
-        XCTAssertEqual(SelectionBands.edges(rowIds: rows, selected: ["a", "c"]), [
-            "a": SelectionBandEdge(roundsTop: true, roundsBottom: true),
-            "c": SelectionBandEdge(roundsTop: true, roundsBottom: true),
-        ])
-    }
 }

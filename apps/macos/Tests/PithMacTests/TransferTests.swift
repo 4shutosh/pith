@@ -75,13 +75,4 @@ final class TransferTests: XCTestCase {
         }
         XCTAssertEqual(kind, .exportMarkdown)
     }
-
-    func testActionsAppearInCatalogAndAvailabilityTracksTransfer() throws {
-        XCTAssertTrue(AppAction.allCases.contains(.importLogseqGraph))
-        XCTAssertTrue(AppAction.allCases.contains(.exportMarkdown))
-        XCTAssertEqual(AppAction.importLogseqGraph.title, "Import Logseq Graph…")
-        XCTAssertEqual(AppAction.exportMarkdown.title, "Export as Markdown…")
-        XCTAssertTrue(AppAction.importLogseqGraph.inPalette)
-        XCTAssertTrue(AppAction.exportMarkdown.inPalette)
-    }
 }

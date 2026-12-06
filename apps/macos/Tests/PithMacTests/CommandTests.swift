@@ -13,16 +13,20 @@ final class CommandTests: XCTestCase {
         return id
     }
 
-    private func titles(_ controller: OutlinerController) -> [String] {
-        controller.paletteItems.map(\.title)
+    private func actions(_ controller: OutlinerController) -> Set<AppAction> {
+        Set(controller.paletteItems.map(\.action))
     }
 
     func testTheJournalsStreamOffersDayCommandsButNoPageEdits() throws {
         let controller = try OutlinerController(graph: try PithGraph.openInMemory())
-        XCTAssertEqual(
-            titles(controller),
-            ["Go to Today and Write", "Go to Journals", "Go to All Pages", "Go to Tasks", "Search Keyboard Shortcuts", "Keyboard Shortcuts Settings", "Previous Journal Day", "Next Journal Day", "New Page", "Focus Editor", "Track a Tag…", "Import Logseq Graph…", "Import Markdown…", "Export as Markdown…", "Toggle Sidebar", "Toggle Light / Dark", "Settings", "New Tree…", "Open Tree…"]
-        )
+        let available = actions(controller)
+        XCTAssertTrue(available.contains(.previousDay))
+        XCTAssertTrue(available.contains(.nextDay))
+        XCTAssertTrue(available.contains(.goToToday))
+        XCTAssertFalse(available.contains(.toggleFavorite))
+        XCTAssertFalse(available.contains(.renamePage))
+        XCTAssertFalse(available.contains(.deletePage))
+        XCTAssertFalse(available.contains(.convertToDocument))
     }
 
     func testARegularPageOffersFavoriteRenameAndDelete() throws {
@@ -31,11 +35,14 @@ final class CommandTests: XCTestCase {
         let controller = try OutlinerController(graph: graph)
         controller.selectPage(id)
 
-        XCTAssertEqual(
-            titles(controller),
-            ["Go to Today and Write", "Go to Journals", "Go to All Pages", "Go to Tasks", "Search Keyboard Shortcuts", "Keyboard Shortcuts Settings", "Navigate Back", "New Page", "Focus Editor", "Find in Page", "Expand All Blocks", "Collapse All Blocks", "Add to Favorites", "Rename Page", "Delete Page…", "Track as Tag", "Set as Default Tag", "Track a Tag…", "Import Logseq Graph…", "Import Markdown…", "Export as Markdown…", "Convert to Document", "Toggle Sidebar", "Toggle Light / Dark", "Settings", "New Tree…", "Open Tree…"]
-        )
-        XCTAssertEqual(controller.paletteItems.first(where: { $0.action == .toggleFavorite })?.shortcut, "⌘D")
+        let available = actions(controller)
+        XCTAssertTrue(available.contains(.toggleFavorite))
+        XCTAssertTrue(available.contains(.renamePage))
+        XCTAssertTrue(available.contains(.deletePage))
+        XCTAssertTrue(available.contains(.convertToDocument))
+        XCTAssertFalse(available.contains(.previousDay))
+        XCTAssertFalse(available.contains(.nextDay))
+        XCTAssertEqual(controller.paletteItems.first(where: { $0.action == .toggleFavorite })?.shortcut, "⇧⌘S")
 
         controller.perform(.toggleFavorite)
         XCTAssertEqual(controller.favoritePages.map(\.title), ["Roadmap"])

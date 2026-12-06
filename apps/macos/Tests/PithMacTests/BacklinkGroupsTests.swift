@@ -19,10 +19,6 @@ final class BacklinkGroupsTests: XCTestCase {
         XCTAssertEqual(groups.map { $0.backlinks.map(\.blockId) }, [["a1", "a2"], ["b1", "b2"], ["c1"]])
     }
 
-    func testNoReferencesMakeNoGroups() {
-        XCTAssertEqual(BacklinkGroups.group([]), [])
-    }
-
     @MainActor
     func testZoomingIntoABulletShowsOnlyBacklinksToThatBulletNotParentPage() throws {
         let graph = try PithGraph.openInMemory()

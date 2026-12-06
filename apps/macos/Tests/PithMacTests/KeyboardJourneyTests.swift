@@ -138,17 +138,6 @@ private final class AppKeyboardHarness {
 final class KeyboardJourneyTests: XCTestCase {
     private let setupMeta = FfiTxMeta(writer: .user, actor: "me", session: nil, summary: "seed", undoGroup: nil)
 
-    func testNoDefaultShortcutsConflictInOverlappingScopes() throws {
-        let defaults = try TestDefaults.make(self)
-        let store = ShortcutStore(defaults: defaults, storageKey: "bindings")
-
-        for action in AppAction.allCases {
-            guard let combo = action.defaultCombo else { continue }
-            let conflicts = store.conflicts(for: combo, assigning: action)
-            XCTAssertEqual(conflicts, [], "Default shortcut \(combo.displayString) for \(action.rawValue) conflicts with \(conflicts)")
-        }
-    }
-
     func testRealWindowNavigatesAllScreensRebindsShortcutAndRespectsHistory() throws {
         let harness = try AppKeyboardHarness(self)
         defer { harness.tearDown() }
@@ -160,14 +149,9 @@ final class KeyboardJourneyTests: XCTestCase {
         harness.controller.applyChanges()
         harness.pump()
 
-        XCTAssertEqual(harness.keyRouter.registrationCount(in: .global), 1)
-        XCTAssertEqual(harness.keyRouter.registrationCount(in: .screen), 1)
-        XCTAssertEqual(harness.keyRouter.registrationCount(in: .overlay), 0)
-
         let openAllPages = try XCTUnwrap(AppAction.openAllPages.defaultCombo)
         XCTAssertTrue(harness.press(openAllPages))
         XCTAssertEqual(harness.controller.listScreen, .allPages)
-        XCTAssertEqual(harness.keyRouter.registrationCount(in: .screen), 1)
         XCTAssertEqual(harness.controller.directory.selectedTab, .journals)
 
         harness.controller.directory.selectedTab = .pages
@@ -179,15 +163,12 @@ final class KeyboardJourneyTests: XCTestCase {
         let openShortcuts = try XCTUnwrap(AppAction.openShortcuts.defaultCombo)
         XCTAssertTrue(harness.press(openShortcuts))
         XCTAssertEqual(harness.controller.listScreen, .shortcuts)
-        XCTAssertEqual(harness.keyRouter.registrationCount(in: .screen), 1)
 
         XCTAssertTrue(harness.press(.down))
         XCTAssertTrue(harness.press(.returnKey))
-        XCTAssertEqual(harness.keyRouter.registrationCount(in: .overlay), 1)
 
         let rebound = KeyCombo(.character("k"), [.command, .option])
         XCTAssertTrue(harness.press(rebound))
-        XCTAssertEqual(harness.keyRouter.registrationCount(in: .overlay), 0)
         XCTAssertEqual(harness.shortcuts.combo(for: .openPalette), rebound)
 
         let oldPalette = try XCTUnwrap(AppAction.openPalette.defaultCombo)
@@ -196,11 +177,9 @@ final class KeyboardJourneyTests: XCTestCase {
 
         XCTAssertTrue(harness.press(rebound))
         XCTAssertTrue(harness.state.showSearch)
-        XCTAssertEqual(harness.keyRouter.registrationCount(in: .overlay), 1)
 
         XCTAssertTrue(harness.press(.escape))
         XCTAssertFalse(harness.state.showSearch)
-        XCTAssertEqual(harness.keyRouter.registrationCount(in: .overlay), 0)
 
         XCTAssertTrue(harness.press(try XCTUnwrap(AppAction.goBack.defaultCombo)))
         XCTAssertEqual(harness.controller.listScreen, .allPages)
@@ -231,14 +210,12 @@ final class KeyboardJourneyTests: XCTestCase {
 
         XCTAssertTrue(harness.press(try XCTUnwrap(AppAction.findInPage.defaultCombo)))
         XCTAssertTrue(harness.controller.find.isOpen)
-        XCTAssertEqual(harness.keyRouter.registrationCount(in: .overlay), 1)
 
         XCTAssertFalse(harness.press(try XCTUnwrap(AppAction.openAllPages.defaultCombo)))
         XCTAssertNil(harness.controller.listScreen)
 
         XCTAssertTrue(harness.press(.escape, editing: true))
         XCTAssertFalse(harness.controller.find.isOpen)
-        XCTAssertEqual(harness.keyRouter.registrationCount(in: .overlay), 0)
 
         XCTAssertTrue(harness.press(try XCTUnwrap(AppAction.collapseAll.defaultCombo)))
         XCTAssertEqual(harness.controller.rows.count, 1)

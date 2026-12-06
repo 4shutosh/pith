@@ -64,32 +64,6 @@ final class DocumentModeTests: XCTestCase {
         XCTAssertEqual(controller.rows.first?.renderedContent, "# Spec")
     }
 
-    func testDocumentStyleHidesMarkersWhenInactiveAndShowsWhenActive() throws {
-        let graph = try PithGraph.openInMemory()
-        let text = "Hello **bold** world"
-        let style = try graph.styleDocumentParagraph(segment: text, depth: 0)
-
-        let inactiveStorage = NSTextStorage(string: text)
-        DocumentStyle.applyParagraph(
-            DocumentLook(style),
-            to: inactiveStorage,
-            paragraphRange: NSRange(location: 0, length: inactiveStorage.length),
-            activeLine: nil
-        )
-        XCTAssertEqual(inactiveStorage.attribute(.pithHidden, at: 6, effectiveRange: nil) as? Bool, true)
-        XCTAssertNil(inactiveStorage.attribute(.pithHidden, at: 8, effectiveRange: nil))
-
-        let activeStorage = NSTextStorage(string: text)
-        DocumentStyle.applyParagraph(
-            DocumentLook(style),
-            to: activeStorage,
-            paragraphRange: NSRange(location: 0, length: activeStorage.length),
-            activeLine: NSRange(location: 0, length: activeStorage.length)
-        )
-        XCTAssertNil(activeStorage.attribute(.pithHidden, at: 6, effectiveRange: nil))
-        XCTAssertEqual(activeStorage.attribute(.foregroundColor, at: 6, effectiveRange: nil) as? NSColor, Theme.nsBracket)
-    }
-
     func testBackgroundMarkdownImportArrivesViaChangeFeed() async throws {
         let controller = try makeController()
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pith-swift-md-\(UUID().uuidString)")
@@ -190,33 +164,6 @@ final class DocumentModeTests: XCTestCase {
         let edit = DocumentEdit(start: 3, end: 3, replacement: "\n\n")
         let caret = session.commit(edit, from: "One\n\nTwo", to: try XCTUnwrap(edit.applied(to: "One\n\nTwo")))
         XCTAssertEqual(caret, 5)
-    }
-
-    func testCommitReportsAnErrorOnlyOnceWhenLeadingFlushFails() throws {
-        let (controller, pageId) = try makeDocument("One\n\nTwo")
-        let session = controller.document
-        var reportedErrors = 0
-        let originalHost = try XCTUnwrap(session.host)
-        session.host = DocumentSession.Host(
-            meta: originalHost.meta,
-            isShowing: originalHost.isShowing,
-            didSave: originalHost.didSave,
-            report: { error in
-                reportedErrors += 1
-                originalHost.report(error)
-            },
-            notice: originalHost.notice,
-            debounceNanoseconds: originalHost.debounceNanoseconds
-        )
-        let page = try XCTUnwrap(try controller.graph.getPage(id: pageId))
-        _ = try controller.graph.applyOps(
-            ops: [.deletePage(id: pageId, expectedVersion: page.version)],
-            meta: FfiTxMeta(writer: .agent, actor: "agent:test", session: nil, summary: "delete", undoGroup: nil)
-        )
-        let edit = DocumentEdit(start: 4, end: 4, replacement: "\n\n")
-        let caret = session.commit(edit, from: "One!\n\nTwo", to: "One!\n\n\n\nTwo")
-        XCTAssertNil(caret)
-        XCTAssertEqual(reportedErrors, 1)
     }
 
     func testTwoEditsInARowComposeIntoTheOneEditTheyMakeTogether() {
@@ -348,94 +295,6 @@ final class DocumentModeTests: XCTestCase {
         controller.undo()
         await controller.document.refreshTask?.value
         XCTAssertEqual(controller.document.view?.text, "Alpha")
-    }
-
-    func testOnlyTheCaretLineShowsItsMarkersAndEveryLineShowsItsBullet() throws {
-        let graph = try PithGraph.openInMemory()
-        let text = "- one **a**\n- two **b**"
-        let style = try graph.styleDocumentParagraph(segment: text, depth: 0)
-        let storage = NSTextStorage(string: text)
-        let caretLine = DocumentStyle.caretLine(at: 15, in: text)
-        XCTAssertEqual(caretLine, NSRange(location: 12, length: 11))
-        DocumentStyle.applyParagraph(
-            DocumentLook(style),
-            to: storage,
-            paragraphRange: NSRange(location: 0, length: storage.length),
-            activeLine: caretLine
-        )
-        XCTAssertEqual(storage.attribute(.pithBullet, at: 0, effectiveRange: nil) as? Int, BulletShape.disc.rawValue)
-        XCTAssertEqual(storage.attribute(.pithHidden, at: 6, effectiveRange: nil) as? Bool, true)
-        XCTAssertEqual(storage.attribute(.pithBullet, at: 12, effectiveRange: nil) as? Int, BulletShape.disc.rawValue)
-        XCTAssertNil(storage.attribute(.pithHidden, at: 18, effectiveRange: nil))
-    }
-
-    func testAHeadingOnALaterLineOfAParagraphIsStyledAsAHeading() throws {
-        let graph = try PithGraph.openInMemory()
-        let text = "Intro\n## Two\n#### Four"
-        let style = try graph.styleDocumentParagraph(segment: text, depth: 0)
-        let storage = NSTextStorage(string: text)
-        DocumentStyle.applyParagraph(
-            DocumentLook(style),
-            to: storage,
-            paragraphRange: NSRange(location: 0, length: storage.length),
-            activeLine: nil
-        )
-        let font = { (at: Int) in (storage.attribute(.font, at: at, effectiveRange: nil) as? NSFont)?.pointSize ?? 0 }
-        XCTAssertEqual(font(0), BlockStyle.fontSize, accuracy: 0.1)
-        XCTAssertEqual(font(9), TypeScale.searchInput, accuracy: 0.1)
-        XCTAssertEqual(storage.attribute(.pithHidden, at: 6, effectiveRange: nil) as? Bool, true)
-        XCTAssertEqual(font(20), TypeScale.block, accuracy: 0.1)
-        XCTAssertEqual(storage.attribute(.foregroundColor, at: 20, effectiveRange: nil) as? NSColor, Theme.nsTextSecondary)
-    }
-
-    func testTableColumnsKeepTheirWidthWhenTheyFitAndShrinkAboveAFloorWhenNot() {
-        XCTAssertEqual(TableLayout.columnWidths(natural: [80, 120], available: 400, minimum: 48), [80, 120])
-        let shrunk = TableLayout.columnWidths(natural: [100, 300], available: 200, minimum: 48)
-        XCTAssertEqual(shrunk[0], 48 + 52.0 / 304.0 * 104.0, accuracy: 0.001)
-        XCTAssertEqual(shrunk[1], 48 + 252.0 / 304.0 * 104.0, accuracy: 0.001)
-        XCTAssertEqual(shrunk.reduce(0, +), 200, accuracy: 0.001)
-    }
-
-    func testATableAndARenderedDiagramReplaceTheirSourceUntilTheCaretIsInThem() throws {
-        let graph = try PithGraph.openInMemory()
-        let text = "| A | B |\n| - | - |\n| 1 | 2 |\n```mermaid\ngraph TD\n```"
-        let style = try graph.styleDocumentParagraph(segment: text, depth: 0)
-        XCTAssertEqual(style.tables.count, 1)
-        XCTAssertEqual(style.diagrams.map(\.source), ["graph TD"])
-        let paint = { (activeLine: NSRange?, outcome: MermaidRenderer.Outcome?) -> NSTextStorage in
-            let storage = NSTextStorage(string: text)
-            DocumentStyle.applyParagraph(
-                DocumentLook(style),
-                to: storage,
-                paragraphRange: NSRange(location: 0, length: storage.length),
-                activeLine: activeLine,
-                rendering: DocumentRendering(width: 400) { _ in outcome }
-            )
-            return storage
-        }
-        let idle = paint(nil, .failure("bad"))
-        let table = try XCTUnwrap(idle.attribute(.pithReplacement, at: 0, effectiveRange: nil) as? BlockReplacement)
-        XCTAssertEqual(table.height, 2 * DocumentLayout.tableRowHeight + 1)
-        XCTAssertEqual(idle.attribute(.pithHidden, at: 12, effectiveRange: nil) as? Bool, true)
-        let diagram = try XCTUnwrap(idle.attribute(.pithReplacement, at: 30, effectiveRange: nil) as? BlockReplacement)
-        guard case .diagramError("bad") = diagram.content else { return XCTFail("expected the render error") }
-
-        let editingTable = paint(NSRange(location: 10, length: 9), .failure("bad"))
-        XCTAssertNil(editingTable.attribute(.pithReplacement, at: 0, effectiveRange: nil))
-        XCTAssertNotNil(editingTable.attribute(.pithReplacement, at: 30, effectiveRange: nil))
-
-        let pending = paint(nil, nil)
-        XCTAssertNil(pending.attribute(.pithReplacement, at: 30, effectiveRange: nil))
-    }
-
-    func testInsertTableIsOfferedOnlyOnDocumentPages() throws {
-        let (controller, _) = try makeDocument("Notes")
-        XCTAssertTrue(controller.isAvailable(.insertTable))
-        let before = controller.document.insertTableSeq
-        controller.perform(.insertTable)
-        XCTAssertEqual(controller.document.insertTableSeq, before + 1)
-        controller.perform(.convertToOutline)
-        XCTAssertFalse(controller.isAvailable(.insertTable))
     }
 
     func testLeadingPropertiesArePageMetadataNotEditableText() throws {

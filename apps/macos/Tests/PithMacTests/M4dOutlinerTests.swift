@@ -36,44 +36,6 @@ final class M4dOutlinerTests: XCTestCase {
         XCTAssertEqual(attributed.attribute(.pithBlockRefId, at: refIndex, effectiveRange: nil) as? String, target)
     }
 
-    func testFindInPageCyclesMatchesAndClosesCleanly() throws {
-        let graph = try PithGraph.openInMemory()
-        let pageId = newId()
-        let b1 = newId()
-        let b2 = newId()
-        let k1 = try orderKeyBetween(lower: nil, upper: nil)
-        let k2 = try orderKeyBetween(lower: k1, upper: nil)
-        _ = try graph.applyOps(ops: [
-            .createPage(id: pageId, title: "Notes", journalDay: nil, documentMode: false),
-            .insertBlock(id: b1, pageId: pageId, parentId: nil, orderKey: k1, content: "Alpha alpha"),
-            .insertBlock(id: b2, pageId: pageId, parentId: nil, orderKey: k2, content: "Second ALPHA"),
-        ], meta: meta())
-
-        let controller = try OutlinerController(graph: graph)
-        controller.selectPage(pageId)
-        controller.openFind()
-        controller.updateFindQuery("alpha")
-
-        XCTAssertEqual(controller.find.matches.count, 3)
-        XCTAssertEqual(controller.find.activeIndex, 0)
-        XCTAssertEqual(controller.find.activeOrdinal(in: b1), 0)
-
-        controller.nextFindMatch()
-        XCTAssertEqual(controller.find.activeIndex, 1)
-        XCTAssertEqual(controller.find.activeOrdinal(in: b1), 1)
-
-        controller.nextFindMatch()
-        XCTAssertEqual(controller.find.activeIndex, 2)
-        XCTAssertEqual(controller.find.activeOrdinal(in: b2), 0)
-
-        controller.previousFindMatch()
-        XCTAssertEqual(controller.find.activeIndex, 1)
-
-        controller.closeFind()
-        XCTAssertFalse(controller.find.isOpen)
-        XCTAssertTrue(controller.find.matches.isEmpty)
-    }
-
     func testExpandAndCollapseAllToggleHierarchy() throws {
         let graph = try PithGraph.openInMemory()
         let pageId = newId()

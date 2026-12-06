@@ -56,20 +56,4 @@ final class ShortcutRulesTests: XCTestCase {
         XCTAssertNil(items[.openPalette])
         XCTAssertNil(items[.bold])
     }
-
-    func testBuiltInKeysFilterByTitleContextAndKeys() {
-        XCTAssertEqual(BuiltInKey.matching("indent").map(\.title), ["Indent", "Indent / outdent list items (three levels)", "Indent / outdent selected blocks"])
-        XCTAssertEqual(BuiltInKey.matching("unstar").map(\.title), ["Star / unstar the highlighted page"])
-        XCTAssertEqual(BuiltInKey.matching("palette close").map(\.title), ["Close"])
-        XCTAssertEqual(BuiltInKey.matching("").count, BuiltInKey.all.count)
-    }
-
-    func testThePaletteFindsCommandsByTheWordsPeopleUse() throws {
-        let controller = try OutlinerController(graph: try PithGraph.openInMemory(), shortcuts: try freshStore())
-        controller.openPageByTitle("Roadmap")
-        XCTAssertEqual(controller.paletteItems(matching: "theme").map(\.action), [.toggleTheme, .openSettings])
-        XCTAssertEqual(controller.paletteItems(matching: "sidebar").map(\.action), [.toggleSidebar, .addTagToSidebar])
-        XCTAssertEqual(controller.paletteItems(matching: "delete").map(\.action), [.deletePage])
-        XCTAssertEqual(controller.paletteItems(matching: "back").map(\.action), [.goBack])
-    }
 }

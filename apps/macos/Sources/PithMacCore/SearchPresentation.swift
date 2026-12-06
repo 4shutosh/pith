@@ -49,6 +49,7 @@ public enum SearchPresentation {
         case .command: return "Command"
         case .more: return "More matches"
         case .create: return "New page"
+        case .tab: return "Tab"
         }
     }
 
@@ -59,6 +60,7 @@ public enum SearchPresentation {
         case let .command(item): return item.title
         case let .more(_, pageTitle, hidden): return displayTitle(pageTitle, isJournal: hidden.first?.pageIsJournal ?? false, format: format)
         case let .create(title): return title
+        case let .tab(tab): return tab.title
         }
     }
 

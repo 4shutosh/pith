@@ -6,17 +6,39 @@ private final class KeyHandlerBox {
     var handler: (KeyStroke) -> Bool = { _ in false }
 }
 
+final class KeyScopeGate {
+    let isOpen: () -> Bool
+
+    init(isOpen: @escaping () -> Bool) {
+        self.isOpen = isOpen
+    }
+}
+
+private struct KeyScopeGateKey: EnvironmentKey {
+    static let defaultValue: KeyScopeGate? = nil
+}
+
+extension EnvironmentValues {
+    var keyScopeGate: KeyScopeGate? {
+        get { self[KeyScopeGateKey.self] }
+        set { self[KeyScopeGateKey.self] = newValue }
+    }
+}
+
 private struct KeyScopeModifier: ViewModifier {
     let layer: KeyLayer
     let whileEditingText: Bool
     let isActive: () -> Bool
     let handler: (KeyStroke) -> Bool
     @EnvironmentObject private var keyRouter: KeyRouter
+    @Environment(\.keyScopeGate) private var gate
     @State private var box = KeyHandlerBox()
     @State private var registration: UUID?
 
     func body(content: Content) -> some View {
-        box.isActive = isActive
+        let gate = gate
+        let isActive = isActive
+        box.isActive = { (gate?.isOpen() ?? true) && isActive() }
         box.handler = handler
         return content
             .onAppear {

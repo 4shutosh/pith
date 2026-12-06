@@ -1,0 +1,419 @@
+import AppKit
+import PithCore
+@testable import PithMacApp
+@testable import PithMacCore
+import XCTest
+
+@MainActor
+final class WorkspaceTests: XCTestCase {
+    private let seed = FfiTxMeta(writer: .user, actor: "setup", session: nil, summary: "seed", undoGroup: nil)
+
+    private struct Scene {
+        let workspace: Workspace
+        let primary: OutlinerController
+        let pageId: String
+        let blockId: String
+    }
+
+    private func makeScene() throws -> Scene {
+        let graph = try PithGraph.openInMemory()
+        let pageId = newId()
+        let blockId = newId()
+        _ = try graph.applyOps(ops: [
+            .createPage(id: pageId, title: "Alpha", journalDay: nil, documentMode: false),
+            .insertBlock(id: blockId, pageId: pageId, parentId: nil, orderKey: try orderKeyBetween(lower: nil, upper: nil), content: "First"),
+        ], meta: seed)
+        let primary = try OutlinerController(graph: graph)
+        primary.debounceNanoseconds = 60_000_000_000
+        primary.selectPage(pageId)
+        let workspace = Workspace(primary: primary)
+        workspace.paneArea = CGSize(width: 1200, height: 800)
+        return Scene(workspace: workspace, primary: primary, pageId: pageId, blockId: blockId)
+    }
+
+    func testASplitShowsTheSamePageInItsOwnPane() throws {
+        let scene = try makeScene()
+        scene.workspace.perform(.splitRight)
+
+        let panes = scene.workspace.layout.activeTab.layout.paneIds
+        XCTAssertEqual(panes.count, 2)
+        let added = scene.workspace.focusedController
+        XCTAssertFalse(added === scene.primary)
+        XCTAssertEqual(added.pageTitle, "Alpha")
+        XCTAssertEqual(added.rows.map(\.rawContent), ["First"])
+
+        added.showAllPages()
+        XCTAssertNil(scene.primary.listScreen)
+        XCTAssertEqual(scene.primary.pageTitle, "Alpha")
+    }
+
+    func testAnEditInOnePaneShowsInTheOtherAtOnce() throws {
+        let scene = try makeScene()
+        scene.workspace.perform(.splitRight)
+        let editor = scene.workspace.focusedController
+
+        editor.focusBlock(scene.blockId)
+        editor.updateDraft(blockId: scene.blockId, text: "First, edited", isComposing: false, caret: 13)
+        editor.flushDraft()
+
+        XCTAssertEqual(scene.primary.rows.map(\.rawContent), ["First, edited"])
+    }
+
+    func testAHiddenTabCatchesUpWhenItIsShownAgain() throws {
+        let scene = try makeScene()
+        scene.workspace.open(.page(scene.pageId), .newTab)
+        let editor = scene.workspace.focusedController
+        XCTAssertFalse(editor === scene.primary)
+
+        editor.focusBlock(scene.blockId)
+        editor.updateDraft(blockId: scene.blockId, text: "Edited in tab two", isComposing: false, caret: 17)
+        editor.flushDraft()
+        XCTAssertEqual(editor.rows.map(\.rawContent), ["Edited in tab two"])
+
+        scene.workspace.selectTab(at: 0)
+        XCTAssertTrue(scene.workspace.focusedController === scene.primary)
+        XCTAssertEqual(scene.primary.rows.map(\.rawContent), ["Edited in tab two"])
+    }
+
+    func testAPaneHiddenByMaximizeCatchesUpWhenRestored() throws {
+        let scene = try makeScene()
+        scene.workspace.perform(.splitRight)
+        let editor = scene.workspace.focusedController
+        scene.workspace.perform(.maximizePane)
+
+        editor.focusBlock(scene.blockId)
+        editor.updateDraft(blockId: scene.blockId, text: "Edited while maximized", isComposing: false, caret: 22)
+        editor.flushDraft()
+
+        scene.workspace.perform(.maximizePane)
+        XCTAssertEqual(scene.primary.rows.map(\.rawContent), ["Edited while maximized"])
+    }
+
+    func testAClosedPaneLetsGoOfItsController() throws {
+        let scene = try makeScene()
+        scene.workspace.perform(.splitRight)
+        weak var added = scene.workspace.focusedController
+        XCTAssertNotNil(added)
+
+        XCTAssertTrue(scene.workspace.closeFocusedPane())
+        XCTAssertNil(added)
+    }
+
+    func testEveryTabKeepsItsPanesMountedAndOnlyTheActiveTabShows() throws {
+        let scene = try makeScene()
+        let first = scene.workspace.layout.focusedPane
+        scene.workspace.open(.page(scene.pageId), .newTab)
+        let second = scene.workspace.layout.focusedPane
+        let bounds = CGRect(x: 0, y: 0, width: 1000, height: 600)
+
+        let surfaces = PaneSurface.all(in: scene.workspace.layout, bounds: bounds, inset: 0)
+        XCTAssertEqual(surfaces, [
+            PaneSurface(id: first, rect: bounds, isShown: false, isDimmed: false),
+            PaneSurface(id: second, rect: bounds, isShown: true, isDimmed: false),
+        ])
+    }
+
+    func testChoosingAnOpenTabForASplitMovesThatTabIntoIt() throws {
+        let scene = try makeScene()
+        scene.workspace.open(.pageTitled("Beta"), .newTab)
+        let beta = scene.workspace.focusedController
+        XCTAssertEqual(scene.workspace.otherTabs, [PaletteTab(index: 0, title: "Alpha", paneCount: 1)])
+
+        scene.workspace.open(.tab(0), .split(.left))
+
+        XCTAssertEqual(scene.workspace.layout.tabs.count, 1)
+        XCTAssertEqual(scene.workspace.layout.activeTab.layout.paneIds.count, 2)
+        XCTAssertTrue(scene.workspace.focusedController === scene.primary)
+        scene.workspace.perform(.focusPaneRight)
+        XCTAssertTrue(scene.workspace.focusedController === beta)
+    }
+
+    func testAnOpenTabIsOfferedFirstInTheSplitChooser() {
+        let tabs = [
+            PaletteTab(index: 0, title: "Alpha", paneCount: 1),
+            PaletteTab(index: 2, title: "Reading list", paneCount: 3),
+        ]
+        let all = PaletteResults.build(query: "", filter: .all, hits: [], commands: [], recents: [], expanded: [], tabs: tabs)
+        XCTAssertEqual(all.rows.map(\.id), ["tab:0", "tab:2"])
+        XCTAssertEqual(all.rows.map(\.section), ["Open tabs", "Open tabs"])
+
+        let filtered = PaletteResults.build(query: "read", filter: .all, hits: [], commands: [], recents: [], expanded: [], tabs: tabs)
+        XCTAssertEqual(filtered.rows.map(\.id), ["tab:2", "create"])
+
+        let none = PaletteResults.build(query: "", filter: .all, hits: [], commands: [], recents: [], expanded: [])
+        XCTAssertEqual(none.rows.map(\.id), [])
+    }
+
+    func testASplitFromTheChooserOpensAnEmptyPaneThatPicksItsPage() throws {
+        let scene = try makeScene()
+        scene.workspace.splitChoosing(toward: .right)
+
+        XCTAssertEqual(scene.workspace.layout.activeTab.layout.paneIds.count, 2)
+        let added = scene.workspace.focusedController
+        XCTAssertFalse(added === scene.primary)
+        XCTAssertEqual(added.listScreen, .picker)
+
+        added.pick(PaletteRow(.page(PalettePage(id: scene.pageId, title: "Alpha", highlighted: [], isJournal: false, backlinkCount: nil))))
+
+        XCTAssertNil(added.listScreen)
+        XCTAssertEqual(added.currentPage?.id, scene.pageId)
+        XCTAssertFalse(added.canGoBack)
+    }
+
+    func testATabKeepsItsPagesNameWhileASplitIsBeingChosen() throws {
+        let scene = try makeScene()
+        scene.workspace.splitChoosing(toward: .right)
+
+        let titled = scene.workspace.titleController(for: scene.workspace.layout.activeTab)
+        XCTAssertTrue(titled === scene.primary)
+        XCTAssertEqual(Workspace.title(for: titled), "Alpha")
+
+        var refreshes = 0
+        let observation = scene.workspace.objectWillChange.sink { refreshes += 1 }
+        scene.workspace.focusedController.showAllPages()
+        observation.cancel()
+
+        XCTAssertEqual(refreshes, 1)
+        XCTAssertEqual(Workspace.title(for: scene.workspace.titleController(for: scene.workspace.layout.activeTab)), "All pages")
+    }
+
+    func testLeavingTheChooserClosesItsPane() throws {
+        let scene = try makeScene()
+        scene.workspace.splitChoosing(toward: .down)
+        scene.workspace.focusedController.dismissPicker?()
+
+        XCTAssertEqual(scene.workspace.layout.activeTab.layout.paneIds.count, 1)
+        XCTAssertTrue(scene.workspace.focusedController === scene.primary)
+    }
+
+    func testPickingAnOpenTabPutsItInTheChoosersPlace() throws {
+        let scene = try makeScene()
+        scene.workspace.open(.pageTitled("Beta"), .newTab)
+        let beta = scene.workspace.focusedController
+        scene.workspace.selectTab(at: 0)
+        scene.workspace.splitChoosing(toward: .right)
+        let chooser = scene.workspace.focusedController
+        XCTAssertEqual(chooser.pickerTabs?(), [PaletteTab(index: 1, title: "Beta", paneCount: 1)])
+
+        chooser.pick(PaletteRow(.tab(PaletteTab(index: 1, title: "Beta", paneCount: 1))))
+
+        XCTAssertEqual(scene.workspace.layout.tabs.count, 1)
+        XCTAssertEqual(scene.workspace.layout.activeTab.layout.paneIds.count, 2)
+        XCTAssertTrue(scene.workspace.focusedController === beta)
+        scene.workspace.perform(.focusPaneLeft)
+        XCTAssertTrue(scene.workspace.focusedController === scene.primary)
+    }
+
+    func testClosingPanesEndsAtOneAndThenDeclines() throws {
+        let scene = try makeScene()
+        scene.workspace.perform(.splitRight)
+        scene.workspace.open(.page(scene.pageId), .newTab)
+        XCTAssertEqual(scene.workspace.layout.tabs.count, 2)
+
+        XCTAssertTrue(scene.workspace.closeFocusedPane())
+        XCTAssertEqual(scene.workspace.layout.tabs.count, 1)
+        XCTAssertTrue(scene.workspace.closeFocusedPane())
+        XCTAssertTrue(scene.workspace.layout.isSinglePane)
+        XCTAssertTrue(scene.workspace.focusedController === scene.primary)
+        XCTAssertFalse(scene.workspace.closeFocusedPane())
+        XCTAssertTrue(scene.workspace.layout.isSinglePane)
+    }
+
+    func testPaneCommandsAreOfferedOnlyWhenTheyCanDoSomething() throws {
+        let scene = try makeScene()
+        for action in [AppAction.focusPaneLeft, .focusPaneRight, .maximizePane, .nextTab, .previousTab] {
+            XCTAssertFalse(scene.primary.isAvailable(action), action.rawValue)
+        }
+        for action in [AppAction.newTab, .splitRight, .splitDown, .closePane] {
+            XCTAssertTrue(scene.primary.isAvailable(action), action.rawValue)
+        }
+
+        scene.workspace.perform(.splitRight)
+        let right = scene.workspace.focusedController
+        XCTAssertTrue(right.isAvailable(.focusPaneLeft))
+        XCTAssertFalse(right.isAvailable(.focusPaneRight))
+        XCTAssertFalse(right.isAvailable(.focusPaneUp))
+        XCTAssertTrue(right.isAvailable(.maximizePane))
+
+        scene.workspace.perform(.maximizePane)
+        XCTAssertFalse(right.isAvailable(.focusPaneLeft))
+
+        scene.workspace.open(.page(scene.pageId), .newTab)
+        XCTAssertTrue(scene.workspace.focusedController.isAvailable(.nextTab))
+    }
+
+    func testOnlyTheFocusedPaneTakesKeys() throws {
+        let scene = try makeScene()
+        let left = scene.workspace.layout.focusedPane
+        scene.workspace.perform(.splitRight)
+        let right = scene.workspace.layout.focusedPane
+
+        XCTAssertFalse(scene.workspace.gate(for: left).isOpen())
+        XCTAssertTrue(scene.workspace.gate(for: right).isOpen())
+
+        scene.workspace.perform(.focusPaneLeft)
+        XCTAssertTrue(scene.workspace.gate(for: left).isOpen())
+        XCTAssertFalse(scene.workspace.gate(for: right).isOpen())
+    }
+
+    func testOpeningElsewhereLeavesTheSourcePaneAlone() throws {
+        let scene = try makeScene()
+        scene.primary.showAllPages()
+
+        scene.workspace.open(.page(scene.pageId), .newTab)
+        XCTAssertEqual(scene.workspace.layout.tabs.count, 2)
+        XCTAssertEqual(scene.workspace.layout.activeIndex, 1)
+        XCTAssertEqual(scene.workspace.focusedController.pageTitle, "Alpha")
+        XCTAssertEqual(scene.primary.listScreen, .allPages)
+
+        scene.workspace.open(.zoom(scene.blockId), .split(.right))
+        XCTAssertEqual(scene.workspace.layout.activeTab.layout.paneIds.count, 2)
+        XCTAssertEqual(scene.workspace.focusedController.zoomedBlockId, scene.blockId)
+    }
+
+    func testANewTabStartsWithNoHistoryEvenAfterTheFirstPaneCloses() throws {
+        let scene = try makeScene()
+        scene.primary.showAllPages()
+        XCTAssertTrue(scene.primary.canGoBack)
+        scene.workspace.perform(.splitRight)
+        scene.workspace.perform(.focusPaneLeft)
+        XCTAssertTrue(scene.workspace.focusedController === scene.primary)
+        XCTAssertTrue(scene.workspace.closeFocusedPane())
+
+        scene.workspace.open(.pageTitled("Beta"), .newTab)
+        let opened = scene.workspace.focusedController
+        XCTAssertFalse(opened === scene.primary)
+        XCTAssertEqual(opened.pageTitle, "Beta")
+        XCTAssertFalse(opened.canGoBack)
+    }
+
+    func testEveryPaneSharesOneSyncAndOneTransferState() throws {
+        let scene = try makeScene()
+        scene.workspace.perform(.splitRight)
+        let added = scene.workspace.focusedController
+        XCTAssertFalse(added === scene.primary)
+        XCTAssertTrue(added.sync === scene.primary.sync)
+        XCTAssertTrue(added.transfer === scene.primary.transfer)
+    }
+
+    func testTabNumbersSelectTabsOnlyWhenThereAreSeveral() throws {
+        let scene = try makeScene()
+        let commandOne = KeyStroke(keyCode: 18, characters: "1", modifiers: .command)
+        XCTAssertFalse(scene.workspace.handleTabNumber(commandOne))
+
+        scene.workspace.open(.page(scene.pageId), .newTab)
+        XCTAssertEqual(scene.workspace.layout.activeIndex, 1)
+        XCTAssertTrue(scene.workspace.handleTabNumber(commandOne))
+        XCTAssertEqual(scene.workspace.layout.activeIndex, 0)
+        XCTAssertFalse(scene.workspace.handleTabNumber(KeyStroke(keyCode: 20, characters: "3", modifiers: .command)))
+        XCTAssertFalse(scene.workspace.handleTabNumber(KeyStroke(keyCode: 18, characters: "1")))
+    }
+
+    func testNoTwoDefaultShortcutsInOverlappingScopesShareAKey() {
+        var owners: [KeyCombo: [AppAction]] = [:]
+        for action in AppAction.allCases {
+            if let combo = action.defaultCombo {
+                owners[combo, default: []].append(action)
+            }
+        }
+        for (combo, actions) in owners where actions.count > 1 {
+            for (index, first) in actions.enumerated() {
+                for second in actions[(index + 1)...] {
+                    XCTAssertFalse(
+                        first.scope.overlaps(with: second.scope),
+                        "\(combo.displayString) is the default for both \(first.rawValue) and \(second.rawValue)"
+                    )
+                }
+            }
+        }
+    }
+
+    func testOpeningAPaneStaysFastOnALargeLibrary() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PITH_PERF"] == "1", "set PITH_PERF=1 to run")
+        let graph = try PithGraph.openInMemory()
+        var batch: [FfiOp] = []
+        for page in 0..<10_000 {
+            let id = newId()
+            batch.append(.createPage(id: id, title: "Library \(page)", journalDay: nil, documentMode: false))
+            batch.append(.insertBlock(id: newId(), pageId: id, parentId: nil, orderKey: try orderKeyBetween(lower: nil, upper: nil), content: "Note \(page)"))
+            if batch.count >= 2000 {
+                _ = try graph.applyOps(ops: batch, meta: seed)
+                batch = []
+            }
+        }
+        let workspace = Workspace(primary: try OutlinerController(graph: graph))
+        workspace.paneArea = CGSize(width: 4000, height: 2000)
+        let clock = ContinuousClock()
+        var samples: [Double] = []
+        for _ in 0..<3 {
+            let elapsed = clock.measure { workspace.perform(.splitRight) }
+            samples.append(Double(elapsed.components.attoseconds) / 1e15 + Double(elapsed.components.seconds) * 1000)
+        }
+        print("PERF open pane on 10k pages (ms):", samples.map { String(format: "%.1f", $0) }.joined(separator: ", "))
+        XCTAssertEqual(workspace.layout.activeTab.layout.paneIds.count, 4)
+        XCTAssertLessThan(samples.max() ?? .infinity, 50)
+    }
+
+    private func footprintMegabytes() -> Double {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        return result == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : 0
+    }
+
+    func testManyTabsStayCheapOnALargeLibrary() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PITH_PERF"] == "1", "set PITH_PERF=1 to run")
+        let graph = try PithGraph.openInMemory()
+        var batch: [FfiOp] = []
+        var firstPage = ""
+        var firstBlock = ""
+        for page in 0..<10_000 {
+            let id = newId()
+            let block = newId()
+            if page == 0 {
+                firstPage = id
+                firstBlock = block
+            }
+            batch.append(.createPage(id: id, title: "Library \(page)", journalDay: nil, documentMode: false))
+            batch.append(.insertBlock(id: block, pageId: id, parentId: nil, orderKey: try orderKeyBetween(lower: nil, upper: nil), content: "Note \(page)"))
+            if batch.count >= 2000 {
+                _ = try graph.applyOps(ops: batch, meta: seed)
+                batch = []
+            }
+        }
+        let primary = try OutlinerController(graph: graph)
+        primary.debounceNanoseconds = 60_000_000_000
+        primary.selectPage(firstPage)
+        let workspace = Workspace(primary: primary)
+        workspace.paneArea = CGSize(width: 1200, height: 800)
+        let clock = ContinuousClock()
+        func milliseconds(_ work: () -> Void) -> Double {
+            let elapsed = clock.measure(work)
+            return Double(elapsed.components.attoseconds) / 1e15 + Double(elapsed.components.seconds) * 1000
+        }
+
+        let before = footprintMegabytes()
+        for _ in 0..<8 {
+            workspace.open(.page(firstPage), .newTab)
+        }
+        let perTab = (footprintMegabytes() - before) / 8
+
+        let editor = workspace.focusedController
+        editor.focusBlock(firstBlock)
+        let edit = milliseconds {
+            editor.updateDraft(blockId: firstBlock, text: "Edited", isComposing: false, caret: 6)
+            editor.flushDraft()
+        }
+        let idleSwitch = milliseconds { workspace.selectTab(at: 1) }
+        let staleSwitch = milliseconds { workspace.selectTab(at: 0) }
+        print(String(format: "PERF 8 tabs on 10k pages: %.2f MB per tab, edit %.2f ms, switch %.2f ms, switch to stale tab %.2f ms", perTab, edit, idleSwitch, staleSwitch))
+        XCTAssertEqual(primary.rows.map(\.rawContent), ["Edited"])
+        XCTAssertLessThan(perTab, 8)
+        XCTAssertLessThan(edit, 16)
+        XCTAssertLessThan(max(idleSwitch, staleSwitch), 16)
+    }
+}

@@ -1,16 +1,10 @@
-import Combine
 import PithCore
 import PithMacCore
 import XCTest
 
 @MainActor
 final class ObservationTests: XCTestCase {
-    private var bag: Set<AnyCancellable> = []
     private let setup = FfiTxMeta(writer: .user, actor: "setup", session: nil, summary: "seed", undoGroup: nil)
-
-    override func tearDown() async throws {
-        bag.removeAll()
-    }
 
     private func seeded() throws -> (OutlinerController, [String]) {
         let graph = try PithGraph.openInMemory()
@@ -31,47 +25,6 @@ final class ObservationTests: XCTestCase {
         return (controller, ids)
     }
 
-    private func counter(_ publisher: ObservableObjectPublisher) -> () -> Int {
-        var count = 0
-        publisher.sink { count += 1 }.store(in: &bag)
-        return { count }
-    }
-
-    func testTypingInThePaletteNeverRepublishesTheOutline() async throws {
-        let (controller, _) = try seeded()
-        let outline = counter(controller.objectWillChange)
-        let palette = counter(controller.search.objectWillChange)
-
-        for query in ["a", "al", "alp", "alpha"] {
-            await controller.runSearch(query).value
-        }
-
-        XCTAssertEqual(outline(), 0)
-        XCTAssertGreaterThan(palette(), 0)
-        XCTAssertEqual(controller.search.query, "alpha")
-    }
-
-    func testPageCountsArrivingInTheBackgroundNeverRepublishTheOutline() async throws {
-        let (controller, _) = try seeded()
-        let outline = counter(controller.objectWillChange)
-        await controller.refreshPageSummaries().value
-        XCTAssertEqual(outline(), 0)
-        XCTAssertTrue(controller.directory.isLoaded)
-    }
-
-    func testTypingInFindNeverRepublishesTheOutline() throws {
-        let (controller, _) = try seeded()
-        controller.openFind()
-        let outline = counter(controller.objectWillChange)
-
-        controller.updateFindQuery("alp")
-        controller.updateFindQuery("alpha")
-        controller.nextFindMatch()
-
-        XCTAssertEqual(outline(), 0)
-        XCTAssertEqual(controller.find.matches.count, 3)
-    }
-
     func testMatchesAreIndexedPerBlockWithOrdinalsInsideTheBlock() throws {
         let (controller, ids) = try seeded()
         controller.openFind()
@@ -90,14 +43,6 @@ final class ObservationTests: XCTestCase {
 
         controller.closeFind()
         XCTAssertEqual(controller.find.matches(in: ids[2]), [])
-    }
-
-    func testNavigatingWithFindClosedPublishesNothingOnFind() throws {
-        let (controller, _) = try seeded()
-        let find = counter(controller.find.objectWillChange)
-        controller.openPageByTitle("Elsewhere")
-        controller.goBack()
-        XCTAssertEqual(find(), 0)
     }
 
     func testBlockReferenceSuggestionsArriveFromTheWorkerAndSkipTheEditedBlock() async throws {

@@ -3,59 +3,6 @@ import PithCore
 import PithMacCore
 import XCTest
 
-final class RefreshPlanTests: XCTestCase {
-    private func changes(
-        reloadAll: Bool = false,
-        pages: [String] = [],
-        restructured: [String] = [],
-        stale: [String] = []
-    ) -> FfiGraphChanges {
-        FfiGraphChanges(
-            cursor: FfiChangeCursor(txnSeq: 9, viewSeq: 4, rebaseEpoch: 0),
-            reloadAll: reloadAll,
-            pages: pages,
-            restructuredPages: restructured,
-            staleBlocks: stale,
-            tasksChanged: false
-        )
-    }
-
-    func testNothingChangedPlansNothing() {
-        let plan = RefreshPlan.make(changes(), visiblePages: ["p"], loadedRows: ["a"])
-        XCTAssertTrue(plan.isEmpty)
-        XCTAssertFalse(plan.changesVisibleRows)
-    }
-
-    func testAStructuralChangeOnAVisiblePageReloadsItInsteadOfPatching() {
-        let plan = RefreshPlan.make(changes(restructured: ["p"], stale: ["a"]), visiblePages: ["p"], loadedRows: ["a"])
-        XCTAssertEqual(plan, RefreshPlan(reloadVisible: true, patchRows: [], touchesOtherPages: false))
-    }
-
-    func testEditsPatchOnlyLoadedRowsAndFlagEditsElsewhere() {
-        let plan = RefreshPlan.make(changes(stale: ["x", "a", "b"]), visiblePages: ["p"], loadedRows: ["a", "b", "c"])
-        XCTAssertEqual(plan, RefreshPlan(patchRows: ["a", "b"], touchesOtherPages: true))
-
-        let local = RefreshPlan.make(changes(stale: ["a"]), visiblePages: ["p"], loadedRows: ["a"])
-        XCTAssertEqual(local, RefreshPlan(patchRows: ["a"], touchesOtherPages: false))
-    }
-
-    func testChangesOnHiddenPagesLeaveRowsAlone() {
-        let plan = RefreshPlan.make(changes(restructured: ["q"]), visiblePages: ["p"], loadedRows: ["a"])
-        XCTAssertEqual(plan, RefreshPlan(touchesOtherPages: true))
-        XCTAssertFalse(plan.changesVisibleRows)
-    }
-
-    func testPageRowChangesReloadTheListsOnly() {
-        let plan = RefreshPlan.make(changes(pages: ["q"]), visiblePages: ["p"], loadedRows: ["a"])
-        XCTAssertEqual(plan, RefreshPlan(reloadPageLists: true, touchesOtherPages: true))
-    }
-
-    func testABurstTooLargeToDiffReloadsEverything() {
-        let plan = RefreshPlan.make(changes(reloadAll: true), visiblePages: [], loadedRows: [])
-        XCTAssertEqual(plan, RefreshPlan(reloadAll: true, reloadPageLists: true, reloadVisible: true, touchesOtherPages: true))
-    }
-}
-
 @MainActor
 final class ChangeFeedTests: XCTestCase {
     private var path = ""

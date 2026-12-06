@@ -73,7 +73,20 @@ public struct PaletteBlock: Equatable {
     public let cursor: UInt32
 }
 
+public struct PaletteTab: Equatable {
+    public let index: Int
+    public let title: String
+    public let paneCount: Int
+
+    public init(index: Int, title: String, paneCount: Int) {
+        self.index = index
+        self.title = title
+        self.paneCount = paneCount
+    }
+}
+
 public enum PaletteRowKind: Equatable {
+    case tab(PaletteTab)
     case page(PalettePage)
     case block(PaletteBlock)
     case command(PaletteItem)
@@ -95,6 +108,7 @@ public struct PaletteRow: Identifiable, Equatable {
         case let .command(item): id = "command:\(item.action)"
         case let .more(pageId, _, _): id = "more:\(pageId)"
         case .create: id = "create"
+        case let .tab(tab): id = "tab:\(tab.index)"
         }
     }
 
@@ -128,10 +142,15 @@ public struct PaletteResults: Equatable {
         hits: [FfiSearchHit],
         commands: [ScoredCommand],
         recents: [FfiPage],
-        expanded: Set<String>
+        expanded: Set<String>,
+        tabs: [PaletteTab] = []
     ) -> PaletteResults {
+        let tabRows = tabs
+            .filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }
+            .map { PaletteRow(.tab($0), section: "Open tabs") }
         guard !query.isEmpty else {
-            return emptyQuery(filter: filter, commands: commands, recents: recents)
+            let rest = emptyQuery(filter: filter, commands: commands, recents: recents)
+            return filter == .all || filter == .pages ? PaletteResults(rows: tabRows + rest.rows, counts: rest.counts) : rest
         }
         let pages = hits.compactMap(page(from:))
         let blocks = hits.compactMap(block(from:))
@@ -146,7 +165,7 @@ public struct PaletteResults: Equatable {
 
         switch filter {
         case .pages:
-            return PaletteResults(rows: pages.map { PaletteRow(.page($0.page)) } + createRow, counts: counts)
+            return PaletteResults(rows: tabRows + pages.map { PaletteRow(.page($0.page)) } + createRow, counts: counts)
         case .blocks:
             var cap = BlockCap(blocks: blocks.map(\.block), expanded: expanded)
             return PaletteResults(rows: blocks.flatMap { cap.rows(for: $0.block) }, counts: counts)
@@ -169,7 +188,7 @@ public struct PaletteResults: Equatable {
                 }
             }
             merged += commandQueue.map { PaletteRow(.command($0.item)) }
-            return PaletteResults(rows: merged + createRow, counts: counts)
+            return PaletteResults(rows: tabRows + merged + createRow, counts: counts)
         }
     }
 

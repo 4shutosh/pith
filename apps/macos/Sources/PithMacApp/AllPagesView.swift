@@ -179,6 +179,7 @@ struct PageListView: View {
                                         isRenaming: isRenaming,
                                         renameDraft: $renameDraft,
                                         onOpen: { controller.selectPage(summary.page.id) },
+                                        onOpenElsewhere: controller.openElsewhere.map { open in { open(.page(summary.page.id), $0) } },
                                         onToggleFavorite: { controller.toggleFavorite(summary.page.id) },
                                         onBeginRename: {
                                             renamingPageId = summary.page.id
@@ -462,6 +463,7 @@ private struct PageDirectoryRow: View, Equatable {
     let isRenaming: Bool
     @Binding var renameDraft: String
     let onOpen: () -> Void
+    var onOpenElsewhere: ((OpenPlacement) -> Void)? = nil
     let onToggleFavorite: () -> Void
     let onBeginRename: () -> Void
     let onCommitRename: () -> Void
@@ -583,6 +585,7 @@ private struct PageDirectoryRow: View, Equatable {
         .onHover(perform: onHover)
         .contextMenu {
             Button("Open", action: onOpen)
+            OpenElsewhereButtons(noun: "Open", open: onOpenElsewhere)
             Button(page.favorite ? "Remove from Favorites" : "Add to Favorites", action: onToggleFavorite)
             if let onDelete {
                 Button("Rename", action: onBeginRename)

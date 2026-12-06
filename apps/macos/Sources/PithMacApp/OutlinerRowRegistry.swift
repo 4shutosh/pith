@@ -22,6 +22,14 @@ final class OutlinerRowRegistry {
         }
     }
 
+    static let revealMargin: CGFloat = 12
+
+    func reveal(_ blockId: String) -> Bool {
+        guard let view = views[blockId]?.view, view.window != nil, view.enclosingScrollView != nil else { return false }
+        view.scrollToVisible(view.bounds.insetBy(dx: 0, dy: -Self.revealMargin))
+        return true
+    }
+
     func blockId(atWindowPoint point: NSPoint, rows: [FfiFlatBlockRow]) -> String? {
         guard let container = containerView else { return nil }
         let local = container.convert(point, from: nil)
@@ -67,7 +75,9 @@ final class OutlinerRowRegistry {
     }
 
     func autoscroll(with event: NSEvent) {
-        containerView?.enclosingScrollView?.documentView?.autoscroll(with: event)
+        let scrollView = containerView?.enclosingScrollView
+            ?? views.values.compactMap { $0.view?.enclosingScrollView }.first
+        scrollView?.documentView?.autoscroll(with: event)
     }
 }
 

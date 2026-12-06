@@ -18,33 +18,33 @@ struct OutlinerView: View {
             VStack(spacing: 0) {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        HStack(spacing: 0) {
-                            content
-                                .frame(width: contentWidth, alignment: .leading)
-                                .padding(.leading, contentLeading)
-                                .padding(.top, EditorLayout.contentTop)
-                                .padding(.bottom, 140)
-                            Spacer(minLength: 0)
-                        }
-                        .background(OutlinerContainerAnchor(registry: rowRegistry))
-                        .overlay(alignment: .topLeading) {
-                            BlockDragOverlay(
-                                drag: controller.blockDrag,
-                                contentLeading: contentLeading,
-                                contentWidth: contentWidth
-                            )
-                        }
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            if controller.hasBlockSelection {
-                                controller.clearSelection()
-                            } else if controller.focusedBlockId != nil {
-                                controller.blurFocus()
+                        content
+                            .frame(width: contentWidth, alignment: .leading)
+                            .padding(.leading, contentLeading)
+                            .padding(.top, EditorLayout.contentTop)
+                            .padding(.bottom, 140)
+                            .frame(maxWidth: .infinity, alignment: .topLeading)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                if controller.hasBlockSelection {
+                                    controller.clearSelection()
+                                } else if controller.focusedBlockId != nil {
+                                    controller.blurFocus()
+                                }
                             }
-                        }
+                    }
+                    .background(OutlinerContainerAnchor(registry: rowRegistry))
+                    .overlay(alignment: .topLeading) {
+                        BlockDragOverlay(
+                            drag: controller.blockDrag,
+                            contentLeading: contentLeading,
+                            contentWidth: contentWidth
+                        )
                     }
                     .onChange(of: controller.focusedBlockId) { newId in
-                        if let id = newId {
+                        guard let id = newId, !rowRegistry.reveal(id) else { return }
+                        DispatchQueue.main.async {
+                            guard controller.focusedBlockId == id, !rowRegistry.reveal(id) else { return }
                             proxy.scrollTo(id)
                         }
                     }
@@ -54,10 +54,10 @@ struct OutlinerView: View {
                         }
                     }
                     .onChange(of: find.revealRequest) { request in
-                        if let request {
-                            withAnimation(Motion.fast) {
-                                proxy.scrollTo(request.blockId, anchor: .center)
-                            }
+                        guard let request, !rowRegistry.reveal(request.blockId) else { return }
+                        DispatchQueue.main.async {
+                            guard find.revealRequest == request, !rowRegistry.reveal(request.blockId) else { return }
+                            proxy.scrollTo(request.blockId, anchor: .center)
                         }
                     }
                 }
@@ -152,6 +152,8 @@ struct OutlinerView: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 0) {
+            ScrollActivityProbe(onScroll: { controller.noteScrolled() })
+                .frame(width: 0, height: 0)
             if controller.zoomedBlockId != nil {
                 ZoomTrailView(controller: controller)
                     .padding(.bottom, 18)
@@ -213,7 +215,7 @@ struct OutlinerView: View {
                                 .padding(.leading, 40)
                         }
                         .buttonStyle(.plain)
-                        .onAppear { controller.loadEarlierRows() }
+                        .onAppear { controller.autoLoad(.earlierRows) }
                     }
                     let bands = selectionBands
                     ForEach(controller.rows, id: \.id) { row in
@@ -230,7 +232,7 @@ struct OutlinerView: View {
                                 .padding(.leading, 40)
                         }
                         .buttonStyle(.plain)
-                        .onAppear { controller.loadMoreRows() }
+                        .onAppear { controller.autoLoad(.moreRows) }
                     }
                 }
             }
@@ -303,7 +305,7 @@ struct OutlinerView: View {
                     .foregroundColor(Theme.textTertiary)
                     .padding(.top, 40)
                     .padding(.leading, 40)
-                    .onAppear { controller.loadOlderJournals() }
+                    .onAppear { controller.autoLoad(.olderJournals) }
                     .id(controller.journalStreamDays)
             }
         }
@@ -331,7 +333,6 @@ struct OutlinerView: View {
         )
         .equatable()
         .padding(.leading, -OutlineRow.disclosureWidth)
-        .id(row.id)
     }
 
     @ViewBuilder
@@ -491,6 +492,7 @@ private struct OutlineRow: View, Equatable {
         .contextMenu {
             Button("Zoom In") { controller.zoom(into: row.id) }
                 .dynamicShortcut(.zoomIn, in: controller.shortcuts)
+            OpenElsewhereButtons(noun: "Zoom", open: controller.openElsewhere.map { open in { open(.zoom(row.id), $0) } })
             if canToggleCollapse {
                 Button(row.collapsed ? "Expand Children" : "Collapse Children") {
                     controller.toggleCollapse(row.id)
@@ -696,7 +698,7 @@ private struct OutlineRow: View, Equatable {
             )
         } else {
             Button {
-                controller.zoom(into: row.id)
+                controller.zoomFromBullet(row.id)
             } label: {
                 ZStack {
                     Circle()
@@ -806,13 +808,11 @@ struct RollupChip: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            GeometryReader { proxy in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Theme.guide)
-                    Capsule()
-                        .fill(isComplete ? Theme.done : Theme.inProgress)
-                        .frame(width: proxy.size.width * CGFloat(rollup.done) / CGFloat(max(rollup.total, 1)))
-                }
+            ZStack(alignment: .leading) {
+                Capsule().fill(Theme.guide)
+                Capsule()
+                    .fill(isComplete ? Theme.done : Theme.inProgress)
+                    .frame(width: 24 * CGFloat(rollup.done) / CGFloat(max(rollup.total, 1)))
             }
             .frame(width: 24, height: 3)
             Text("\(rollup.done)/\(rollup.total)")

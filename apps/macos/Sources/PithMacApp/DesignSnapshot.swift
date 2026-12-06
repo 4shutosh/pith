@@ -11,6 +11,7 @@ enum DesignSnapshot {
 
     static func run(
         controller: OutlinerController,
+        workspace: Workspace,
         showSidebar: Binding<Bool>,
         themeMode: Binding<ThemeMode>,
         showSearch: Binding<Bool>
@@ -19,6 +20,12 @@ enum DesignSnapshot {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil }) else { return }
         window.setContentSize(NSSize(width: 1280, height: 820))
+
+        if ProcessInfo.processInfo.environment["PITH_SNAPSHOT_PANES"] != nil {
+            await runWorkspace(workspace, window: window, directory: directory, themeMode: themeMode, showSidebar: showSidebar, showSearch: showSearch)
+            NSApp.terminate(nil)
+            return
+        }
 
         for mode in [ThemeMode.dark, .light] {
             themeMode.wrappedValue = mode
@@ -207,6 +214,78 @@ enum DesignSnapshot {
       Writer->>pith: types a paragraph
       pith-->>Writer: renders live
     """
+
+    private static func runWorkspace(
+        _ workspace: Workspace,
+        window: NSWindow,
+        directory: URL,
+        themeMode: Binding<ThemeMode>,
+        showSidebar: Binding<Bool>,
+        showSearch: Binding<Bool>
+    ) async {
+        showSidebar.wrappedValue = true
+        for mode in [ThemeMode.dark, .light] {
+            themeMode.wrappedValue = mode
+            window.setContentSize(NSSize(width: 1280, height: 820))
+            await capture(window, directory, "\(mode.rawValue)-panes-1-single")
+
+            workspace.perform(.splitRight)
+            if let page = workspace.primary.recentPages.first {
+                workspace.focusedController.selectPage(page.id)
+            }
+            await capture(window, directory, "\(mode.rawValue)-panes-2-split-right")
+
+            workspace.perform(.splitDown)
+            workspace.focusedController.showTasks(.open)
+            await capture(window, directory, "\(mode.rawValue)-panes-3-three")
+
+            workspace.perform(.focusPaneLeft)
+            await capture(window, directory, "\(mode.rawValue)-panes-4-focus-left")
+
+            workspace.perform(.maximizePane)
+            await capture(window, directory, "\(mode.rawValue)-panes-5-maximized")
+            workspace.perform(.maximizePane)
+
+            let recent = workspace.primary.recentPages
+            if let first = recent.first, let last = recent.last {
+                workspace.open(.page(first.id), .newTab)
+                workspace.focusedController.showAllPages()
+                workspace.open(.page(last.id), .newTab)
+            }
+            await capture(window, directory, "\(mode.rawValue)-panes-6-tabs")
+            workspace.focusedController.search.placement = .newTab
+            showSearch.wrappedValue = true
+            await capture(window, directory, "\(mode.rawValue)-panes-6-new-tab-palette")
+            showSearch.wrappedValue = false
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            workspace.splitChoosing(toward: .right)
+            await capture(window, directory, "\(mode.rawValue)-panes-6-split-chooser")
+            workspace.focusedController.search.input = "team"
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            await capture(window, directory, "\(mode.rawValue)-panes-6-split-chooser-search")
+            workspace.focusedController.dismissPicker?()
+            workspace.dockPreview = .left
+            await capture(window, directory, "\(mode.rawValue)-panes-6-dock-preview")
+            workspace.dockPreview = nil
+            for width in [520, 380] {
+                window.setContentSize(NSSize(width: width, height: 820))
+                await capture(window, directory, "\(mode.rawValue)-panes-6-tabs-\(width)")
+            }
+
+            showSidebar.wrappedValue = false
+            window.setContentSize(NSSize(width: 1680, height: 1000))
+            workspace.perform(.previousTab)
+            workspace.perform(.previousTab)
+            workspace.perform(.focusPaneRight)
+            for _ in 0..<3 {
+                workspace.perform(.splitRight)
+            }
+            await capture(window, directory, "\(mode.rawValue)-panes-7-limit")
+
+            while workspace.closeFocusedPane() {}
+            showSidebar.wrappedValue = true
+        }
+    }
 
     private static func seedDocumentScene(_ controller: OutlinerController) throws -> String {
         let meta = FfiTxMeta(writer: .user, actor: "snapshot", session: nil, summary: "seed document scene", undoGroup: nil)

@@ -122,6 +122,7 @@ enum TransferFilePanels {
 struct ActionPerformer {
     let controller: OutlinerController
     var bootstrap: AppBootstrap? = nil
+    var workspace: Workspace? = nil
     let showSidebar: Binding<Bool>
     let sidebarCompact: Binding<Bool>
     let sidebarPeek: Binding<Bool>
@@ -132,9 +133,22 @@ struct ActionPerformer {
     func perform(_ action: AppAction) {
         switch action {
         case .openPalette:
+            controller.search.placement = nil
             openPalette(.everything)
             return
+        case .newTab:
+            controller.search.placement = .newTab
+            controller.search.scope = .everything
+            withAnimation(Motion.pop) { showSearch.wrappedValue = true }
+            return
+        case .splitRight:
+            chooseSplit(.right)
+            return
+        case .splitDown:
+            chooseSplit(.down)
+            return
         case .searchShortcuts:
+            controller.search.placement = nil
             openPalette(.shortcuts)
             return
         default:
@@ -183,9 +197,21 @@ struct ActionPerformer {
             TreeFilePanels.pickExistingTree { path in
                 bootstrap?.openExistingTree(path: path)
             }
+        case .closePane:
+            if workspace?.closeFocusedPane() != true {
+                NSApp.keyWindow?.performClose(nil)
+            }
         default:
-            controller.perform(action)
+            if action.isPaneAction {
+                workspace?.perform(action)
+            } else {
+                controller.perform(action)
+            }
         }
+    }
+
+    func chooseSplit(_ direction: PaneDirection) {
+        workspace?.splitChoosing(toward: direction)
     }
 
     private func openPalette(_ scope: PaletteScope) {
