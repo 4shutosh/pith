@@ -727,6 +727,28 @@ enum Action {
         block_idx: usize,
         collapsed: bool,
     },
+    SetPageFavorite {
+        page_idx: usize,
+        favorite: bool,
+    },
+    SetPageTracked {
+        page_idx: usize,
+        tracked: bool,
+    },
+    SetPageDefaultTag {
+        page_idx: usize,
+        default_tag: bool,
+    },
+    SetPageDocumentMode {
+        page_idx: usize,
+        document_mode: bool,
+    },
+    RestorePage {
+        page_idx: usize,
+    },
+    RestoreBlock {
+        block_idx: usize,
+    },
 }
 
 fn action_strategy() -> impl Strategy<Value = Action> {
@@ -761,6 +783,24 @@ fn action_strategy() -> impl Strategy<Value = Action> {
             block_idx,
             collapsed,
         }),
+        (0usize..10, any::<bool>())
+            .prop_map(|(page_idx, favorite)| Action::SetPageFavorite { page_idx, favorite }),
+        (0usize..10, any::<bool>())
+            .prop_map(|(page_idx, tracked)| Action::SetPageTracked { page_idx, tracked }),
+        (0usize..10, any::<bool>()).prop_map(|(page_idx, default_tag)| {
+            Action::SetPageDefaultTag {
+                page_idx,
+                default_tag,
+            }
+        }),
+        (0usize..10, any::<bool>()).prop_map(|(page_idx, document_mode)| {
+            Action::SetPageDocumentMode {
+                page_idx,
+                document_mode,
+            }
+        }),
+        (0usize..10).prop_map(|page_idx| Action::RestorePage { page_idx }),
+        (0usize..20).prop_map(|block_idx| Action::RestoreBlock { block_idx }),
     ]
 }
 
@@ -813,7 +853,13 @@ fn rich_block_content(text: u16, counter: u64, live_pages: &[Id], live_blocks: &
     }
 }
 
-fn build_op(store: &Store, action: Action, counter: u64) -> Option<Op> {
+fn build_op(
+    store: &Store,
+    action: Action,
+    counter: u64,
+    seen_pages: &[Id],
+    seen_blocks: &[Id],
+) -> Option<Op> {
     let snapshot_before = store.live_snapshot().expect("snapshot before");
     let live_pages: Vec<Id> = snapshot_before.pages.keys().copied().collect();
     let live_blocks: Vec<Id> = snapshot_before.blocks.keys().copied().collect();
@@ -936,6 +982,84 @@ fn build_op(store: &Store, action: Action, counter: u64) -> Option<Op> {
         } => live_blocks
             .get(block_idx % live_blocks.len().max(1))
             .map(|&id| Op::SetCollapsed { id, collapsed }),
+        Action::SetPageFavorite { page_idx, favorite } => live_pages
+            .get(page_idx % live_pages.len().max(1))
+            .map(|&id| Op::SetPageFavorite { id, favorite }),
+        Action::SetPageTracked { page_idx, tracked } => {
+            let candidates: Vec<Id> = snapshot_before
+                .pages
+                .values()
+                .filter(|p| p.journal_day.is_none() && (tracked || !p.default_tag))
+                .map(|p| p.id)
+                .collect();
+            candidates
+                .get(page_idx % candidates.len().max(1))
+                .map(|&id| Op::SetPageTracked { id, tracked })
+        }
+        Action::SetPageDefaultTag {
+            page_idx,
+            default_tag,
+        } => {
+            let candidates: Vec<Id> = snapshot_before
+                .pages
+                .values()
+                .filter(|p| !default_tag || p.tracked)
+                .map(|p| p.id)
+                .collect();
+            candidates
+                .get(page_idx % candidates.len().max(1))
+                .map(|&id| Op::SetPageDefaultTag {
+                    id,
+                    is_default: default_tag,
+                })
+        }
+        Action::SetPageDocumentMode {
+            page_idx,
+            document_mode,
+        } => {
+            let candidates: Vec<Id> = snapshot_before
+                .pages
+                .values()
+                .filter(|p| p.journal_day.is_none())
+                .map(|p| p.id)
+                .collect();
+            candidates
+                .get(page_idx % candidates.len().max(1))
+                .map(|&id| Op::SetPageDocumentMode { id, document_mode })
+        }
+        Action::RestorePage { page_idx } => {
+            let deleted: Vec<Id> = seen_pages
+                .iter()
+                .filter_map(|&id| store.get_page(id).ok().flatten())
+                .filter(|p| {
+                    p.deleted_at.is_some()
+                        && !snapshot_before
+                            .pages
+                            .values()
+                            .any(|live| live.title.to_lowercase() == p.title.to_lowercase())
+                })
+                .map(|p| p.id)
+                .collect();
+            deleted
+                .get(page_idx % deleted.len().max(1))
+                .map(|&id| Op::RestorePage { id })
+        }
+        Action::RestoreBlock { block_idx } => {
+            let deleted_blocks: Vec<Id> = seen_blocks
+                .iter()
+                .filter_map(|&id| store.get_block(id).ok().flatten())
+                .filter(|b| {
+                    b.deleted_at.is_some()
+                        && snapshot_before.pages.contains_key(&b.page_id)
+                        && b.parent_id
+                            .is_none_or(|pid| snapshot_before.blocks.contains_key(&pid))
+                })
+                .map(|b| b.id)
+                .collect();
+            deleted_blocks
+                .get(block_idx % deleted_blocks.len().max(1))
+                .map(|&id| Op::RestoreBlock { id })
+        }
     }
 }
 
@@ -985,13 +1109,20 @@ proptest! {
         let mut store = Store::open_in_memory().expect("open in memory");
         let initial_snapshot = store.live_snapshot().expect("initial snapshot");
         let mut applied_txns: Vec<Id> = Vec::new();
+        let mut seen_pages: Vec<Id> = Vec::new();
+        let mut seen_blocks: Vec<Id> = Vec::new();
         let mut counter: u64 = 0;
 
         for action in actions {
             counter += 1;
-            let maybe_op = build_op(&store, action, counter);
+            let maybe_op = build_op(&store, action, counter, &seen_pages, &seen_blocks);
 
             if let Some(op) = maybe_op {
+                match &op {
+                    Op::CreatePage { id, .. } => seen_pages.push(*id),
+                    Op::InsertBlock { id, .. } => seen_blocks.push(*id),
+                    _ => {}
+                }
                 let res = store.apply_ops(&[op], &user_meta("prop")).expect("valid op");
                 store.check_invariants().expect("invariants hold");
                 if let Some(txn_id) = res.txn_id {
@@ -1012,6 +1143,8 @@ proptest! {
     #[test]
     fn failed_calls_change_nothing_and_successes_keep_invariants(steps in prop::collection::vec(step_strategy(), 1..60)) {
         let mut store = Store::open_in_memory().expect("open in memory");
+        let mut seen_pages: Vec<Id> = Vec::new();
+        let mut seen_blocks: Vec<Id> = Vec::new();
         let mut counter: u64 = 0;
 
         for step in steps {
@@ -1020,8 +1153,15 @@ proptest! {
             let txns_before = store.list_txns(None).expect("txns before").len();
 
             let outcome = match step {
-                Step::Apply(action) => match build_op(&store, action, counter) {
-                    Some(op) => store.apply_ops(&[op], &user_meta("prop")).map(|_| ()),
+                Step::Apply(action) => match build_op(&store, action, counter, &seen_pages, &seen_blocks) {
+                    Some(op) => {
+                        match &op {
+                            Op::CreatePage { id, .. } => seen_pages.push(*id),
+                            Op::InsertBlock { id, .. } => seen_blocks.push(*id),
+                            _ => {}
+                        }
+                        store.apply_ops(&[op], &user_meta("prop")).map(|_| ())
+                    }
                     None => continue,
                 },
                 Step::Undo { txn_idx, force } => {

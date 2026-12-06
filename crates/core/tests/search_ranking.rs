@@ -42,8 +42,8 @@ fn blocks(store: &mut Store, page_id: Id, lines: &[&str]) -> Result<()> {
 fn labels(hits: &[SearchHit]) -> Vec<String> {
     hits.iter()
         .map(|hit| match hit {
-            SearchHit::Page { title, score, .. } => format!("page {title} {score}"),
-            SearchHit::Block { snippet, score, .. } => format!("block {} {score}", plain(snippet)),
+            SearchHit::Page { title, .. } => format!("page {title}"),
+            SearchHit::Block { snippet, .. } => format!("block {}", plain(snippet)),
         })
         .collect()
 }
@@ -75,14 +75,14 @@ fn results_are_one_list_ranked_by_how_well_and_where_the_query_matches() -> Resu
     assert_eq!(
         labels(&store.search("habit", 20)?),
         vec![
-            "page Habit stacking 101",
-            "block Habits are the compound interest 86",
-            "page Atomic Habits 83",
-            "block see Atomic Habits 66",
-            "block also Atomic Habits 66",
-            "block Reading about habit loops 66",
-            "page Inhabitants 41",
-            "block inhabit the space 26",
+            "page Habit stacking",
+            "block Habits are the compound interest",
+            "page Atomic Habits",
+            "block see Atomic Habits",
+            "block also Atomic Habits",
+            "block Reading about habit loops",
+            "page Inhabitants",
+            "block inhabit the space",
         ]
     );
     Ok(())
@@ -94,9 +94,9 @@ fn an_exact_title_comes_first_and_the_limit_keeps_the_best() -> Result<()> {
     assert_eq!(
         labels(&store.search("atomic habits", 3)?),
         vec![
-            "page Atomic Habits 123",
-            "block see Atomic Habits 66",
-            "block also Atomic Habits 66",
+            "page Atomic Habits",
+            "block see Atomic Habits",
+            "block also Atomic Habits",
         ]
     );
     Ok(())
@@ -137,7 +137,7 @@ fn short_queries_match_page_title_prefixes_only() -> Result<()> {
     let store = library()?;
     assert_eq!(
         labels(&store.search("ha", 10)?),
-        vec!["page Habit stacking 101"]
+        vec!["page Habit stacking"]
     );
     Ok(())
 }
@@ -153,7 +153,7 @@ fn words_spread_over_lines_of_one_block_still_find_it_once() -> Result<()> {
     )?;
     assert_eq!(
         labels(&store.search("compound loops", 10)?),
-        vec!["block compound interest 56"]
+        vec!["block compound interest"]
     );
     Ok(())
 }

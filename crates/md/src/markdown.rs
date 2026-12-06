@@ -155,19 +155,30 @@ where
             return Err(Error::Cancelled);
         }
         let mut ops = Vec::with_capacity(file.blocks.len() + 1);
-        ops.push(Op::CreatePage {
-            id: file.page_id,
-            title: file.title.clone(),
-            journal_day: None,
-            document_mode: true,
-        });
+        let page_id = if let Some(existing) = store.get_page_by_title(&file.title)? {
+            if !existing.document_mode {
+                ops.push(Op::SetPageDocumentMode {
+                    id: existing.id,
+                    document_mode: true,
+                });
+            }
+            existing.id
+        } else {
+            ops.push(Op::CreatePage {
+                id: file.page_id,
+                title: file.title.clone(),
+                journal_day: None,
+                document_mode: true,
+            });
+            file.page_id
+        };
         let mut prev_key: Option<String> = None;
         for content in &file.blocks {
             let key = order::between(prev_key.as_deref(), None)?;
             prev_key = Some(key.clone());
             ops.push(Op::InsertBlock {
                 id: Id::new(),
-                page_id: file.page_id,
+                page_id,
                 parent_id: None,
                 order_key: key,
                 content: content.clone(),

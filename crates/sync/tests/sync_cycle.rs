@@ -168,17 +168,11 @@ fn tamper_reorder_drop_and_lost_push_response_behave_as_specified() -> Result<()
     assert!(!a.has_pending_entries()?);
     assert_eq!(server.head(graph_id), 2);
 
-    let mut b_flip = Store::open_in_memory()?;
-    join_sync(&mut b_flip, &server, &key, graph_id, Id::new())?;
     let server_flip = MemoryServer::new();
     let mut a2 = Store::open_in_memory()?;
     init_sync(&mut a2, &server_flip, &key, graph_id, Id::new())?;
     let mut c_flip = Store::open_in_memory()?;
-    let mut c_swap = Store::open_in_memory()?;
-    let mut c_drop = Store::open_in_memory()?;
     join_sync(&mut c_flip, &server_flip, &key, graph_id, Id::new())?;
-    join_sync(&mut c_swap, &server_flip, &key, graph_id, Id::new())?;
-    join_sync(&mut c_drop, &server_flip, &key, graph_id, Id::new())?;
 
     for i in 1..=3 {
         a2.apply_ops(

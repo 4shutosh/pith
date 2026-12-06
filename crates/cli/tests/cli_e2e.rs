@@ -363,3 +363,81 @@ fn cli_help_examples_and_checkbox_tasks() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn cli_tags_tasks_filtering_and_export_roundtrip() -> Result<()> {
+    let db = TempDb::new();
+    let export_dir = std::env::temp_dir().join(format!("pith-cli-export-{}", Id::new()));
+
+    let outcome = (|| -> Result<()> {
+        let _ = run_json(db.path(), &["tags", "track", "work"])?;
+        let _ = run_json(db.path(), &["tags", "default", "work"])?;
+        let _ = run_json(db.path(), &["tags", "track", "personal"])?;
+
+        let listed = run_json(db.path(), &["tags"])?;
+        let tags = listed.as_array().context("tags array")?;
+        assert!(
+            tags.iter()
+                .any(|t| t["title"] == "work" && t["is_default"] == true)
+        );
+        assert!(
+            tags.iter()
+                .any(|t| t["title"] == "personal" && t["is_default"] == false)
+        );
+
+        let _ = run_json(
+            db.path(),
+            &[
+                "journal",
+                "--date",
+                "2026-12-05",
+                "- TODO Ship release #work\n- TODO Buy groceries #personal\n- DONE Pay rent #personal\n- TODO Untagged default",
+            ],
+        )?;
+
+        let work_todo = run_json(db.path(), &["tasks", "--tag", "work", "--state", "todo"])?;
+        let work_items: Vec<&str> = work_todo
+            .as_array()
+            .context("work_todo")?
+            .iter()
+            .filter_map(|t| t["content"].as_str())
+            .collect();
+        assert_eq!(
+            work_items,
+            vec!["TODO Ship release #work", "TODO Untagged default"]
+        );
+
+        let done_tasks = run_json(db.path(), &["tasks", "--state", "done"])?;
+        let done_items: Vec<&str> = done_tasks
+            .as_array()
+            .context("done_tasks")?
+            .iter()
+            .filter_map(|t| t["content"].as_str())
+            .collect();
+        assert_eq!(done_items, vec!["DONE Pay rent #personal"]);
+
+        let _ = run_json(db.path(), &["tags", "untrack", "personal"])?;
+        let after_untrack = run_json(db.path(), &["tags"])?;
+        assert!(
+            !after_untrack
+                .as_array()
+                .context("after_untrack")?
+                .iter()
+                .any(|t| t["title"] == "personal")
+        );
+
+        let exported = run_json(
+            db.path(),
+            &["export", export_dir.to_str().context("export path")?],
+        )?;
+        assert_eq!(exported["journals_exported"], 1);
+        let journal_md =
+            std::fs::read_to_string(export_dir.join("journals").join("2026_12_05.md"))?;
+        assert!(journal_md.contains("TODO Ship release #work"));
+        assert!(journal_md.contains("DONE Pay rent #personal"));
+        Ok(())
+    })();
+
+    let _ = std::fs::remove_dir_all(&export_dir);
+    outcome
+}

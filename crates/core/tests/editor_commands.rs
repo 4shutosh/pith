@@ -228,12 +228,21 @@ fn merge_appends_text_to_the_previous_visible_block() -> Result<()> {
 #[test]
 fn merge_is_a_no_op_for_the_first_block_or_a_block_with_children() -> Result<()> {
     let mut f = Fixture::new()?;
-    let (a, _) = f.block(None, None, "First")?;
-    f.block(Some(a), None, "Child")?;
-    let v = f.version(a)?;
+    let (a, ka) = f.block(None, None, "First")?;
+    let (b, _) = f.block(None, Some(&ka), "Second")?;
+    f.block(Some(b), None, "Child")?;
+
+    let va = f.version(a)?;
     assert!(
         f.store
-            .merge_into_previous(a, v, "First", &user_meta("merge"))?
+            .merge_into_previous(a, va, "First", &user_meta("merge first"))?
+            .is_none()
+    );
+
+    let vb = f.version(b)?;
+    assert!(
+        f.store
+            .merge_into_previous(b, vb, "Second", &user_meta("merge parent"))?
             .is_none()
     );
     Ok(())
@@ -309,26 +318,81 @@ fn rows_carry_rendered_spans_from_the_core_tokenizer() -> Result<()> {
 fn a_version_1_database_migrates_and_supports_undo_groups() -> Result<()> {
     let path = std::env::temp_dir().join(format!("pith-migrate-{}.db", Id::new()));
     let result = (|| -> Result<()> {
-        drop(Store::open(&path)?);
         let raw = rusqlite::Connection::open(&path)?;
         raw.execute_batch(
-            "DROP INDEX idx_txns_actor_undo_group;
-             DROP INDEX idx_txns_server_seq;
-             ALTER TABLE txns DROP COLUMN undo_group;
-             ALTER TABLE txns DROP COLUMN device_id;
-             ALTER TABLE txns DROP COLUMN server_seq;
-             ALTER TABLE pages DROP COLUMN favorite;
-             DROP INDEX idx_pages_one_default_tag;
-             ALTER TABLE pages DROP COLUMN tracked;
-             ALTER TABLE pages DROP COLUMN default_tag;
-             DROP TABLE view_log;
-             DROP TABLE sync_state;
-             DROP TABLE sync_conflicts;
-             DROP INDEX idx_blocks_page_live;
-             CREATE INDEX idx_blocks_page ON blocks(page_id);
-             DROP INDEX idx_refs_target_src;
-             CREATE INDEX idx_refs_target ON refs(target);
-             PRAGMA user_version = 1;",
+            "CREATE TABLE pages (
+                seq INTEGER PRIMARY KEY,
+                id BLOB NOT NULL UNIQUE,
+                id_rev TEXT NOT NULL,
+                title TEXT NOT NULL,
+                title_lower TEXT NOT NULL,
+                journal_day INTEGER,
+                document_mode INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                created_by TEXT NOT NULL,
+                updated_by TEXT NOT NULL,
+                deleted_at INTEGER,
+                version INTEGER NOT NULL DEFAULT 1
+            );
+            CREATE INDEX idx_pages_id_rev ON pages(id_rev);
+            CREATE UNIQUE INDEX idx_pages_title_lower_live ON pages(title_lower) WHERE deleted_at IS NULL;
+            CREATE UNIQUE INDEX idx_pages_journal_day_live ON pages(journal_day) WHERE deleted_at IS NULL;
+            CREATE TABLE blocks (
+                seq INTEGER PRIMARY KEY,
+                id BLOB NOT NULL UNIQUE,
+                id_rev TEXT NOT NULL,
+                page_id BLOB NOT NULL,
+                parent_id BLOB,
+                order_key TEXT NOT NULL,
+                content TEXT NOT NULL,
+                collapsed INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                created_by TEXT NOT NULL,
+                updated_by TEXT NOT NULL,
+                deleted_at INTEGER,
+                version INTEGER NOT NULL DEFAULT 1
+            );
+            CREATE INDEX idx_blocks_id_rev ON blocks(id_rev);
+            CREATE INDEX idx_blocks_parent_order ON blocks(parent_id, order_key, id);
+            CREATE INDEX idx_blocks_page ON blocks(page_id);
+            CREATE TABLE refs (src_block BLOB NOT NULL, kind TEXT NOT NULL, target BLOB NOT NULL);
+            CREATE INDEX idx_refs_target ON refs(target);
+            CREATE INDEX idx_refs_src ON refs(src_block);
+            CREATE TABLE props (block_id BLOB NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, value_ref BLOB);
+            CREATE INDEX idx_props_key_value ON props(key, value);
+            CREATE INDEX idx_props_block ON props(block_id);
+            CREATE TABLE tasks (block_id BLOB PRIMARY KEY, state TEXT NOT NULL);
+            CREATE VIRTUAL TABLE blocks_fts USING fts5(text, tokenize='trigram');
+            CREATE VIRTUAL TABLE pages_fts USING fts5(title, tokenize='trigram');
+            CREATE TABLE txns (
+                seq INTEGER PRIMARY KEY,
+                id BLOB NOT NULL UNIQUE,
+                id_rev TEXT NOT NULL,
+                ts INTEGER NOT NULL,
+                origin TEXT NOT NULL,
+                actor TEXT NOT NULL,
+                session TEXT,
+                summary TEXT NOT NULL,
+                undoes BLOB
+            );
+            CREATE INDEX idx_txns_id_rev ON txns(id_rev);
+            CREATE INDEX idx_txns_undoes ON txns(undoes);
+            CREATE TABLE ops (
+                txn_id BLOB NOT NULL,
+                seq INTEGER NOT NULL,
+                forward TEXT NOT NULL,
+                inverse TEXT NOT NULL,
+                PRIMARY KEY (txn_id, seq)
+            );
+            CREATE TABLE txn_blocks (
+                txn_id BLOB NOT NULL,
+                block_id BLOB NOT NULL,
+                PRIMARY KEY (txn_id, block_id)
+            );
+            CREATE INDEX idx_txn_blocks_entity ON txn_blocks(block_id, txn_id);
+            PRAGMA user_version = 1;",
         )?;
         drop(raw);
 

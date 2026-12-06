@@ -213,3 +213,111 @@ fn cli_sync_end_to_end_init_join_offline_edits_converge_and_detects_divergence()
     let _ = std::fs::remove_dir_all(&dir);
     outcome
 }
+
+#[test]
+fn http_transport_error_mapping_cas_retry_and_snapshot_roundtrip() -> Result<()> {
+    use pith_sync::error::TransportError;
+    use pith_sync::http::HttpTransport;
+    use pith_sync::transport::{PushEntry, PushResponse, SnapshotUploadResponse, Transport};
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("tokio rt");
+        rt.block_on(async move {
+            let db = ServerDb::open_in_memory().expect("server db");
+            let router = build_router(AppState::new(
+                db,
+                single_token_auth("good-tok".to_string()),
+                ServerConfig {
+                    snapshot_body_limit: 2048,
+                    ..ServerConfig::default()
+                },
+            ));
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("bind");
+            let addr = listener.local_addr().expect("addr");
+            let _ = tx.send(addr);
+            let _ = axum::serve(listener, router).await;
+        });
+    });
+    let addr = rx.recv()?;
+    let url = format!("http://{addr}");
+    let graph_id = Id::new();
+
+    let bad_client = HttpTransport::new(&url, "wrong-tok");
+    assert!(matches!(
+        bad_client.get_entries(graph_id, 0, 10, 0),
+        Err(TransportError::Unauthorized)
+    ));
+
+    let client = HttpTransport::new(&url, "good-tok");
+    let e1 = Id::new();
+    let e2 = Id::new();
+    assert_eq!(
+        client.post_entries(
+            graph_id,
+            0,
+            &[PushEntry {
+                id: e1,
+                body: b"cipher-1".to_vec(),
+            }],
+        )?,
+        PushResponse::Appended { head: 1 }
+    );
+    assert_eq!(
+        client.post_entries(
+            graph_id,
+            0,
+            &[PushEntry {
+                id: e2,
+                body: b"cipher-2".to_vec(),
+            }],
+        )?,
+        PushResponse::HeadMoved { head: 1 }
+    );
+    assert_eq!(
+        client.post_entries(
+            graph_id,
+            1,
+            &[PushEntry {
+                id: e1,
+                body: b"dup".to_vec(),
+            }],
+        )?,
+        PushResponse::DuplicateEntry { id: e1 }
+    );
+
+    let pulled = client.get_entries(graph_id, 0, 10, 0)?;
+    assert_eq!(pulled.head, 1);
+    assert_eq!(pulled.entries.len(), 1);
+    assert_eq!(pulled.entries[0].id, e1);
+    assert_eq!(pulled.entries[0].body, b"cipher-1");
+
+    assert!(client.get_snapshot(graph_id)?.is_none());
+    assert_eq!(
+        client.put_snapshot(graph_id, 1, b"snap-bytes")?,
+        SnapshotUploadResponse::Stored { snapshot_seq: 1 }
+    );
+    let snap = client
+        .get_snapshot(graph_id)?
+        .expect("snapshot should exist");
+    assert_eq!(snap.seq, 1);
+    assert_eq!(snap.body, b"snap-bytes");
+
+    assert_eq!(
+        client.put_snapshot(graph_id, 1, b"stale-snap")?,
+        SnapshotUploadResponse::AlreadyNewer { snapshot_seq: 1 }
+    );
+
+    let oversized = vec![0xEEu8; 4096];
+    assert!(matches!(
+        client.put_snapshot(graph_id, 2, &oversized),
+        Err(TransportError::TooLarge)
+    ));
+
+    Ok(())
+}

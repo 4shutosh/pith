@@ -1913,6 +1913,22 @@ mod tests {
         }
     }
 
+    fn coalesce_runs(runs: Vec<DocumentRun>) -> Vec<DocumentRun> {
+        let mut merged: Vec<DocumentRun> = Vec::new();
+        for r in runs {
+            if let Some(last) = merged.last_mut()
+                && last.start + last.len == r.start
+                && last.style == r.style
+                && last.hidden_when_inactive == r.hidden_when_inactive
+            {
+                last.len += r.len;
+                continue;
+            }
+            merged.push(r);
+        }
+        merged
+    }
+
     #[test]
     fn an_override_can_span_runs_and_later_overrides_still_apply() {
         let runs = vec![
@@ -1925,11 +1941,10 @@ mod tests {
             (7, 1, RunStyle::Bullet, false),
         ];
         assert_eq!(
-            restyle_ranges(runs, &overrides),
+            coalesce_runs(restyle_ranges(runs, &overrides)),
             vec![
                 run(0, 1, RunStyle::Plain, false),
-                run(1, 1, RunStyle::Marker, true),
-                run(2, 2, RunStyle::Marker, true),
+                run(1, 3, RunStyle::Marker, true),
                 run(4, 2, RunStyle::Bold, false),
                 run(6, 1, RunStyle::Plain, false),
                 run(7, 1, RunStyle::Bullet, false),

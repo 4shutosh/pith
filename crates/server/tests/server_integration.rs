@@ -295,3 +295,162 @@ async fn custom_auth_function_denies_forbidden_graph_on_every_route() -> Result<
 
     Ok(())
 }
+
+#[tokio::test]
+async fn file_backed_db_persists_across_reopen_and_isolates_graphs() -> Result<()> {
+    let dir = std::env::temp_dir().join(format!(
+        "pith-server-persist-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir)?;
+    let db_path = dir.join("server.db");
+
+    let outcome: Result<()> = async {
+        {
+            let db = ServerDb::open(&db_path)?;
+            let router = build_router(AppState::new(
+                db,
+                single_token_auth("tok".to_string()),
+                ServerConfig::default(),
+            ));
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+            let addr = listener.local_addr()?;
+            let handle = tokio::spawn(async move {
+                let _ = axum::serve(listener, router).await;
+            });
+
+            tokio::task::spawn_blocking(move || -> Result<()> {
+                let g1 = format!("http://{addr}/v1/graphs/graph-one");
+                let g2 = format!("http://{addr}/v1/graphs/graph-two");
+
+                let r1: PostEntriesResponse = ureq::post(&format!("{g1}/entries"))
+                    .set("Authorization", "Bearer tok")
+                    .send_json(serde_json::to_value(PostEntriesRequest {
+                        after: 0,
+                        entries: vec![WireEntry {
+                            id: "g1-e1".to_string(),
+                            body: BASE64.encode(b"payload-g1"),
+                        }],
+                    })?)?
+                    .into_json()?;
+                assert_eq!(r1.head, 1);
+
+                let r2: PostEntriesResponse = ureq::post(&format!("{g2}/entries"))
+                    .set("Authorization", "Bearer tok")
+                    .send_json(serde_json::to_value(PostEntriesRequest {
+                        after: 0,
+                        entries: vec![WireEntry {
+                            id: "g2-e1".to_string(),
+                            body: BASE64.encode(b"payload-g2"),
+                        }],
+                    })?)?
+                    .into_json()?;
+                assert_eq!(r2.head, 1);
+
+                ureq::put(&format!("{g1}/snapshot?seq=1"))
+                    .set("Authorization", "Bearer tok")
+                    .set("Content-Type", "application/octet-stream")
+                    .send_bytes(b"snap-g1")?;
+                ureq::put(&format!("{g2}/snapshot?seq=1"))
+                    .set("Authorization", "Bearer tok")
+                    .set("Content-Type", "application/octet-stream")
+                    .send_bytes(b"snap-g2")?;
+
+                ureq::put(&format!("{g1}/checkpoints/1"))
+                    .set("Authorization", "Bearer tok")
+                    .send_json(serde_json::to_value(PutCheckpointRequest {
+                        device: "dev-1".to_string(),
+                        mac: "11".repeat(32),
+                    })?)?;
+                ureq::put(&format!("{g2}/checkpoints/1"))
+                    .set("Authorization", "Bearer tok")
+                    .send_json(serde_json::to_value(PutCheckpointRequest {
+                        device: "dev-2".to_string(),
+                        mac: "22".repeat(32),
+                    })?)?;
+                Ok(())
+            })
+            .await??;
+
+            handle.abort();
+        }
+
+        let db_reopened = ServerDb::open(&db_path)?;
+        let router = build_router(AppState::new(
+            db_reopened,
+            single_token_auth("tok".to_string()),
+            ServerConfig::default(),
+        ));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let addr = listener.local_addr()?;
+        let handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+
+        tokio::task::spawn_blocking(move || -> Result<()> {
+            let g1 = format!("http://{addr}/v1/graphs/graph-one");
+            let g2 = format!("http://{addr}/v1/graphs/graph-two");
+
+            let pulled1: GetEntriesResponse = ureq::get(&format!("{g1}/entries?after=0"))
+                .set("Authorization", "Bearer tok")
+                .call()?
+                .into_json()?;
+            assert_eq!(pulled1.head, 1);
+            assert_eq!(pulled1.entries.len(), 1);
+            assert_eq!(pulled1.entries[0].id, "g1-e1");
+
+            let pulled2: GetEntriesResponse = ureq::get(&format!("{g2}/entries?after=0"))
+                .set("Authorization", "Bearer tok")
+                .call()?
+                .into_json()?;
+            assert_eq!(pulled2.head, 1);
+            assert_eq!(pulled2.entries.len(), 1);
+            assert_eq!(pulled2.entries[0].id, "g2-e1");
+
+            let mut snap1 = Vec::new();
+            std::io::Read::read_to_end(
+                &mut ureq::get(&format!("{g1}/snapshot"))
+                    .set("Authorization", "Bearer tok")
+                    .call()?
+                    .into_reader(),
+                &mut snap1,
+            )?;
+            assert_eq!(snap1, b"snap-g1");
+
+            let mut snap2 = Vec::new();
+            std::io::Read::read_to_end(
+                &mut ureq::get(&format!("{g2}/snapshot"))
+                    .set("Authorization", "Bearer tok")
+                    .call()?
+                    .into_reader(),
+                &mut snap2,
+            )?;
+            assert_eq!(snap2, b"snap-g2");
+
+            let cp1: GetCheckpointsResponse = ureq::get(&format!("{g1}/checkpoints?seq=1"))
+                .set("Authorization", "Bearer tok")
+                .call()?
+                .into_json()?;
+            assert_eq!(cp1.checkpoints.len(), 1);
+            assert_eq!(cp1.checkpoints[0].device, "dev-1");
+
+            let cp2: GetCheckpointsResponse = ureq::get(&format!("{g2}/checkpoints?seq=1"))
+                .set("Authorization", "Bearer tok")
+                .call()?
+                .into_json()?;
+            assert_eq!(cp2.checkpoints.len(), 1);
+            assert_eq!(cp2.checkpoints[0].device, "dev-2");
+            Ok(())
+        })
+        .await??;
+
+        handle.abort();
+        Ok(())
+    }
+    .await;
+
+    let _ = std::fs::remove_dir_all(&dir);
+    outcome
+}

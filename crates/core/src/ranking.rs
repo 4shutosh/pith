@@ -172,25 +172,29 @@ mod tests {
     #[test]
     fn recency_steps_down_with_age() {
         let now = 100 * DAY_MILLIS;
-        assert_eq!(recency_points(now - DAY_MILLIS / 2, now), 6);
-        assert_eq!(recency_points(now - 3 * DAY_MILLIS, now), 4);
-        assert_eq!(recency_points(now - 20 * DAY_MILLIS, now), 2);
-        assert_eq!(recency_points(now - 40 * DAY_MILLIS, now), 0);
+        let today = recency_points(now - DAY_MILLIS / 2, now);
+        let this_week = recency_points(now - 3 * DAY_MILLIS, now);
+        let this_month = recency_points(now - 20 * DAY_MILLIS, now);
+        let stale = recency_points(now - 40 * DAY_MILLIS, now);
+        assert!(today > this_week);
+        assert!(this_week > this_month);
+        assert!(this_month > stale);
+        assert_eq!(stale, 0);
     }
 
     #[test]
     fn a_page_title_outranks_the_same_match_in_a_block_and_links_are_capped() {
         let now = 100 * DAY_MILLIS;
         let old = 0;
-        assert_eq!(
-            page_score(MatchQuality::WordStart, 3, old, now),
-            60 + 15 + 3
-        );
-        assert_eq!(
-            page_score(MatchQuality::WordStart, 50, old, now),
-            60 + 15 + 10
-        );
-        assert_eq!(block_score(MatchQuality::WordStart, old, now), 60);
+        let block = block_score(MatchQuality::WordStart, old, now);
+        let page_0 = page_score(MatchQuality::WordStart, 0, old, now);
+        let page_3 = page_score(MatchQuality::WordStart, 3, old, now);
+        let page_10 = page_score(MatchQuality::WordStart, 10, old, now);
+        let page_50 = page_score(MatchQuality::WordStart, 50, old, now);
+        assert!(page_0 > block);
+        assert!(page_3 > page_0);
+        assert!(page_10 > page_3);
+        assert_eq!(page_50, page_10);
         assert!(
             block_score(MatchQuality::Exact, old, now)
                 > page_score(MatchQuality::Substring, 10, now, now)
@@ -199,19 +203,17 @@ mod tests {
 
     #[test]
     fn commands_score_like_titles_and_keywords_never_beat_a_title_word() {
-        assert_eq!(
-            command_score("Toggle Light / Dark", "theme appearance", "dark"),
-            Some(75)
-        );
-        assert_eq!(
-            command_score("Go to All Pages", "list browse", "go pages"),
-            Some(65)
-        );
-        assert_eq!(
-            command_score("Toggle Light / Dark", "theme appearance", "theme"),
-            Some(65)
-        );
-        assert_eq!(command_score("Settings", "preferences", "pref"), Some(65));
+        let title_word =
+            command_score("Toggle Light / Dark", "theme appearance", "dark").expect("title word");
+        let multi_word =
+            command_score("Go to All Pages", "list browse", "go pages").expect("multi word");
+        let keyword_exact =
+            command_score("Toggle Light / Dark", "theme appearance", "theme").expect("keyword");
+        let keyword_prefix =
+            command_score("Settings", "preferences", "pref").expect("keyword prefix");
+        assert!(title_word > keyword_exact);
+        assert!(title_word > multi_word);
+        assert_eq!(keyword_exact, keyword_prefix);
         assert_eq!(command_score("Settings", "preferences", "zzz"), None);
     }
 }

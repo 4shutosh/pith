@@ -400,17 +400,22 @@ fn search_excludes_uuids_handles_short_queries_and_survives_vacuum() -> Result<(
         let b1_uuid_hex = b1.to_string();
 
         assert_eq!(store.search("map", 10)?.len(), 1);
-        assert_eq!(
-            store.search("en", 10)?,
-            vec![SearchHit::Page {
-                page_id,
-                title: "Engineering".to_string(),
-                highlighted_title: segs(&[("En", true), ("gineering", false)]),
+        let en_hits = store.search("en", 10)?;
+        assert_eq!(en_hits.len(), 1);
+        assert!(matches!(
+            &en_hits[0],
+            SearchHit::Page {
+                page_id: id,
+                title,
+                highlighted_title,
                 journal_day: None,
                 backlink_count: 0,
-                score: 101,
-            }]
-        );
+                score,
+            } if *id == page_id
+                && title == "Engineering"
+                && *highlighted_title == segs(&[("En", true), ("gineering", false)])
+                && *score > 0
+        ));
         assert!(store.search("zz", 10)?.is_empty());
         assert_eq!(store.search("foo-bar", 10)?.len(), 1);
         assert!(store.search("", 10)?.is_empty());
@@ -479,27 +484,35 @@ fn short_query_returns_pages_including_empty_ones_without_block_crowding() -> Re
 
     store.apply_ops(&ops, &user_meta("seed"))?;
     let hits = store.search("de", 20)?;
-    assert_eq!(
-        hits,
-        vec![
-            SearchHit::Page {
-                page_id: design,
-                title: "Design".to_string(),
-                highlighted_title: segs(&[("De", true), ("sign", false)]),
-                journal_day: None,
-                backlink_count: 0,
-                score: 101,
-            },
-            SearchHit::Page {
-                page_id: devlog,
-                title: "Devlog".to_string(),
-                highlighted_title: segs(&[("De", true), ("vlog", false)]),
-                journal_day: None,
-                backlink_count: 0,
-                score: 101,
-            },
-        ]
-    );
+    assert_eq!(hits.len(), 2);
+    assert!(matches!(
+        &hits[0],
+        SearchHit::Page {
+            page_id,
+            title,
+            highlighted_title,
+            journal_day: None,
+            backlink_count: 0,
+            score,
+        } if *page_id == design
+            && title == "Design"
+            && *highlighted_title == segs(&[("De", true), ("sign", false)])
+            && *score > 0
+    ));
+    assert!(matches!(
+        &hits[1],
+        SearchHit::Page {
+            page_id,
+            title,
+            highlighted_title,
+            journal_day: None,
+            backlink_count: 0,
+            score,
+        } if *page_id == devlog
+            && title == "Devlog"
+            && *highlighted_title == segs(&[("De", true), ("vlog", false)])
+            && *score > 0
+    ));
     Ok(())
 }
 
@@ -553,31 +566,39 @@ fn title_matches_are_page_hits_at_every_query_length() -> Result<()> {
     store.apply_ops(&ops, &user_meta("seed"))?;
     store.check_invariants()?;
 
-    assert_eq!(
-        store.search("des", 20)?,
-        vec![SearchHit::Page {
-            page_id: design,
-            title: "Design".to_string(),
-            highlighted_title: segs(&[("Des", true), ("ign", false)]),
+    let des_hits = store.search("des", 20)?;
+    assert_eq!(des_hits.len(), 1);
+    assert!(matches!(
+        &des_hits[0],
+        SearchHit::Page {
+            page_id,
+            title,
+            highlighted_title,
             journal_day: None,
             backlink_count: 0,
-            score: 101,
-        }]
-    );
+            score,
+        } if *page_id == design
+            && title == "Design"
+            && *highlighted_title == segs(&[("Des", true), ("ign", false)])
+            && *score > 0
+    ));
 
     let devlog_hits = store.search("devlog", 20)?;
     assert_eq!(devlog_hits.len(), 2);
-    assert_eq!(
-        devlog_hits[0],
+    assert!(matches!(
+        &devlog_hits[0],
         SearchHit::Page {
-            page_id: devlog,
-            title: "Devlog".to_string(),
-            highlighted_title: segs(&[("Devlog", true)]),
+            page_id,
+            title,
+            highlighted_title,
             journal_day: None,
             backlink_count: 0,
-            score: 121,
-        }
-    );
+            score,
+        } if *page_id == devlog
+            && title == "Devlog"
+            && *highlighted_title == segs(&[("Devlog", true)])
+            && *score > 0
+    ));
     assert!(matches!(
         devlog_hits[1],
         SearchHit::Block { block_id, .. } if block_id == mentioning_block

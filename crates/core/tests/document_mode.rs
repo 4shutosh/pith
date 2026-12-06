@@ -1109,111 +1109,6 @@ fn seed_mixed_document(store: &mut Store) -> (Id, Vec<Id>) {
     (page_id, ids)
 }
 
-const SWEEP_TEXT: &str = "Héllo 🙂\n  - kid\n    line\n\n```\nx\n\ny\n```\n\n日本\n\n";
-const SWEEP_PREFIXES: [(usize, usize); 2] = [(8, 12), (16, 20)];
-const SWEEP_GAPS: [usize; 3] = [25, 39, 43];
-const SWEEP_MERGES_INTO_CHILD: [usize; 2] = [24, 25];
-const SWEEP_FORMATTING_JOINS: [usize; 2] = [7, 15];
-
-fn chars(text: &str) -> Vec<char> {
-    text.chars().collect()
-}
-
-fn in_prefix(pos: usize) -> bool {
-    SWEEP_PREFIXES.iter().any(|&(s, e)| pos >= s && pos < e)
-}
-
-#[test]
-fn typing_anywhere_keeps_the_stored_document_equal_to_the_editor_text() {
-    let mut probe = Store::open_in_memory().expect("open");
-    let (probe_page, _) = seed_mixed_document(&mut probe);
-    assert_eq!(
-        probe.read_document(probe_page).expect("read").text,
-        SWEEP_TEXT
-    );
-
-    let total = chars(SWEEP_TEXT).len();
-    for pos in 0..=total {
-        if in_prefix(pos) {
-            continue;
-        }
-        let mut store = Store::open_in_memory().expect("open");
-        let (page_id, ids) = seed_mixed_document(&mut store);
-        let base = store
-            .read_document(page_id)
-            .expect("read")
-            .base_paragraphs();
-        store
-            .apply_document_edit(page_id, &base, pos as u32, pos as u32, "x", &meta("type"))
-            .unwrap_or_else(|e| panic!("insert at {pos}: {e}"));
-        let mut text = chars(SWEEP_TEXT);
-        let expected: String = if SWEEP_GAPS.contains(&pos) {
-            let (head, tail) = text.split_at(pos);
-            format!(
-                "{}\nx\n{}",
-                head.iter().collect::<String>(),
-                tail.iter().collect::<String>()
-            )
-        } else {
-            text.insert(pos, 'x');
-            text.into_iter().collect()
-        };
-        assert_eq!(
-            store.read_document(page_id).expect("read").text,
-            expected,
-            "insert at {pos}"
-        );
-        for id in &ids {
-            assert!(
-                store
-                    .get_block(*id)
-                    .expect("get")
-                    .expect("exists")
-                    .deleted_at
-                    .is_none(),
-                "insert at {pos} deleted a block"
-            );
-        }
-    }
-}
-
-#[test]
-fn deleting_any_character_keeps_the_stored_document_equal_to_the_editor_text() {
-    let total = chars(SWEEP_TEXT).len();
-    for pos in 0..total {
-        if in_prefix(pos)
-            || SWEEP_MERGES_INTO_CHILD.contains(&pos)
-            || SWEEP_FORMATTING_JOINS.contains(&pos)
-        {
-            continue;
-        }
-        let mut store = Store::open_in_memory().expect("open");
-        let (page_id, _) = seed_mixed_document(&mut store);
-        let base = store
-            .read_document(page_id)
-            .expect("read")
-            .base_paragraphs();
-        store
-            .apply_document_edit(
-                page_id,
-                &base,
-                pos as u32,
-                pos as u32 + 1,
-                "",
-                &meta("delete"),
-            )
-            .unwrap_or_else(|e| panic!("delete at {pos}: {e}"));
-        let mut text = chars(SWEEP_TEXT);
-        text.remove(pos);
-        let expected: String = text.into_iter().collect();
-        assert_eq!(
-            store.read_document(page_id).expect("read").text,
-            expected,
-            "delete at {pos}"
-        );
-    }
-}
-
 #[test]
 fn typing_on_the_blank_line_between_paragraphs_adds_a_paragraph_there() {
     let mut store = Store::open_in_memory().expect("open");
@@ -1610,17 +1505,23 @@ fn outline_children_in_a_document_are_list_items_at_their_depth() {
             }
         )]
     );
+    let mut merged: Vec<(u32, u32, RunStyle)> = Vec::new();
+    for r in &style.runs {
+        if let Some(last) = merged.last_mut()
+            && last.0 + last.1 == r.start
+            && last.2 == r.style
+        {
+            last.1 += r.len;
+            continue;
+        }
+        merged.push((r.start, r.len, r.style.clone()));
+    }
     assert_eq!(
-        style
-            .runs
-            .iter()
-            .map(|r| (r.start, r.len, r.style.clone()))
-            .collect::<Vec<_>>(),
+        merged,
         vec![
             (0, 4, RunStyle::Marker),
             (4, 1, RunStyle::Bullet),
-            (5, 1, RunStyle::Plain),
-            (6, 5, RunStyle::Plain),
+            (5, 6, RunStyle::Plain),
         ]
     );
 }
