@@ -1145,6 +1145,10 @@ public final class OutlinerController: ObservableObject {
             .map(\.1)
     }
 
+    public var hasPageActions: Bool {
+        listScreen == nil && !isJournalStream && (currentPage != nil || isNewUnsavedPage)
+    }
+
     public func isAvailable(_ action: AppAction) -> Bool {
         let onPage = listScreen == nil && zoomedBlockId == nil
         let editablePage = onPage && !isJournalStream && (currentPage.map { $0.journalDay == nil } ?? false)
@@ -1158,6 +1162,9 @@ public final class OutlinerController: ObservableObject {
         case .toggleFavorite: return onPage && currentPage != nil
         case .renamePage: return editablePage || isNewUnsavedPage
         case .deletePage: return editablePage
+        case .toggleLinkedReferences: return listScreen == nil && !isJournalStream && selectedPageId != nil
+        case .toggleUnlinkedReferences: return editablePage
+        case .copyPageLink: return onPage && !isJournalStream && currentPage != nil
         case .previousDay, .nextDay: return isShowingJournal
         case .goBack: return canGoBack || zoomedBlockId != nil
         case .goForward: return canGoForward
@@ -1229,7 +1236,8 @@ public final class OutlinerController: ObservableObject {
         case .cycleSelectedTasks: cycleSelectedTasks()
         case .expandSelection: expandSelection()
         case .openPalette, .searchShortcuts, .toggleSidebar, .toggleTheme, .cycleTask, .bold, .italic, .strikethrough,
-             .highlight, .moveBlockUp, .moveBlockDown, .toggleBlockCollapse, .copyBlockMarkdown,
+             .highlight, .moveBlockUp, .moveBlockDown, .toggleBlockCollapse, .copyBlockMarkdown, .copyPageLink,
+             .toggleLinkedReferences, .toggleUnlinkedReferences,
              .importLogseqGraph, .importMarkdown, .exportMarkdown, .newTree, .openTree,
              .newTab, .previousTab, .nextTab, .splitRight, .splitDown, .closePane, .maximizePane,
              .focusPaneLeft, .focusPaneRight, .focusPaneUp, .focusPaneDown:

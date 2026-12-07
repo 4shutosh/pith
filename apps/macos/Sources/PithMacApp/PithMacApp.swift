@@ -23,6 +23,7 @@ struct ContentView: View {
     @StateObject private var keyRouter: KeyRouter
     private let monitorSystemEvents: Bool
     @State private var focusBeforePalette: String?
+    @State private var showPageActions = false
     private let timer = Timer.publish(every: 1.0, on: .main, in: .default).autoconnect()
 
     init(
@@ -66,6 +67,11 @@ struct ContentView: View {
             WorkspaceTabStrip(
                 workspace: workspace,
                 shortcuts: shortcuts,
+                showsPageActions: controller.hasPageActions,
+                isPageActionsOpen: showPageActions,
+                onTogglePageActions: {
+                    withAnimation(Motion.pop) { showPageActions.toggle() }
+                },
                 onNewTab: { performer.perform(.newTab) },
                 onSplit: { performer.chooseSplit($0) }
             )
@@ -144,7 +150,7 @@ struct ContentView: View {
             let compact = !EditorLayout.sidebarDocks(windowWidth: proxy.size.width)
             let docked = showSidebar && !compact
             let sidebarShown = compact ? (isPeeking || sidebarPeek) : showSidebar
-            let hasOverlay = showSearch || controller.tagPickerBlockId != nil || controller.statusMenu != nil
+            let hasOverlay = showSearch || controller.tagPickerBlockId != nil || controller.statusMenu != nil || showPageActions
 
             ZStack(alignment: .top) {
             ZStack(alignment: .topLeading) {
@@ -258,6 +264,35 @@ struct ContentView: View {
             }
             topBar(compact: compact, docked: docked, sidebarShown: sidebarShown)
                 .accessibilityHidden(hasOverlay)
+
+            if showPageActions && controller.hasPageActions {
+                ZStack(alignment: .topTrailing) {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            withAnimation(Motion.fast) { showPageActions = false }
+                        }
+                        .accessibilityHidden(true)
+                    PageActionsMenu(
+                        controller: controller,
+                        unlinked: controller.unlinked,
+                        shortcuts: shortcuts,
+                        settings: settings,
+                        isSplit: workspace.layout.activeTab.layout.paneIds.count > 1,
+                        pageTitle: Workspace.title(for: controller),
+                        onPerform: { action in performer.perform(action) },
+                        onDismiss: {
+                            withAnimation(Motion.fast) { showPageActions = false }
+                        }
+                    )
+                    .padding(.top, topBarHeight + 4)
+                    .padding(.trailing, PaneMetrics.stripInset + PaneMetrics.chromeButton + PaneMetrics.tabSpacing)
+                    .transition(.scale(scale: 0.97, anchor: .topTrailing).combined(with: .opacity))
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                .accessibilityAddTraits(.isModal)
+                .zIndex(12)
+            }
             }
             .overlay(alignment: .bottomTrailing) {
                 TransferBanner(transfer: controller.transfer) {
@@ -268,6 +303,7 @@ struct ContentView: View {
             .animation(Motion.pop, value: showSearch)
             .animation(Motion.pop, value: controller.tagPickerBlockId)
             .animation(Motion.pop, value: controller.statusMenu)
+            .animation(Motion.pop, value: showPageActions)
             .coordinateSpace(name: RootSpace.name)
             .onAppear { sidebarCompact = compact }
             .onChange(of: compact) { now in
@@ -297,7 +333,17 @@ struct ContentView: View {
         .onChange(of: showSearch) { open in
             if open {
                 focusBeforePalette = controller.focusedBlockId
+                showPageActions = false
             }
+        }
+        .onChange(of: workspace.layout.focusedPane) { _ in
+            showPageActions = false
+        }
+        .onChange(of: controller.selectedPageId) { _ in
+            showPageActions = false
+        }
+        .onChange(of: controller.hasPageActions) { available in
+            if !available { showPageActions = false }
         }
         .onReceive(timer) { _ in
             if keyRouter.targetWindow?.occlusionState.contains(.visible) ?? true {
@@ -359,6 +405,7 @@ struct ContentView: View {
     private var performer: ActionPerformer {
         ActionPerformer(
             controller: controller,
+            settings: settings,
             bootstrap: bootstrap,
             workspace: workspace,
             showSidebar: $showSidebar,

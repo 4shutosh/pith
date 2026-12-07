@@ -148,7 +148,7 @@ struct TaskStatusMenu: View {
             }
             .padding(.horizontal, 8)
             .frame(height: 30)
-            .background(RoundedRectangle(cornerRadius: 6).fill(index == highlighted ? Theme.hover : Color.clear))
+            .background(RoundedRectangle(cornerRadius: 6).fill(index == highlighted ? Theme.rowSelected : Color.clear))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

@@ -561,6 +561,199 @@ struct MoreIcon: View {
     }
 }
 
+private func chainLoopsPath() -> Path {
+    var path = Path()
+    path.move(to: CGPoint(x: 4.8, y: 6.4))
+    path.addLine(to: CGPoint(x: 3.3, y: 7.9))
+    path.addCurve(
+        to: CGPoint(x: 6.1, y: 10.7),
+        control1: CGPoint(x: 2.1, y: 9.1),
+        control2: CGPoint(x: 4.9, y: 11.9)
+    )
+    path.addLine(to: CGPoint(x: 7.6, y: 9.2))
+    path.move(to: CGPoint(x: 9.2, y: 7.6))
+    path.addLine(to: CGPoint(x: 10.7, y: 6.1))
+    path.addCurve(
+        to: CGPoint(x: 7.9, y: 3.3),
+        control1: CGPoint(x: 11.9, y: 4.9),
+        control2: CGPoint(x: 9.1, y: 2.1)
+    )
+    path.addLine(to: CGPoint(x: 6.4, y: 4.8))
+    return path
+}
+
+struct LinkIcon: View {
+    var body: some View {
+        Canvas { context, _ in
+            let style = StrokeStyle(lineWidth: 1.25, lineCap: .round, lineJoin: .round)
+            var path = chainLoopsPath()
+            path.move(to: CGPoint(x: 5.5, y: 8.5))
+            path.addLine(to: CGPoint(x: 8.5, y: 5.5))
+            context.stroke(path, with: .foreground, style: style)
+        }
+        .frame(width: 14, height: 14)
+    }
+}
+
+struct UnlinkedIcon: View {
+    var body: some View {
+        Canvas { context, _ in
+            let style = StrokeStyle(lineWidth: 1.25, lineCap: .round, lineJoin: .round)
+            var path = chainLoopsPath()
+            path.move(to: CGPoint(x: 2.5, y: 2.5))
+            path.addLine(to: CGPoint(x: 11.5, y: 11.5))
+            context.stroke(path, with: .foreground, style: style)
+        }
+        .frame(width: 14, height: 14)
+    }
+}
+
+struct FoldAllIcon: View {
+    var body: some View {
+        Canvas { context, size in
+            let style = StrokeStyle(lineWidth: 1.25, lineCap: .round, lineJoin: .round)
+            var path = Path()
+            path.move(to: CGPoint(x: 4.25, y: 5.5))
+            path.addLine(to: CGPoint(x: 7.0, y: 2.75))
+            path.addLine(to: CGPoint(x: 9.75, y: 5.5))
+            path.move(to: CGPoint(x: 4.25, y: 8.5))
+            path.addLine(to: CGPoint(x: 7.0, y: 11.25))
+            path.addLine(to: CGPoint(x: 9.75, y: 8.5))
+            context.stroke(path, with: .foreground, style: style)
+        }
+        .frame(width: 14, height: 14)
+    }
+}
+
+struct RenameIcon: View {
+    var body: some View {
+        Canvas { context, size in
+            let style = StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round)
+            var path = Path()
+            path.move(to: CGPoint(x: 9.6, y: 2.4))
+            path.addLine(to: CGPoint(x: 11.6, y: 4.4))
+            path.addLine(to: CGPoint(x: 5.0, y: 11.0))
+            path.addLine(to: CGPoint(x: 2.4, y: 11.6))
+            path.addLine(to: CGPoint(x: 3.0, y: 9.0))
+            path.closeSubpath()
+            context.stroke(path, with: .foreground, style: style)
+        }
+        .frame(width: 14, height: 14)
+    }
+}
+
+struct CopyIcon: View {
+    var body: some View {
+        Canvas { context, size in
+            let style = StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round)
+            let front = RoundedRectangle(cornerRadius: 1.5).path(in: CGRect(x: 4.5, y: 4.5, width: 7.0, height: 7.0))
+            context.stroke(front, with: .foreground, style: style)
+            var back = Path()
+            back.move(to: CGPoint(x: 2.5, y: 9.0))
+            back.addLine(to: CGPoint(x: 2.5, y: 3.5))
+            back.addCurve(
+                to: CGPoint(x: 3.5, y: 2.5),
+                control1: CGPoint(x: 2.5, y: 2.9),
+                control2: CGPoint(x: 2.9, y: 2.5)
+            )
+            back.addLine(to: CGPoint(x: 9.0, y: 2.5))
+            context.stroke(back, with: .foreground, style: style)
+        }
+        .frame(width: 14, height: 14)
+    }
+}
+
+struct ExportIcon: View {
+    var body: some View {
+        Canvas { context, size in
+            let style = StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round)
+            var arrow = Path()
+            arrow.move(to: CGPoint(x: 7.0, y: 2.25))
+            arrow.addLine(to: CGPoint(x: 7.0, y: 8.75))
+            arrow.move(to: CGPoint(x: 4.5, y: 4.75))
+            arrow.addLine(to: CGPoint(x: 7.0, y: 2.25))
+            arrow.addLine(to: CGPoint(x: 9.5, y: 4.75))
+            context.stroke(arrow, with: .foreground, style: style)
+
+            var tray = Path()
+            tray.move(to: CGPoint(x: 2.5, y: 9.25))
+            tray.addLine(to: CGPoint(x: 2.5, y: 11.0))
+            tray.addCurve(
+                to: CGPoint(x: 3.5, y: 12.0),
+                control1: CGPoint(x: 2.5, y: 11.6),
+                control2: CGPoint(x: 2.9, y: 12.0)
+            )
+            tray.addLine(to: CGPoint(x: 10.5, y: 12.0))
+            tray.addCurve(
+                to: CGPoint(x: 11.5, y: 11.0),
+                control1: CGPoint(x: 11.1, y: 12.0),
+                control2: CGPoint(x: 11.5, y: 11.6)
+            )
+            tray.addLine(to: CGPoint(x: 11.5, y: 9.25))
+            context.stroke(tray, with: .foreground, style: style)
+        }
+        .frame(width: 14, height: 14)
+    }
+}
+
+struct TrashIcon: View {
+    var body: some View {
+        Canvas { context, size in
+            let style = StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round)
+            var path = Path()
+            path.move(to: CGPoint(x: 2.5, y: 4.0))
+            path.addLine(to: CGPoint(x: 11.5, y: 4.0))
+            path.move(to: CGPoint(x: 5.25, y: 4.0))
+            path.addLine(to: CGPoint(x: 5.25, y: 2.75))
+            path.addCurve(
+                to: CGPoint(x: 6.0, y: 2.0),
+                control1: CGPoint(x: 5.25, y: 2.3),
+                control2: CGPoint(x: 5.55, y: 2.0)
+            )
+            path.addLine(to: CGPoint(x: 8.0, y: 2.0))
+            path.addCurve(
+                to: CGPoint(x: 8.75, y: 2.75),
+                control1: CGPoint(x: 8.45, y: 2.0),
+                control2: CGPoint(x: 8.75, y: 2.3)
+            )
+            path.addLine(to: CGPoint(x: 8.75, y: 4.0))
+            path.move(to: CGPoint(x: 3.75, y: 4.0))
+            path.addLine(to: CGPoint(x: 4.4, y: 11.2))
+            path.addCurve(
+                to: CGPoint(x: 5.3, y: 12.0),
+                control1: CGPoint(x: 4.45, y: 11.65),
+                control2: CGPoint(x: 4.85, y: 12.0)
+            )
+            path.addLine(to: CGPoint(x: 8.7, y: 12.0))
+            path.addCurve(
+                to: CGPoint(x: 9.6, y: 11.2),
+                control1: CGPoint(x: 9.15, y: 12.0),
+                control2: CGPoint(x: 9.55, y: 11.65)
+            )
+            path.addLine(to: CGPoint(x: 10.25, y: 4.0))
+            context.stroke(path, with: .foreground, style: style)
+        }
+        .frame(width: 14, height: 14)
+    }
+}
+
+struct OutlineBulletsIcon: View {
+    var body: some View {
+        Canvas { context, size in
+            let style = StrokeStyle(lineWidth: 1.25, lineCap: .round)
+            for y in [3.5, 7.0, 10.5] {
+                let dot = CGRect(x: 2.0, y: y - 0.9, width: 1.8, height: 1.8)
+                context.fill(Path(ellipseIn: dot), with: .foreground)
+                var line = Path()
+                line.move(to: CGPoint(x: 5.5, y: y))
+                line.addLine(to: CGPoint(x: 12.0, y: y))
+                context.stroke(line, with: .foreground, style: style)
+            }
+        }
+        .frame(width: 14, height: 14)
+    }
+}
+
 struct TreeIcon: View {
     var body: some View {
         Canvas { context, size in

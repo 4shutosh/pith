@@ -121,6 +121,7 @@ enum TransferFilePanels {
 @MainActor
 struct ActionPerformer {
     let controller: OutlinerController
+    var settings: AppSettings = .shared
     var bootstrap: AppBootstrap? = nil
     var workspace: Workspace? = nil
     let showSidebar: Binding<Bool>
@@ -190,6 +191,16 @@ struct ActionPerformer {
             TransferFilePanels.pickExportDirectory { path in
                 controller.startMarkdownExport(outDir: path)
             }
+        case .copyPageLink:
+            guard controller.isAvailable(.copyPageLink), let page = controller.currentPage else { return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString("[[\(page.title)]]", forType: .string)
+        case .toggleLinkedReferences:
+            guard controller.isAvailable(.toggleLinkedReferences) else { return }
+            settings.showLinkedReferences.toggle()
+        case .toggleUnlinkedReferences:
+            guard controller.isAvailable(.toggleUnlinkedReferences) else { return }
+            settings.showUnlinkedReferences.toggle()
         case .newTree:
             TreeFilePanels.pickNewTree { name, path in
                 bootstrap?.createTree(name: name, path: path)

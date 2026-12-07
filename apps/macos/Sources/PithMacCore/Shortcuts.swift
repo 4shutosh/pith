@@ -222,6 +222,9 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
     case toggleFavorite
     case renamePage
     case deletePage
+    case toggleLinkedReferences
+    case toggleUnlinkedReferences
+    case copyPageLink
     case toggleTrackedTag
     case setDefaultTag
     case addTagToSidebar
@@ -318,6 +321,9 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .toggleFavorite: return "Toggle Favorite"
         case .renamePage: return "Rename Page"
         case .deletePage: return "Delete Page…"
+        case .toggleLinkedReferences: return "Toggle Linked References"
+        case .toggleUnlinkedReferences: return "Toggle Unlinked References"
+        case .copyPageLink: return "Copy Page Link"
         case .importLogseqGraph: return "Import Logseq Graph…"
         case .importMarkdown: return "Import Markdown…"
         case .exportMarkdown: return "Export as Markdown…"
@@ -385,6 +391,9 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .toggleFavorite: return "star pin bookmark"
         case .renamePage: return "title edit"
         case .deletePage: return "remove trash"
+        case .toggleLinkedReferences: return "backlinks linked references show hide"
+        case .toggleUnlinkedReferences: return "mentions unlinked references show hide"
+        case .copyPageLink: return "copy link wikilink clipboard"
         case .importLogseqGraph: return "import logseq db sqlite graph migrate"
         case .importMarkdown: return "import markdown md obsidian folder files document"
         case .exportMarkdown: return "export markdown archive mirror files"
@@ -429,7 +438,7 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
              .goBack, .goForward, .previousDay, .nextDay:
             return .navigation
         case .newPage, .focusEditor, .findInPage, .expandAll, .collapseAll, .zoomIn, .zoomOut, .toggleFavorite,
-             .renamePage, .deletePage,
+             .renamePage, .deletePage, .toggleLinkedReferences, .toggleUnlinkedReferences, .copyPageLink,
              .toggleTrackedTag, .setDefaultTag, .addTagToSidebar, .editTaskTags, .markTaskWaiting, .cancelTask,
              .importLogseqGraph, .importMarkdown, .exportMarkdown, .convertToDocument, .convertToOutline, .insertTable:
             return .page
@@ -483,6 +492,9 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .toggleFavorite: return KeyCombo(.character("s"), [.command, .shift])
         case .renamePage: return KeyCombo(.character("r"), [.command, .shift])
         case .deletePage: return nil
+        case .toggleLinkedReferences: return nil
+        case .toggleUnlinkedReferences: return nil
+        case .copyPageLink: return nil
         case .importLogseqGraph: return nil
         case .importMarkdown: return nil
         case .exportMarkdown: return nil

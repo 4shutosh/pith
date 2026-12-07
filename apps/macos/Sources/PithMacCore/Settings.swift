@@ -121,12 +121,26 @@ public final class AppSettings: ObservableObject {
         }
     }
 
+    @Published public var showLinkedReferences: Bool {
+        didSet {
+            defaults.set(showLinkedReferences, forKey: showLinkedReferencesKey)
+        }
+    }
+
+    @Published public var showUnlinkedReferences: Bool {
+        didSet {
+            defaults.set(showUnlinkedReferences, forKey: showUnlinkedReferencesKey)
+        }
+    }
+
     private let defaults: UserDefaults
     private let taskMarkStyleKey = "pith.taskMarkStyle"
     private let accentKey = "pith.accent"
     private let surfaceKey = "pith.surface"
     private let dateFormatKey = "pith.dateFormat"
     private let linkBracketsKey = "pith.showLinkBrackets"
+    private let showLinkedReferencesKey = "pith.showLinkedReferences"
+    private let showUnlinkedReferencesKey = "pith.showUnlinkedReferences"
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -134,11 +148,15 @@ public final class AppSettings: ObservableObject {
         let storedSurface = defaults.string(forKey: surfaceKey).flatMap(SurfaceStyle.init(rawValue:)) ?? .warm
         let storedDate = defaults.string(forKey: dateFormatKey).flatMap(JournalDateFormat.init(rawValue:)) ?? .iso
         let storedBrackets = defaults.object(forKey: linkBracketsKey) as? Bool ?? true
+        let storedLinkedRefs = defaults.object(forKey: showLinkedReferencesKey) as? Bool ?? true
+        let storedUnlinkedRefs = defaults.object(forKey: showUnlinkedReferencesKey) as? Bool ?? true
         self.accent = storedAccent
         self.surface = storedSurface
         self.dateFormat = storedDate
         self.showLinkBrackets = storedBrackets
         self.taskMarkStyle = defaults.string(forKey: taskMarkStyleKey).flatMap(TaskMarkStyle.init(rawValue:)) ?? .arc
+        self.showLinkedReferences = storedLinkedRefs
+        self.showUnlinkedReferences = storedUnlinkedRefs
         Theme.currentAccent = storedAccent
         Theme.currentSurface = storedSurface
     }
@@ -153,6 +171,8 @@ public final class AppSettings: ObservableObject {
         dateFormat = .iso
         showLinkBrackets = true
         taskMarkStyle = .arc
+        showLinkedReferences = true
+        showUnlinkedReferences = true
     }
 }
 

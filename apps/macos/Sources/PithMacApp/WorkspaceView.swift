@@ -385,6 +385,9 @@ private struct WorkspaceNotice: View {
 struct WorkspaceTabStrip: View {
     @ObservedObject var workspace: Workspace
     @ObservedObject var shortcuts: ShortcutStore
+    var showsPageActions: Bool = false
+    var isPageActionsOpen: Bool = false
+    var onTogglePageActions: (() -> Void)? = nil
     let onNewTab: () -> Void
     let onSplit: (PaneDirection) -> Void
     @State private var tabFrames: [UUID: CGRect] = [:]
@@ -530,7 +533,9 @@ struct WorkspaceTabStrip: View {
     }
 
     var body: some View {
-        let chromeCount: CGFloat = workspace.layout.activeTab.isMaximized ? 3 : 2
+        let chromeCount: CGFloat = 2
+            + (workspace.layout.activeTab.isMaximized ? 1 : 0)
+            + (showsPageActions && onTogglePageActions != nil ? 1 : 0)
         let reserved = chromeCount * (PaneMetrics.chromeButton + PaneMetrics.tabSpacing) + PaneMetrics.stripInset
         let tabCount = workspace.layout.tabs.count
         GeometryReader { proxy in
@@ -581,6 +586,15 @@ struct WorkspaceTabStrip: View {
                 } icon: {
                     PaneExpandIcon(expanded: true)
                         .foregroundColor(Theme.accent)
+                }
+            }
+            if showsPageActions, let onTogglePageActions {
+                ChromeIconButton(
+                    label: "Page actions",
+                    isActive: isPageActionsOpen,
+                    action: onTogglePageActions
+                ) {
+                    MoreIcon()
                 }
             }
             ChromeIconButton(label: "\(hint("Split right", .splitRight)) · ⌥-click to split down") {
@@ -882,6 +896,7 @@ private struct TabCloseButton: View {
 
 private struct ChromeIconButton<Icon: View>: View {
     let label: String
+    var isActive: Bool = false
     let action: () -> Void
     @ViewBuilder let icon: () -> Icon
     @State private var isHovered = false
@@ -889,17 +904,18 @@ private struct ChromeIconButton<Icon: View>: View {
     var body: some View {
         Button(action: action) {
             icon()
-                .foregroundColor(isHovered ? Theme.textPrimary : Theme.textTertiary)
+                .foregroundColor(isActive ? Theme.textStrong : (isHovered ? Theme.textPrimary : Theme.textTertiary))
                 .frame(width: PaneMetrics.chromeButton, height: PaneMetrics.chromeButton)
                 .background(
                     RoundedRectangle(cornerRadius: 6)
-                        .fill(isHovered ? Theme.hover : Color.clear)
+                        .fill(isActive ? Theme.selected : (isHovered ? Theme.hover : Color.clear))
                 )
                 .contentShape(Rectangle())
         }
         .buttonStyle(PressButtonStyle())
         .cursor(.pointingHand)
         .animation(Motion.hover, value: isHovered)
+        .animation(Motion.hover, value: isActive)
         .help(label)
         .accessibilityLabel(label)
         .onHover { isHovered = $0 }
