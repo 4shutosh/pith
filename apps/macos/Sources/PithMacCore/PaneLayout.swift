@@ -41,10 +41,29 @@ public indirect enum PaneNode: Equatable {
 
 public enum TabStripLayout {
     public static let minimumTabWidth: CGFloat = 48
+    public static let standardTabWidth: CGFloat = 172
+    public static let closeSlotThreshold: CGFloat = 104
 
     public static func scrolls(tabCount: Int, width: CGFloat, spacing: CGFloat, reserved: CGFloat) -> Bool {
         let count = CGFloat(max(0, tabCount))
         return count * minimumTabWidth + max(0, count - 1) * spacing + reserved > width
+    }
+
+    public static func tabWidth(
+        tabCount: Int,
+        width: CGFloat,
+        spacing: CGFloat,
+        reserved: CGFloat,
+        lockedWidth: CGFloat? = nil
+    ) -> CGFloat {
+        guard tabCount > 0 else { return standardTabWidth }
+        let count = CGFloat(tabCount)
+        let available = max(0, width - reserved - max(0, count - 1) * spacing)
+        let natural = min(standardTabWidth, max(minimumTabWidth, floor(available / count)))
+        if let lockedWidth {
+            return min(natural, max(minimumTabWidth, lockedWidth))
+        }
+        return natural
     }
 }
 

@@ -2,6 +2,7 @@ import AppKit
 import PithCore
 @testable import PithMacApp
 @testable import PithMacCore
+import SwiftUI
 import XCTest
 
 @MainActor
@@ -415,5 +416,126 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertLessThan(perTab, 8)
         XCTAssertLessThan(edit, 16)
         XCTAssertLessThan(max(idleSwitch, staleSwitch), 16)
+    }
+
+    func testClosingAndMaximizingASpecificPaneTargetsThatPane() throws {
+        let scene = try makeScene()
+        let first = scene.workspace.layout.focusedPane
+        scene.workspace.perform(.splitRight)
+        let second = scene.workspace.layout.focusedPane
+        XCTAssertNotEqual(first, second)
+
+        scene.workspace.toggleMaximize(first)
+        XCTAssertTrue(scene.workspace.layout.activeTab.isMaximized)
+        XCTAssertEqual(scene.workspace.layout.focusedPane, first)
+
+        scene.workspace.toggleMaximize(first)
+        XCTAssertFalse(scene.workspace.layout.activeTab.isMaximized)
+
+        XCTAssertTrue(scene.workspace.closePane(second))
+        XCTAssertEqual(scene.workspace.layout.activeTab.layout.paneIds, [first])
+        XCTAssertFalse(scene.workspace.closePane(first))
+    }
+
+    func testTabHitTestBlocksWindowDragOverWindowChrome() throws {
+        let scene = try makeScene()
+        scene.workspace.open(.page(scene.pageId), .newTab)
+        let shortcuts = ShortcutStore()
+        var centerY: CGFloat = 19
+        var leadingX: CGFloat = 78
+        let root = WorkspaceTabStrip(
+            workspace: scene.workspace,
+            shortcuts: shortcuts,
+            onNewTab: {},
+            onSplit: { _ in }
+        )
+        .padding(.leading, 80)
+        .frame(height: 38)
+        .frame(maxWidth: .infinity)
+        .background(
+            WindowChromeArea(
+                trafficLightCenterY: .init(get: { centerY }, set: { centerY = $0 }),
+                controlsLeadingX: .init(get: { leadingX }, set: { leadingX = $0 })
+            )
+        )
+        .coordinateSpace(name: RootSpace.name)
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        let host = NSHostingView(rootView: VStack(spacing: 0) { root; Spacer() }.ignoresSafeArea().frame(width: 900, height: 600))
+        window.contentView = host
+        window.orderBack(nil)
+        host.layoutSubtreeIfNeeded()
+
+        let pointInContent = NSPoint(x: 100, y: host.isFlipped ? 14 : 600 - 14)
+        let pointInTheme = host.convert(pointInContent, to: host.superview)
+        let hitInTheme = host.superview?.hitTest(pointInTheme)
+        XCTAssertEqual(hitInTheme?.mouseDownCanMoveWindow, false)
+
+        scene.workspace.paneFrame = CGRect(x: 0, y: 38, width: 900, height: 562)
+        scene.workspace.paneArea = CGSize(width: 900, height: 562)
+        let downPoint = NSPoint(x: 100, y: 600 - 19)
+        let dragPoint = NSPoint(x: 750, y: 300)
+        let down = NSEvent.mouseEvent(
+            with: .leftMouseDown,
+            location: downPoint,
+            modifierFlags: [],
+            timestamp: 1,
+            windowNumber: window.windowNumber,
+            context: nil,
+            eventNumber: 1,
+            clickCount: 1,
+            pressure: 1
+        )!
+        let upAtDown = NSEvent.mouseEvent(
+            with: .leftMouseUp,
+            location: downPoint,
+            modifierFlags: [],
+            timestamp: 1.5,
+            windowNumber: window.windowNumber,
+            context: nil,
+            eventNumber: 1,
+            clickCount: 1,
+            pressure: 1
+        )!
+        window.sendEvent(down)
+        window.sendEvent(upAtDown)
+        XCTAssertEqual(scene.workspace.layout.activeIndex, 0)
+        scene.workspace.selectTab(at: 1)
+
+        let drag = NSEvent.mouseEvent(
+            with: .leftMouseDragged,
+            location: dragPoint,
+            modifierFlags: [],
+            timestamp: 2,
+            windowNumber: window.windowNumber,
+            context: nil,
+            eventNumber: 1,
+            clickCount: 1,
+            pressure: 1
+        )!
+        let up = NSEvent.mouseEvent(
+            with: .leftMouseUp,
+            location: dragPoint,
+            modifierFlags: [],
+            timestamp: 3,
+            windowNumber: window.windowNumber,
+            context: nil,
+            eventNumber: 1,
+            clickCount: 1,
+            pressure: 1
+        )!
+        window.sendEvent(down)
+        window.sendEvent(drag)
+        XCTAssertEqual(scene.workspace.dockPreview, .right)
+        window.sendEvent(up)
+        XCTAssertEqual(scene.workspace.layout.activeTab.layout.paneIds.count, 2)
+        XCTAssertEqual(scene.workspace.layout.tabs.count, 1)
     }
 }

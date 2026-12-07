@@ -601,6 +601,55 @@ struct SplitIcon: View {
     }
 }
 
+struct PaneExpandIcon: View {
+    let expanded: Bool
+
+    var body: some View {
+        Canvas { context, size in
+            let style = StrokeStyle(lineWidth: 1.25, lineCap: .round, lineJoin: .round)
+            let mid = size.width / 2
+            var path = Path()
+            if expanded {
+                let lo: CGFloat = 2.25
+                let hi = size.width - lo
+                let gap: CGFloat = 1.25
+                let arm: CGFloat = 3.25
+                let tr = CGPoint(x: mid + gap, y: mid - gap)
+                path.move(to: CGPoint(x: hi, y: lo))
+                path.addLine(to: tr)
+                path.move(to: CGPoint(x: tr.x, y: tr.y - arm))
+                path.addLine(to: tr)
+                path.addLine(to: CGPoint(x: tr.x + arm, y: tr.y))
+
+                let bl = CGPoint(x: mid - gap, y: mid + gap)
+                path.move(to: CGPoint(x: lo, y: hi))
+                path.addLine(to: bl)
+                path.move(to: CGPoint(x: bl.x - arm, y: bl.y))
+                path.addLine(to: bl)
+                path.addLine(to: CGPoint(x: bl.x, y: bl.y + arm))
+            } else {
+                let lo: CGFloat = 2.5
+                let hi = size.width - lo
+                let arm: CGFloat = 3.5
+                let reach: CGFloat = 3.75
+                path.move(to: CGPoint(x: hi - arm, y: lo))
+                path.addLine(to: CGPoint(x: hi, y: lo))
+                path.addLine(to: CGPoint(x: hi, y: lo + arm))
+                path.move(to: CGPoint(x: hi, y: lo))
+                path.addLine(to: CGPoint(x: hi - reach, y: lo + reach))
+
+                path.move(to: CGPoint(x: lo + arm, y: hi))
+                path.addLine(to: CGPoint(x: lo, y: hi))
+                path.addLine(to: CGPoint(x: lo, y: hi - arm))
+                path.move(to: CGPoint(x: lo, y: hi))
+                path.addLine(to: CGPoint(x: lo + reach, y: hi - reach))
+            }
+            context.stroke(path, with: .foreground, style: style)
+        }
+        .frame(width: 14, height: 14)
+    }
+}
+
 struct CloseIcon: View {
     var body: some View {
         Canvas { context, size in

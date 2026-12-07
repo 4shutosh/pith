@@ -5,13 +5,15 @@ import SwiftUI
 enum PaneMetrics {
     static let dividerGrip: CGFloat = 9
     static let tabHeight: CGFloat = 28
-    static let tabMinimumWidth = TabStripLayout.minimumTabWidth
-    static let tabTitleMaximumWidth: CGFloat = 148
     static let tabInset: CGFloat = 12
     static let tabSpacing: CGFloat = 4
     static let tabCloseSize: CGFloat = 18
+    static let tabCloseTrailing: CGFloat = 5
     static let stripInset: CGFloat = 8
     static let chromeButton: CGFloat = 28
+    static let cornerButton: CGFloat = 24
+    static let cornerHoverWidth: CGFloat = 96
+    static let cornerHoverHeight: CGFloat = 44
     static let unfocusedVeil: Double = 0.38
     static let surfaceGap: CGFloat = 8
     static let surfaceRadius: CGFloat = 10
@@ -108,12 +110,17 @@ struct WorkspaceView: View {
             ZStack(alignment: .topLeading) {
                 ForEach(surfaces) { surface in
                     let controller = workspace.controller(for: surface.id)
+                    let isSplit = surface.isShown && tab.layout.paneIds.count > 1
                     PaneHost(
                         controller: controller,
                         gate: workspace.gate(for: surface.id),
                         isShown: surface.isShown,
                         isDimmed: surface.isDimmed,
+                        isSplit: isSplit,
+                        isMaximized: isSplit && tab.isMaximized,
                         onFocus: { if surface.isShown { workspace.focus(surface.id) } },
+                        onToggleMaximize: { workspace.toggleMaximize(surface.id) },
+                        onClose: { workspace.closePane(surface.id) },
                         content: screen(controller, surface.rect.width)
                     )
                     .frame(width: surface.rect.width, height: surface.rect.height)
@@ -195,7 +202,11 @@ private struct PaneHost: View {
     let gate: KeyScopeGate
     let isShown: Bool
     let isDimmed: Bool
+    let isSplit: Bool
+    let isMaximized: Bool
     let onFocus: () -> Void
+    let onToggleMaximize: () -> Void
+    let onClose: () -> Void
     let content: PaneScreen
 
     var body: some View {
@@ -210,6 +221,15 @@ private struct PaneHost: View {
                     .allowsHitTesting(false)
                     .animation(Motion.fast, value: isDimmed)
             }
+            .overlay(alignment: .topTrailing) {
+                if isSplit {
+                    PaneCornerActions(
+                        isMaximized: isMaximized,
+                        onToggleMaximize: onToggleMaximize,
+                        onClose: onClose
+                    )
+                }
+            }
             .clipShape(surface)
             .overlay(surface.strokeBorder(Theme.divider, lineWidth: 1).allowsHitTesting(false))
             .background(surface.fill(Theme.canvas).shadow(color: Theme.shadow.opacity(0.35), radius: 3, y: 1))
@@ -221,6 +241,72 @@ private struct PaneHost: View {
             .onReceive(controller.document.editingBegan) { if isShown { onFocus() } }
             .accessibilityElement(children: .contain)
             .accessibilityLabel(isShown ? "Pane: \(Workspace.title(for: controller))" : "")
+    }
+}
+
+private struct PaneCornerActions: View {
+    let isMaximized: Bool
+    let onToggleMaximize: () -> Void
+    let onClose: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        HStack(spacing: 4) {
+            PaneCornerButton(
+                label: isMaximized ? "Restore split" : "Maximize pane",
+                action: onToggleMaximize
+            ) {
+                PaneExpandIcon(expanded: isMaximized)
+            }
+            PaneCornerButton(
+                label: "Close pane",
+                action: onClose
+            ) {
+                CloseIcon()
+            }
+        }
+        .padding(2)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(Theme.canvas.opacity(0.88))
+        )
+        .padding(.top, 8)
+        .padding(.trailing, 8)
+        .opacity(isHovered ? 1 : 0)
+        .allowsHitTesting(isHovered)
+        .animation(Motion.hover, value: isHovered)
+        .frame(
+            width: PaneMetrics.cornerHoverWidth,
+            height: PaneMetrics.cornerHoverHeight,
+            alignment: .topTrailing
+        )
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
+    }
+}
+
+private struct PaneCornerButton<Icon: View>: View {
+    let label: String
+    let action: () -> Void
+    @ViewBuilder let icon: () -> Icon
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            icon()
+                .foregroundColor(isHovered ? Theme.textPrimary : Theme.textTertiary)
+                .frame(width: PaneMetrics.cornerButton, height: PaneMetrics.cornerButton)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(isHovered ? Theme.hover : Color.clear)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .cursor(.pointingHand)
+        .onHover { isHovered = $0 }
+        .help(label)
+        .accessibilityLabel(label)
     }
 }
 
@@ -303,6 +389,27 @@ struct WorkspaceTabStrip: View {
     let onSplit: (PaneDirection) -> Void
     @State private var tabFrames: [UUID: CGRect] = [:]
     @State private var draggedTab: UUID?
+    @State private var lockedTabWidth: CGFloat?
+    @State private var hoveredTab: UUID?
+    @State private var unlockTask: DispatchWorkItem?
+    @State private var lastTabCount = 0
+
+    private func handleTabHover(_ tab: UUID, inside: Bool) {
+        if inside {
+            unlockTask?.cancel()
+            unlockTask = nil
+            hoveredTab = tab
+        } else if hoveredTab == tab {
+            hoveredTab = nil
+            guard lockedTabWidth != nil else { return }
+            let task = DispatchWorkItem {
+                guard hoveredTab == nil else { return }
+                withAnimation(Motion.morph) { lockedTabWidth = nil }
+            }
+            unlockTask = task
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: task)
+        }
+    }
 
     private func dragged(_ tab: UUID, to location: CGPoint) {
         draggedTab = tab
@@ -349,23 +456,58 @@ struct WorkspaceTabStrip: View {
         }
     }
 
-    private var tabItems: some View {
+    private func showsLeadingDivider(at index: Int, in tabs: [WorkspaceTab]) -> Bool {
+        guard index > 0 else { return false }
+        let active = workspace.layout.activeIndex
+        if index == active || index - 1 == active { return false }
+        let current = tabs[index].id
+        let previous = tabs[index - 1].id
+        if current == hoveredTab || previous == hoveredTab { return false }
+        if current == draggedTab || previous == draggedTab { return false }
+        return true
+    }
+
+    private func tabItems(tabWidth: CGFloat) -> some View {
         let tabs = workspace.layout.tabs
         return ForEach(Array(tabs.enumerated()), id: \.element.id) { index, tab in
+            let dividerVisible = showsLeadingDivider(at: index, in: tabs)
             WorkspaceTabItem(
                 controller: workspace.titleController(for: tab),
                 tab: tab,
+                width: tabWidth,
                 isActive: index == workspace.layout.activeIndex,
                 canClose: tabs.count > 1,
                 hint: index < 9 ? "⌘\(index + 1)" : nil,
                 isDragged: draggedTab == tab.id,
+                onHover: { handleTabHover(tab.id, inside: $0) },
                 onSelect: { workspace.selectTab(at: index) },
-                onClose: { workspace.closeTab(at: index) },
-                onCloseOthers: { workspace.closeOtherTabs(keeping: index) },
+                onClose: {
+                    if tabs.count > 2 {
+                        lockedTabWidth = tabWidth
+                    } else {
+                        lockedTabWidth = nil
+                    }
+                    workspace.closeTab(at: index)
+                },
+                onCloseOthers: {
+                    lockedTabWidth = nil
+                    workspace.closeOtherTabs(keeping: index)
+                },
                 onDrag: { dragged(tab.id, to: $0) },
                 onDrop: { dropped(tab.id) },
                 splitMenu: splitMenu(selecting: index)
             )
+            .overlay(alignment: .leading) {
+                if index > 0 {
+                    Rectangle()
+                        .fill(Theme.elevatedBorder)
+                        .frame(width: 1, height: 14)
+                        .offset(x: -(PaneMetrics.tabSpacing / 2 + 0.5))
+                        .opacity(dividerVisible ? 1 : 0)
+                        .allowsHitTesting(false)
+                        .animation(Motion.hover, value: dividerVisible)
+                }
+            }
             .background(GeometryReader { proxy in
                 Color.clear.preference(key: TabFramesKey.self, value: [tab.id: proxy.frame(in: .named(RootSpace.name))])
             })
@@ -374,11 +516,11 @@ struct WorkspaceTabStrip: View {
         }
     }
 
-    private var scrollingTabs: some View {
+    private func scrollingTabs(tabWidth: CGFloat) -> some View {
         let active = workspace.layout.activeTab.id
         return ScrollViewReader { reader in
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: PaneMetrics.tabSpacing) { tabItems }
+                HStack(spacing: PaneMetrics.tabSpacing) { tabItems(tabWidth: tabWidth) }
             }
             .onAppear { reader.scrollTo(active, anchor: .center) }
             .onChange(of: active) { next in
@@ -388,39 +530,74 @@ struct WorkspaceTabStrip: View {
     }
 
     var body: some View {
+        let chromeCount: CGFloat = workspace.layout.activeTab.isMaximized ? 3 : 2
+        let reserved = chromeCount * (PaneMetrics.chromeButton + PaneMetrics.tabSpacing) + PaneMetrics.stripInset
+        let tabCount = workspace.layout.tabs.count
         GeometryReader { proxy in
-            strip(scrolls: TabStripLayout.scrolls(
-                tabCount: workspace.layout.tabs.count,
+            let scrolls = TabStripLayout.scrolls(
+                tabCount: tabCount,
                 width: proxy.size.width,
                 spacing: PaneMetrics.tabSpacing,
-                reserved: 2 * (PaneMetrics.chromeButton + PaneMetrics.tabSpacing) + PaneMetrics.stripInset
-            ))
-            .frame(width: proxy.size.width, height: proxy.size.height)
+                reserved: reserved
+            )
+            let tabWidth = TabStripLayout.tabWidth(
+                tabCount: tabCount,
+                width: proxy.size.width,
+                spacing: PaneMetrics.tabSpacing,
+                reserved: reserved,
+                lockedWidth: lockedTabWidth
+            )
+            strip(scrolls: scrolls, tabWidth: tabWidth)
+                .frame(width: proxy.size.width, height: proxy.size.height)
         }
+        .onChange(of: tabCount) { count in
+            if count > lastTabCount || count <= 1 {
+                unlockTask?.cancel()
+                unlockTask = nil
+                lockedTabWidth = nil
+            }
+            lastTabCount = count
+        }
+        .onAppear { lastTabCount = tabCount }
     }
 
-    private func strip(scrolls: Bool) -> some View {
+    private func strip(scrolls: Bool, tabWidth: CGFloat) -> some View {
         let tabs = workspace.layout.tabs
         return HStack(spacing: PaneMetrics.tabSpacing) {
             if scrolls {
-                scrollingTabs
+                scrollingTabs(tabWidth: tabWidth)
             } else {
-                tabItems
+                tabItems(tabWidth: tabWidth)
             }
             ChromeIconButton(label: hint("New tab", .newTab), action: onNewTab) {
                 PlusIcon()
             }
             Spacer(minLength: 0)
-            ChromeIconButton(label: hint("Split right", .splitRight)) {
-                onSplit(.right)
+            let activeTab = workspace.layout.activeTab
+            let isSplit = activeTab.layout.paneIds.count > 1
+            if activeTab.isMaximized {
+                ChromeIconButton(label: hint("Restore split", .maximizePane)) {
+                    workspace.perform(.maximizePane)
+                } icon: {
+                    PaneExpandIcon(expanded: true)
+                        .foregroundColor(Theme.accent)
+                }
+            }
+            ChromeIconButton(label: "\(hint("Split right", .splitRight)) · ⌥-click to split down") {
+                let direction: PaneDirection = NSEvent.modifierFlags.contains(.option) ? .down : .right
+                onSplit(direction)
             } icon: {
                 SplitIcon()
             }
             .contextMenu {
                 splitMenu(selecting: nil)
-                Divider()
-                Button(AppAction.maximizePane.title) { workspace.perform(.maximizePane) }
-                Button(AppAction.closePane.title) { workspace.perform(.closePane) }
+                if isSplit {
+                    Divider()
+                    Button(activeTab.isMaximized ? "Restore Split" : AppAction.maximizePane.title) {
+                        workspace.perform(.maximizePane)
+                    }
+                    Button(AppAction.closePane.title) { workspace.perform(.closePane) }
+                }
             }
         }
         .padding(.trailing, PaneMetrics.stripInset)
@@ -455,10 +632,12 @@ private extension PaneDirection {
 private struct WorkspaceTabItem<SplitMenu: View>: View {
     @ObservedObject var controller: OutlinerController
     let tab: WorkspaceTab
+    let width: CGFloat
     let isActive: Bool
     let canClose: Bool
     let hint: String?
     let isDragged: Bool
+    let onHover: (Bool) -> Void
     let onSelect: () -> Void
     let onClose: () -> Void
     let onCloseOthers: () -> Void
@@ -481,49 +660,60 @@ private struct WorkspaceTabItem<SplitMenu: View>: View {
 
     var body: some View {
         let title = Workspace.title(for: controller)
-        HStack(spacing: 6) {
+        let showClose = canClose && (isHovered || isActive)
+        let inlineClose = canClose && width >= TabStripLayout.closeSlotThreshold
+        HStack(spacing: 4) {
             if tab.layout.paneIds.count > 1 {
                 PaneMapIcon(layout: tab.layout, focused: tab.focusedPane, isMaximized: tab.isMaximized)
                     .foregroundColor(isActive ? Theme.textSecondary : Theme.textTertiary)
             }
-            ViewThatFits(in: .horizontal) {
-                label(title)
-                    .frame(maxWidth: PaneMetrics.tabTitleMaximumWidth)
-                    .fixedSize(horizontal: true, vertical: false)
-                label(title)
+            label(title)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if inlineClose {
+                TabCloseButton(title: title, action: onClose)
+                    .opacity(showClose ? 1 : 0)
+                    .allowsHitTesting(showClose)
             }
         }
         .padding(.leading, PaneMetrics.tabInset)
-        .padding(.trailing, PaneMetrics.tabInset)
-        .frame(minWidth: PaneMetrics.tabMinimumWidth)
-        .frame(height: PaneMetrics.tabHeight)
-        .layoutPriority(isActive ? 1 : 0)
+        .padding(.trailing, inlineClose ? PaneMetrics.tabCloseTrailing : PaneMetrics.tabInset)
+        .frame(width: width, height: PaneMetrics.tabHeight)
         .background(RoundedRectangle(cornerRadius: 7).fill(fill))
+        .overlay(
+            RoundedRectangle(cornerRadius: 7)
+                .strokeBorder(isActive ? Theme.elevatedBorder : Color.clear, lineWidth: 1)
+                .allowsHitTesting(false)
+        )
         .overlay(alignment: .trailing) {
-            if canClose {
+            if canClose && !inlineClose {
                 HStack(spacing: 0) {
                     LinearGradient(colors: [fill.opacity(0), fill], startPoint: .leading, endPoint: .trailing)
                         .frame(width: 12)
                     TabCloseButton(title: title, action: onClose)
-                        .padding(.trailing, 5)
+                        .padding(.trailing, PaneMetrics.tabCloseTrailing)
                         .frame(maxHeight: .infinity)
                         .background(fill)
                 }
                 .clipShape(UnevenRoundedRectangle(bottomTrailingRadius: 7, topTrailingRadius: 7))
-                .opacity(isHovered ? 1 : 0)
-                .allowsHitTesting(isHovered)
+                .opacity(showClose ? 1 : 0)
+                .allowsHitTesting(showClose)
             }
         }
         .opacity(isDragged ? 0.55 : 1)
+        .overlay {
+            TabDragSurface(
+                closeExclusionWidth: showClose ? PaneMetrics.tabCloseSize + PaneMetrics.tabCloseTrailing : 0,
+                toolTip: hint.map { "\(title) (\($0))" } ?? title,
+                onHover: { inside in
+                    isHovered = inside
+                    onHover(inside)
+                },
+                onSelect: onSelect,
+                onDrag: onDrag,
+                onDrop: onDrop
+            )
+        }
         .contentShape(Rectangle())
-        .onTapGesture(perform: onSelect)
-        .gesture(
-            DragGesture(minimumDistance: 8, coordinateSpace: .named(RootSpace.name))
-                .onChanged { onDrag($0.location) }
-                .onEnded { _ in onDrop() }
-        )
-        .cursor(.pointingHand)
-        .onHover { isHovered = $0 }
         .animation(Motion.hover, value: isHovered)
         .animation(Motion.fast, value: isDragged)
         .help(hint.map { "\(title) (\($0))" } ?? title)
@@ -538,6 +728,133 @@ private struct WorkspaceTabItem<SplitMenu: View>: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Tab: \(title)")
         .accessibilityAddTraits(isActive ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+private struct TabDragSurface: NSViewRepresentable {
+    let closeExclusionWidth: CGFloat
+    let toolTip: String
+    let onHover: (Bool) -> Void
+    let onSelect: () -> Void
+    let onDrag: (CGPoint) -> Void
+    let onDrop: () -> Void
+
+    func makeNSView(context: Context) -> TabDragNSView {
+        let view = TabDragNSView()
+        update(view)
+        return view
+    }
+
+    func updateNSView(_ nsView: TabDragNSView, context: Context) {
+        update(nsView)
+    }
+
+    private func update(_ view: TabDragNSView) {
+        view.closeExclusionWidth = closeExclusionWidth
+        view.toolTip = toolTip
+        view.onHover = onHover
+        view.onSelect = onSelect
+        view.onDrag = onDrag
+        view.onDrop = onDrop
+    }
+}
+
+private final class TabDragNSView: NSControl {
+    var closeExclusionWidth: CGFloat = 0
+    var onHover: (Bool) -> Void = { _ in }
+    var onSelect: () -> Void = {}
+    var onDrag: (CGPoint) -> Void = { _ in }
+    var onDrop: () -> Void = {}
+
+    private var dragOrigin: NSPoint?
+    private var didDrag = false
+    private var tracking: NSTrackingArea?
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking {
+            removeTrackingArea(tracking)
+        }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        onHover(true)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        onHover(false)
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let local = convert(point, from: superview)
+        guard bounds.contains(local) else { return nil }
+        if closeExclusionWidth > 0, local.x >= bounds.width - closeExclusionWidth {
+            return nil
+        }
+        return self
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        dragOrigin = event.locationInWindow
+        didDrag = false
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let origin = dragOrigin, let window else { return }
+        let current = event.locationInWindow
+        if !didDrag {
+            guard hypot(current.x - origin.x, current.y - origin.y) >= 6 else { return }
+            didDrag = true
+        }
+        onDrag(rootLocation(for: current, in: window))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard dragOrigin != nil else { return }
+        let wasDragging = didDrag
+        dragOrigin = nil
+        didDrag = false
+        if wasDragging {
+            onDrop()
+        } else {
+            onSelect()
+        }
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil {
+            onHover(false)
+            if didDrag {
+                dragOrigin = nil
+                didDrag = false
+                onDrop()
+            }
+        }
+    }
+
+    private func rootLocation(for windowPoint: NSPoint, in window: NSWindow) -> CGPoint {
+        guard let contentView = window.contentView else { return .zero }
+        let point = contentView.convert(windowPoint, from: nil)
+        let y = contentView.isFlipped ? point.y : contentView.bounds.height - point.y
+        return CGPoint(x: point.x, y: y)
     }
 }
 

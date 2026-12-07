@@ -404,6 +404,14 @@ final class PaneLayoutTests: XCTestCase {
         XCTAssertFalse(TabStripLayout.scrolls(tabCount: 1, width: 120, spacing: 4, reserved: 72))
     }
 
+    func testTabWidthUsesStandardWidthUntilCrowdedAndHonorsLockedWidthOnClose() {
+        XCTAssertEqual(TabStripLayout.tabWidth(tabCount: 3, width: 1000, spacing: 4, reserved: 72), 172)
+        XCTAssertEqual(TabStripLayout.tabWidth(tabCount: 8, width: 1000, spacing: 4, reserved: 72), 112)
+        XCTAssertEqual(TabStripLayout.tabWidth(tabCount: 7, width: 1000, spacing: 4, reserved: 72, lockedWidth: 112), 112)
+        XCTAssertEqual(TabStripLayout.tabWidth(tabCount: 8, width: 800, spacing: 4, reserved: 72, lockedWidth: 112), 87)
+        XCTAssertEqual(TabStripLayout.tabWidth(tabCount: 25, width: 1000, spacing: 4, reserved: 72), 48)
+    }
+
     func testASplitHalvesItsOwnPaneWhenSharingEvenlyWouldSqueezeANeighbour() {
         let size = CGSize(width: 1000, height: 600)
         let bounds = CGRect(origin: .zero, size: size)

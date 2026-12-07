@@ -189,6 +189,28 @@ final class Workspace: ObservableObject {
         return true
     }
 
+    @discardableResult
+    func closePane(_ pane: UUID) -> Bool {
+        guard layout.activeTab.layout.paneIds.contains(pane),
+              layout.activeTab.layout.paneIds.count > 1 else { return false }
+        var closed: [UUID] = []
+        moveFocus {
+            $0.focus(pane)
+            closed = $0.closeFocusedPane()
+        }
+        release(closed)
+        return true
+    }
+
+    func toggleMaximize(_ pane: UUID) {
+        guard layout.activeTab.layout.paneIds.contains(pane),
+              layout.activeTab.layout.paneIds.count > 1 else { return }
+        if layout.focusedPane != pane {
+            moveFocus(placingCaret: false) { $0.focus(pane) }
+        }
+        layout.toggleMaximized()
+    }
+
     func closeTab(at index: Int) {
         var closed: [UUID] = []
         moveFocus { closed = $0.closeTab(at: index) }
@@ -234,7 +256,7 @@ final class Workspace: ObservableObject {
 
     func focus(_ pane: UUID) {
         guard pane != layout.focusedPane, layout.paneIds.contains(pane) else { return }
-        if let routedClick, NSApp.currentEvent?.eventNumber == routedClick { return }
+        if let routedClick, NSApp?.currentEvent?.eventNumber == routedClick { return }
         moveFocus(placingCaret: false) { $0.focus(pane) }
     }
 
@@ -337,7 +359,7 @@ final class Workspace: ObservableObject {
     }
 
     private static func clickPlacement() -> OpenPlacement? {
-        guard let event = NSApp.currentEvent, event.type == .leftMouseUp || event.type == .leftMouseDown else {
+        guard let event = NSApp?.currentEvent, event.type == .leftMouseUp || event.type == .leftMouseDown else {
             return nil
         }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
