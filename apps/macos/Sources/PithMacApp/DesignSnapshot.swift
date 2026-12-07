@@ -234,6 +234,21 @@ enum DesignSnapshot {
       pith-->>Writer: renders live
     """
 
+    private static let fileSceneWideDiagram = """
+    sequenceDiagram
+      participant Caller as Homeowner (Phone)
+      participant Voice as Voice Orchestrator (VAD + STT + TTS)
+      participant Ingress as Work-Agent Ingress API
+      participant Actor as Durable Work Agent
+      participant CRM as ServiceTitan (3P CRM)
+      participant Client as Contractor Dashboard / Mobile
+      Caller->>Voice: Calls contractor
+      Voice->>Ingress: POST /workflows/ticket
+      Ingress-->Actor: Spawn Durable Work Agent
+      Actor->>CRM: POST /tickets with an idempotency key
+      Actor-->Client: Push notification and dashboard update
+    """
+
     private static let fileSceneFlowchart = """
     flowchart LR
       File[README.md] --> Core[pith-core]
@@ -246,19 +261,28 @@ enum DesignSnapshot {
         let file = folder.appendingPathComponent("README.md")
         let text = "---\nstatus: draft\nowner: docs\n---\n\n" + documentSceneText
             + "\n\n1. Open the file\n2. Read it in [the guide](GUIDE.md#setup)\n\n```mermaid\n" + documentSceneDiagram
-            + "\n```\n\n```mermaid\n" + fileSceneFlowchart + "\n```\n"
+            + "\n```\n\n```mermaid\n" + fileSceneFlowchart + "\n```\n\n```mermaid\n" + fileSceneWideDiagram + "\n```\n"
         guard (try? text.write(to: file, atomically: true, encoding: .utf8)) != nil else { return }
-        for diagram in [documentSceneDiagram, fileSceneFlowchart] {
-            _ = await MermaidRenderer.shared.render(diagram, appearance: window.effectiveAppearance)
-        }
-        controller.openFile(path: file.path)
+        let given = ProcessInfo.processInfo.environment["PITH_SNAPSHOT_FILE"] ?? ""
+        controller.openFile(path: FileManager.default.fileExists(atPath: given) ? given : file.path)
         await controller.file.settled()
+        let diagrams = controller.file.file?.paragraphs.flatMap(\.style.diagrams).map(\.source) ?? []
+        var widest: NSImage?
+        for diagram in diagrams {
+            if case let .image(image) = await MermaidRenderer.shared.render(diagram, appearance: window.effectiveAppearance),
+               image.size.width > widest?.size.width ?? 0 {
+                widest = image
+            }
+        }
         for width in [1280, 520, 380] {
             window.setContentSize(NSSize(width: width, height: 820))
             await capture(window, directory, "\(mode.rawValue)-21-file-\(width)")
             if width == 1280 {
                 scrollLongestToBottom(in: window)
                 await capture(window, directory, "\(mode.rawValue)-21-file-\(width)-end")
+                controller.file.zoomedDiagram = widest
+                await capture(window, directory, "\(mode.rawValue)-21-file-\(width)-zoom")
+                controller.file.zoomedDiagram = nil
             }
         }
         window.setContentSize(NSSize(width: 1280, height: 820))

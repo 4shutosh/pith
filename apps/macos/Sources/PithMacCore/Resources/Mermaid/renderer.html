@@ -9,7 +9,33 @@ html, body { margin: 0; padding: 0; background: transparent; }
 <script src="mermaid.min.js"></script>
 <script>
 let counter = 0;
-async function renderDiagram(source, dark, background, font) {
+const reservedParticipant = /\bactor\b/gi;
+function isActorKeyword(head, index) {
+  const before = head.slice(0, index);
+  const after = head.slice(index + 5);
+  return /^\s*(create\s+)?$/i.test(before) && /^\s+[^\s\-<]/.test(after);
+}
+function fitToNaturalSize(node, maxWidth, maxHeight) {
+  const box = node && node.viewBox && node.viewBox.baseVal;
+  if (!box || !(box.width > 0) || !(box.height > 0)) return;
+  const scale = Math.min(1, maxWidth / box.width, maxHeight / box.height);
+  node.style.maxWidth = "none";
+  node.setAttribute("width", box.width * scale);
+  node.setAttribute("height", box.height * scale);
+}
+function shieldReservedParticipants(source) {
+  if (!/^\s*sequenceDiagram\b/m.test(source)) return source;
+  return source.split("\n").map((line) => {
+    if (/^\s*%%/.test(line)) return line;
+    const colon = line.indexOf(":");
+    const head = colon < 0 ? line : line.slice(0, colon);
+    const shielded = head.replace(reservedParticipant, (word, index) =>
+      isActorKeyword(head, index) ? word : "\u200B" + word
+    );
+    return colon < 0 ? shielded : shielded + line.slice(colon);
+  }).join("\n");
+}
+async function renderDiagram(source, dark, background, font, maxWidth, maxHeight) {
   mermaid.initialize({
     startOnLoad: false,
     securityLevel: "strict",
@@ -22,8 +48,9 @@ async function renderDiagram(source, dark, background, font) {
   document.body.style.background = background;
   try {
     counter += 1;
-    const { svg } = await mermaid.render("pith-diagram-" + counter, source);
+    const { svg } = await mermaid.render("pith-diagram-" + counter, shieldReservedParticipants(source));
     host.innerHTML = svg;
+    fitToNaturalSize(host.querySelector("svg"), maxWidth - 24, maxHeight - 24);
     const rect = host.getBoundingClientRect();
     return { ok: true, width: Math.ceil(rect.width), height: Math.ceil(rect.height) };
   } catch (error) {

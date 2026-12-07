@@ -24,6 +24,7 @@ final class DocumentTextView: EditorTextView {
     }
 
     var onCompletionKey: ((KeyStroke) -> Bool)?
+    var onOpenDiagram: ((NSImage) -> Void)?
     var onStyleActiveParagraph: (() -> Void)?
     var onReturnInsertion: (() -> String?)?
     var onEscape: (() -> Void)?
@@ -372,7 +373,30 @@ final class DocumentTextView: EditorTextView {
         if event.modifierFlags.contains(.command) || linksActive(at: point), openLink(at: point) {
             return
         }
+        if let onOpenDiagram, let image = diagram(at: point) {
+            onOpenDiagram(image)
+            return
+        }
         super.mouseDown(with: event)
+    }
+
+    override func opensOnClick(at point: NSPoint) -> Bool {
+        onOpenDiagram != nil && diagram(at: point) != nil
+    }
+
+    func diagram(at point: NSPoint) -> NSImage? {
+        guard let layout = layoutManager, let container = textContainer, let storage = textStorage,
+              storage.length > 0 else { return nil }
+        let containerPoint = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
+        let index = layout.characterIndexForGlyph(at: layout.glyphIndex(for: containerPoint, in: container))
+        var full = NSRange(location: 0, length: 0)
+        guard index < storage.length,
+              let replacement = storage.attribute(
+                  .pithReplacement, at: index, longestEffectiveRange: &full, in: NSRange(location: 0, length: storage.length)
+              ) as? BlockReplacement,
+              case let .diagram(image) = replacement.content else { return nil }
+        let line = lineFragment(ofLineAt: full.location)
+        return containerPoint.y >= line.minY && containerPoint.y <= line.maxY ? image : nil
     }
 
     override func linksActive(at point: NSPoint) -> Bool {

@@ -125,8 +125,10 @@ public final class MermaidRenderer: NSObject, WKNavigationDelegate {
         do {
             let view = try await preparedWebView()
             let result = try await view.callAsyncJavaScript(
-                "return await renderDiagram(source, dark, background, font)",
-                arguments: ["source": key.source, "dark": key.dark, "background": key.background, "font": Typography.sansFamily],
+                "return await renderDiagram(source, dark, background, font, maxWidth, maxHeight)",
+                arguments: ["source": key.source, "dark": key.dark, "background": key.background, "font": Typography.sansFamily,
+                    "maxWidth": Double(Self.maximumWidth), "maxHeight": Double(Self.maximumHeight),
+                ],
                 contentWorld: .page
             )
             guard let fields = result as? [String: Any] else {

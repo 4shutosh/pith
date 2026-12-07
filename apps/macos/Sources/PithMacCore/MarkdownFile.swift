@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import PithCore
 
@@ -74,6 +75,7 @@ public final class MarkdownFileModel: ObservableObject {
     @Published public private(set) var failure: String?
     @Published public private(set) var revision: UInt64 = 0
     @Published public private(set) var anchorRequest: AnchorRequest?
+    @Published public var zoomedDiagram: NSImage?
 
     public var onLoaded: (() -> Void)?
 
@@ -102,6 +104,7 @@ public final class MarkdownFileModel: ObservableObject {
             self.path = standardized
             file = nil
             failure = nil
+            zoomedDiagram = nil
         }
         pendingAnchor = anchor
         return load()
@@ -114,6 +117,7 @@ public final class MarkdownFileModel: ObservableObject {
         failure = nil
         stamp = nil
         pendingAnchor = nil
+        zoomedDiagram = nil
     }
 
     @discardableResult

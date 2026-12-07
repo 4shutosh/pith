@@ -94,7 +94,9 @@ final class MarkdownFileTests: XCTestCase {
         XCTAssertNil(controller.followFileLink("#usage"))
         XCTAssertEqual(controller.file.anchorRequest?.offset, 57)
 
+        controller.file.zoomedDiagram = NSImage()
         XCTAssertNil(controller.followFileLink("GUIDE.md#setup"))
+        XCTAssertNil(controller.file.zoomedDiagram)
         await controller.file.settled()
         XCTAssertEqual(controller.listScreen, .file(guide))
         XCTAssertEqual(controller.file.file?.text, "Intro\n\n## Setup\n\nSteps")
@@ -188,5 +190,22 @@ final class MarkdownFileTests: XCTestCase {
         XCTAssertFalse(hidden(11))
         guard case .table = replacement("| a |") else { return XCTFail("table not replaced") }
         guard case .diagram = replacement("```mermaid") else { return XCTFail("diagram not replaced") }
+
+        let layout = try XCTUnwrap(view.layoutManager)
+        func middle(of needle: String) -> NSPoint {
+            let location = (storage.string as NSString).range(of: needle).location
+            let line = layout.lineFragmentRect(forGlyphAt: layout.glyphIndexForCharacter(at: location), effectiveRange: nil)
+            return NSPoint(x: line.midX, y: line.midY)
+        }
+        XCTAssertNotNil(view.diagram(at: middle(of: "```mermaid")))
+        XCTAssertNil(view.diagram(at: middle(of: "| a |")))
+        XCTAssertNil(view.diagram(at: middle(of: "Title")))
+        XCTAssertFalse(DocumentTextView().opensOnClick(at: middle(of: "```mermaid")))
+        var opened = 0
+        coordinator.onOpenDiagram = { _ in opened += 1 }
+        XCTAssertTrue(view.opensOnClick(at: middle(of: "```mermaid")))
+        XCTAssertFalse(view.opensOnClick(at: middle(of: "Title")))
+        view.onOpenDiagram?(NSImage())
+        XCTAssertEqual(opened, 1)
     }
 }

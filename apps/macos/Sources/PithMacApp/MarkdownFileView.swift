@@ -116,7 +116,8 @@ struct MarkdownFileView: View {
                                 revision: model.revision,
                                 anchor: model.anchorRequest,
                                 find: find,
-                                width: contentWidth
+                                width: contentWidth,
+                                onOpenDiagram: { model.zoomedDiagram = $0 }
                             )
                             .frame(width: contentWidth, alignment: .leading)
                         }
@@ -137,8 +138,15 @@ struct MarkdownFileView: View {
                     .transition(.opacity.combined(with: .move(edge: .top)))
                     .zIndex(5)
             }
+
+            if let zoomedDiagram = model.zoomedDiagram {
+                DiagramZoom(image: zoomedDiagram) { model.zoomedDiagram = nil }
+                    .transition(.opacity)
+                    .zIndex(6)
+            }
         }
         .animation(Motion.fast, value: find.isOpen)
+        .animation(Motion.fast, value: model.zoomedDiagram)
     }
 }
 
@@ -149,6 +157,7 @@ struct MarkdownFileText: NSViewRepresentable {
     let anchor: AnchorRequest?
     @ObservedObject var find: FindState
     let width: CGFloat
+    var onOpenDiagram: (NSImage) -> Void = { _ in }
     @Environment(\.colorScheme) private var colorScheme
 
     struct Signature: Equatable {
@@ -184,6 +193,7 @@ struct MarkdownFileText: NSViewRepresentable {
     func updateNSView(_ view: DocumentTextView, context: Context) {
         let coordinator = context.coordinator
         coordinator.controller = controller
+        coordinator.onOpenDiagram = onOpenDiagram
         view.selectedTextAttributes = [.backgroundColor: Theme.nsSelection]
         let targetWidth = max(width, 120)
         if let container = view.textContainer, abs(container.containerSize.width - targetWidth) > 0.5 {
@@ -226,6 +236,7 @@ struct MarkdownFileText: NSViewRepresentable {
         typealias Match = (startUTF16: Int, lengthUTF16: Int, isActive: Bool)
 
         var controller: OutlinerController?
+        var onOpenDiagram: ((NSImage) -> Void)?
         var signature: Signature?
         var anchorSeq: UInt64?
         var matches: [Match] = []
@@ -257,6 +268,9 @@ struct MarkdownFileText: NSViewRepresentable {
                 case let .page(id): return self?.controller?.previewPage(id: id)
                 case let .block(id): return self?.controller?.previewBlock(id: id)
                 }
+            }
+            view.onOpenDiagram = { [weak self] image in
+                self?.onOpenDiagram?(image)
             }
             view.onOpenExternal = { [weak self] raw in
                 if let url = self?.controller?.followFileLink(raw) {
@@ -327,6 +341,31 @@ struct MarkdownFileText: NSViewRepresentable {
     }
 }
 
+struct DiagramZoom: View {
+    let image: NSImage
+    let onClose: () -> Void
+
+    var body: some View {
+        GeometryReader { proxy in
+            ScrollView([.horizontal, .vertical]) {
+                Image(nsImage: image)
+                    .padding(MarkdownFileLayout.zoomPadding)
+                    .frame(minWidth: proxy.size.width, minHeight: proxy.size.height)
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: onClose)
+                    .cursor(.pointingHand)
+            }
+        }
+        .background(Theme.codeBg)
+        .keyScope(.overlay, whileEditingText: true) { stroke in
+            guard case (.escape, []) = (stroke.key, stroke.modifiers) else { return false }
+            onClose()
+            return true
+        }
+    }
+}
+
 enum MarkdownFileLayout {
+    static let zoomPadding: CGFloat = 24
     static let anchorMargin: CGFloat = 12
 }
