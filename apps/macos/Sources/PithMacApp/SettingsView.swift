@@ -993,6 +993,8 @@ private struct ImportExportSettingsCard: View {
     let controller: OutlinerController
     @ObservedObject var transfer: TransferState
     let isNarrow: Bool
+    @State private var opensMarkdown = MarkdownAssociation.isDefault
+    @State private var viewerStatus: String? = MarkdownAssociation.isDefault ? MarkdownAssociation.Outcome.alreadyDefault.message : nil
 
     var body: some View {
         Card(title: "Import & Export", contentPadding: 16) {
@@ -1033,6 +1035,27 @@ private struct ImportExportSettingsCard: View {
                         }
                     }
                     .disabled(transfer.isRunning)
+                }
+
+                Rectangle().fill(Theme.divider).frame(height: 1)
+
+                SettingRow(stacked: isNarrow) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Default Markdown viewer")
+                            .font(Typography.ui(TypeScale.listRow, .medium))
+                            .foregroundColor(Theme.textPrimary)
+                        Text(viewerStatus ?? "Open .md files from Finder and other apps in Pith, read-only and outside the tree")
+                            .font(Typography.ui(TypeScale.meta))
+                            .foregroundColor(Theme.textTertiary)
+                    }
+                } control: {
+                    SecondaryButton(title: "Make Default") {
+                        MarkdownAssociation.claim { outcome in
+                            viewerStatus = outcome.message
+                            opensMarkdown = MarkdownAssociation.isDefault
+                        }
+                    }
+                    .disabled(opensMarkdown)
                 }
 
                 Rectangle().fill(Theme.divider).frame(height: 1)

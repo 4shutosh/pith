@@ -1,0 +1,192 @@
+import AppKit
+import Foundation
+import PithCore
+@testable import PithMacApp
+import PithMacCore
+import XCTest
+
+@MainActor
+final class MarkdownFileTests: XCTestCase {
+    private var folder: URL!
+
+    override func setUp() async throws {
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent("pith-file-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        folder = folder.resolvingSymlinksInPath()
+    }
+
+    override func tearDown() async throws {
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    private func write(_ name: String, _ text: String) throws -> String {
+        let url = folder.appendingPathComponent(name)
+        try text.write(to: url, atomically: true, encoding: .utf8)
+        return url.path
+    }
+
+    func testLinksResolveToAnchorsNeighbouringMarkdownFilesOrTheOutsideWorld() {
+        let from = "/notes/project/README.md"
+        XCTAssertEqual(MarkdownLink.resolve("#Set-Up", from: from), .anchor("set-up"))
+        XCTAssertEqual(MarkdownLink.resolve("#%C3%BCber", from: from), .anchor("über"))
+        XCTAssertEqual(MarkdownLink.resolve("docs/My%20Guide.md#usage", from: from), .markdown(path: "/notes/project/docs/My Guide.md", anchor: "usage"))
+        XCTAssertEqual(MarkdownLink.resolve("../CHANGELOG.MARKDOWN", from: from), .markdown(path: "/notes/CHANGELOG.MARKDOWN", anchor: nil))
+        XCTAssertEqual(MarkdownLink.resolve("/abs/a.md", from: from), .markdown(path: "/abs/a.md", anchor: nil))
+        XCTAssertEqual(MarkdownLink.resolve("file:///abs/b.md#top", from: from), .markdown(path: "/abs/b.md", anchor: "top"))
+        XCTAssertEqual(MarkdownLink.resolve("img/logo.png", from: from), .external(URL(fileURLWithPath: "/notes/project/img/logo.png")))
+        XCTAssertEqual(MarkdownLink.resolve("https://pith.app/x.md", from: from), .external(URL(string: "https://pith.app/x.md")!))
+        XCTAssertEqual(MarkdownLink.resolve("mailto:a@b.c", from: from), .external(URL(string: "mailto:a@b.c")!))
+        XCTAssertNil(MarkdownLink.resolve("  ", from: from))
+        XCTAssertNil(MarkdownLink.resolve("#", from: from))
+    }
+
+    func testOpeningAFileShowsItsTextAndReloadsOnlyWhenTheFileChanges() async throws {
+        let path = try write("note.md", "---\nstatus: draft\n---\n# One\n\nFirst")
+        let controller = try OutlinerController(graph: try PithGraph.openInMemory())
+        controller.openFile(path: path)
+        await controller.file.settled()
+
+        XCTAssertEqual(controller.listScreen, .file(path))
+        XCTAssertEqual(controller.file.name, "note.md")
+        XCTAssertEqual(controller.file.file?.text, "# One\n\nFirst")
+        XCTAssertEqual(controller.file.file?.properties.map(\.key), ["status"])
+        XCTAssertNil(controller.sidebarDestination)
+        XCTAssertFalse(controller.hasPageActions)
+        let loaded = controller.file.revision
+
+        XCTAssertNil(controller.file.refreshIfChanged())
+        controller.pollExternalChanges()
+        await controller.file.settled()
+        XCTAssertEqual(controller.file.revision, loaded)
+
+        _ = try write("note.md", "# One\n\nSecond, longer")
+        controller.pollExternalChanges()
+        await controller.file.settled()
+        XCTAssertEqual(controller.file.file?.text, "# One\n\nSecond, longer")
+        XCTAssertEqual(controller.file.revision, loaded + 1)
+    }
+
+    func testAMissingFileReportsAFailureAndRecoversWhenItAppears() async throws {
+        let path = folder.appendingPathComponent("later.md").path
+        let controller = try OutlinerController(graph: try PithGraph.openInMemory())
+        controller.openFile(path: path)
+        await controller.file.settled()
+        XCTAssertNil(controller.file.file)
+        XCTAssertNotNil(controller.file.failure)
+
+        _ = try write("later.md", "Here now")
+        controller.pollExternalChanges()
+        await controller.file.settled()
+        XCTAssertEqual(controller.file.file?.text, "Here now")
+        XCTAssertNil(controller.file.failure)
+    }
+
+    func testFileLinksNavigateWithHistoryAndAnchorsAskForTheHeadingOffset() async throws {
+        let readme = try write("README.md", "# Top\n\n[guide](GUIDE.md#setup) [site](https://pith.app)\n\n## Usage")
+        let guide = try write("GUIDE.md", "Intro\n\n## Setup\n\nSteps")
+        let controller = try OutlinerController(graph: try PithGraph.openInMemory())
+        controller.openFile(path: readme)
+        await controller.file.settled()
+
+        XCTAssertEqual(controller.followFileLink("https://pith.app"), URL(string: "https://pith.app"))
+        XCTAssertEqual(controller.listScreen, .file(readme))
+
+        XCTAssertNil(controller.followFileLink("#usage"))
+        XCTAssertEqual(controller.file.anchorRequest?.offset, 57)
+
+        XCTAssertNil(controller.followFileLink("GUIDE.md#setup"))
+        await controller.file.settled()
+        XCTAssertEqual(controller.listScreen, .file(guide))
+        XCTAssertEqual(controller.file.file?.text, "Intro\n\n## Setup\n\nSteps")
+        XCTAssertEqual(controller.file.anchorRequest?.offset, 7)
+
+        XCTAssertTrue(controller.canGoBack)
+        controller.goBack()
+        await controller.file.settled()
+        XCTAssertEqual(controller.listScreen, .file(readme))
+        XCTAssertEqual(controller.file.file?.headings.map(\.slug), ["top", "usage"])
+    }
+
+    func testFindInAFileMatchesTheWholeTextAndFollowsReloads() async throws {
+        let path = try write("find.md", "Alpha beta\n\nalpha")
+        let controller = try OutlinerController(graph: try PithGraph.openInMemory())
+        controller.openFile(path: path)
+        await controller.file.settled()
+
+        XCTAssertTrue(controller.isAvailable(.findInPage))
+        XCTAssertTrue(controller.isAvailable(.revealFileInFinder))
+        controller.perform(.findInPage)
+        controller.updateFindQuery("ALPHA")
+        XCTAssertEqual(controller.find.matches.map { [$0.start, $0.len] }, [[0, 5], [12, 5]])
+
+        _ = try write("find.md", "No match here, only alpha at the end")
+        controller.pollExternalChanges()
+        await controller.file.settled()
+        XCTAssertEqual(controller.find.matches.map { [$0.start, $0.len] }, [[20, 5]])
+
+        controller.openTodayJournal()
+        XCTAssertFalse(controller.isAvailable(.revealFileInFinder))
+        XCTAssertFalse(controller.find.isOpen)
+    }
+
+    func testOpeningAFileFromOutsideUsesANewTabAndReusesItTheSecondTime() async throws {
+        let first = try write("a.md", "A")
+        let second = try write("b.md", "B")
+        let workspace = Workspace(primary: try OutlinerController(graph: try PithGraph.openInMemory()))
+        workspace.paneArea = CGSize(width: 1200, height: 800)
+
+        workspace.openFile(first)
+        XCTAssertEqual(workspace.layout.tabs.count, 2)
+        XCTAssertEqual(workspace.layout.activeIndex, 1)
+        XCTAssertEqual(workspace.focusedController.listScreen, .file(first))
+        XCTAssertEqual(Workspace.title(for: workspace.focusedController), "a.md")
+        XCTAssertFalse(workspace.focusedController.canGoBack)
+
+        workspace.openFile(second)
+        XCTAssertEqual(workspace.layout.tabs.count, 3)
+        workspace.openFile(first)
+        XCTAssertEqual(workspace.layout.tabs.count, 3)
+        XCTAssertEqual(workspace.layout.activeIndex, 1)
+
+        workspace.perform(.splitRight)
+        XCTAssertEqual(workspace.focusedController.listScreen, .file(first))
+        await workspace.focusedController.file.settled()
+        XCTAssertEqual(workspace.focusedController.file.file?.text, "A")
+    }
+
+    func testTheFileViewHidesMarkersAndReplacesTablesAndDiagrams() async throws {
+        let path = try write("render.md", "# Title\n\n**bold**\n\n| a |\n|---|\n| 1 |\n\n```mermaid\nsequenceDiagram\n  A->>B: hi\n```")
+        let controller = try OutlinerController(graph: try PithGraph.openInMemory())
+        controller.openFile(path: path)
+        await controller.file.settled()
+        let file = try XCTUnwrap(controller.file.file)
+        let outcome = await MermaidRenderer.shared.render("sequenceDiagram\n  A->>B: hi", appearance: NSAppearance(named: .aqua)!)
+        guard case .image = outcome else {
+            return XCTFail("sequence diagram did not render: \(outcome)")
+        }
+
+        let view = DocumentTextView()
+        view.appearance = NSAppearance(named: .aqua)
+        view.textContainer?.containerSize = NSSize(width: 600, height: CGFloat.greatestFiniteMagnitude)
+        let coordinator = MarkdownFileText.Coordinator()
+        coordinator.wire(view, controller: controller)
+        coordinator.load(file, into: view)
+        coordinator.paint(view)
+
+        let storage = try XCTUnwrap(view.textStorage)
+        XCTAssertEqual(storage.string, file.text)
+        func hidden(_ location: Int) -> Bool {
+            storage.attribute(.pithHidden, at: location, effectiveRange: nil) != nil
+        }
+        func replacement(_ needle: String) -> BlockReplacement.Content? {
+            let location = (storage.string as NSString).range(of: needle).location
+            return (storage.attribute(.pithReplacement, at: location, effectiveRange: nil) as? BlockReplacement)?.content
+        }
+        XCTAssertTrue(hidden(0))
+        XCTAssertFalse(hidden(2))
+        XCTAssertTrue(hidden(9))
+        XCTAssertFalse(hidden(11))
+        guard case .table = replacement("| a |") else { return XCTFail("table not replaced") }
+        guard case .diagram = replacement("```mermaid") else { return XCTFail("diagram not replaced") }
+    }
+}

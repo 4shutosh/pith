@@ -1,0 +1,179 @@
+import Foundation
+import PithCore
+
+public enum MarkdownLinkTarget: Equatable {
+    case anchor(String)
+    case markdown(path: String, anchor: String?)
+    case external(URL)
+}
+
+public enum MarkdownLink {
+    public static let fileExtensions: Set<String> = ["md", "markdown", "mdown", "mkd", "mkdn"]
+
+    public static func isMarkdown(path: String) -> Bool {
+        fileExtensions.contains((path as NSString).pathExtension.lowercased())
+    }
+
+    public static func resolve(_ raw: String, from filePath: String) -> MarkdownLinkTarget? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if trimmed.hasPrefix("#") {
+            return anchor(String(trimmed.dropFirst())).map(MarkdownLinkTarget.anchor)
+        }
+        if let url = URL(string: trimmed), let scheme = url.scheme?.lowercased() {
+            guard scheme == "file" else { return .external(url) }
+            return local(path: url.path, fragment: url.fragment)
+        }
+        let pieces = trimmed.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
+        let relative = String(pieces[0]).removingPercentEncoding ?? String(pieces[0])
+        let fragment = pieces.count > 1 ? String(pieces[1]) : nil
+        let expanded = (relative as NSString).expandingTildeInPath
+        let base = (filePath as NSString).deletingLastPathComponent
+        let joined = expanded.hasPrefix("/") ? expanded : (base as NSString).appendingPathComponent(expanded)
+        return local(path: (joined as NSString).standardizingPath, fragment: fragment)
+    }
+
+    private static func local(path: String, fragment: String?) -> MarkdownLinkTarget {
+        if isMarkdown(path: path) {
+            return .markdown(path: path, anchor: fragment.flatMap(anchor))
+        }
+        return .external(URL(fileURLWithPath: path))
+    }
+
+    private static func anchor(_ fragment: String) -> String? {
+        let decoded = (fragment.removingPercentEncoding ?? fragment).lowercased()
+        return decoded.isEmpty ? nil : decoded
+    }
+}
+
+public struct FileStamp: Equatable {
+    public let modified: Date?
+    public let size: UInt64?
+
+    public init(modified: Date?, size: UInt64?) {
+        self.modified = modified
+        self.size = size
+    }
+
+    public init(path: String) {
+        let attributes = try? FileManager.default.attributesOfItem(atPath: path)
+        modified = attributes?[.modificationDate] as? Date
+        size = (attributes?[.size] as? NSNumber)?.uint64Value
+    }
+}
+
+public struct AnchorRequest: Equatable {
+    public let offset: UInt32
+    public let seq: UInt64
+}
+
+@MainActor
+public final class MarkdownFileModel: ObservableObject {
+    @Published public private(set) var path: String?
+    @Published public private(set) var file: FfiMarkdownFile?
+    @Published public private(set) var failure: String?
+    @Published public private(set) var revision: UInt64 = 0
+    @Published public private(set) var anchorRequest: AnchorRequest?
+
+    public var onLoaded: (() -> Void)?
+
+    private let worker: GraphWorker
+    private var stamp: FileStamp?
+    private var pendingAnchor: String?
+    private var generation: UInt64 = 0
+    private var loading: Task<Void, Never>?
+
+    public init(worker: GraphWorker) {
+        self.worker = worker
+    }
+
+    public var name: String {
+        path.map { ($0 as NSString).lastPathComponent } ?? ""
+    }
+
+    public var folder: String {
+        path.map { (($0 as NSString).deletingLastPathComponent as NSString).abbreviatingWithTildeInPath } ?? ""
+    }
+
+    @discardableResult
+    public func open(path: String, anchor: String? = nil) -> Task<Void, Never> {
+        let standardized = (path as NSString).standardizingPath
+        if self.path != standardized {
+            self.path = standardized
+            file = nil
+            failure = nil
+        }
+        pendingAnchor = anchor
+        return load()
+    }
+
+    public func close() {
+        generation &+= 1
+        path = nil
+        file = nil
+        failure = nil
+        stamp = nil
+        pendingAnchor = nil
+    }
+
+    @discardableResult
+    public func refreshIfChanged() -> Task<Void, Never>? {
+        guard let path, FileStamp(path: path) != stamp else { return nil }
+        return load()
+    }
+
+    public func scroll(toAnchor anchor: String) {
+        guard let heading = file?.headings.first(where: { $0.slug == anchor }) else { return }
+        anchorRequest = AnchorRequest(offset: heading.offset, seq: (anchorRequest?.seq ?? 0) &+ 1)
+    }
+
+    public func settled() async {
+        await loading?.value
+    }
+
+    private func load() -> Task<Void, Never> {
+        guard let path else { return Task {} }
+        generation &+= 1
+        let ticket = generation
+        let read = FileStamp(path: path)
+        let worker = self.worker
+        let task = Task { [weak self] in
+            let result = await Result { try await worker.run { try $0.readMarkdownFile(path: path) } }
+            guard let self, self.generation == ticket else { return }
+            self.stamp = read
+            switch result {
+            case let .success(loaded):
+                if self.file != loaded {
+                    self.file = loaded
+                    self.revision &+= 1
+                }
+                self.failure = nil
+                if let anchor = self.pendingAnchor {
+                    self.pendingAnchor = nil
+                    self.scroll(toAnchor: anchor)
+                }
+                self.onLoaded?()
+            case let .failure(error):
+                self.file = nil
+                self.revision &+= 1
+                if case let FfiError.Core(_, message) = error {
+                    self.failure = message
+                } else {
+                    self.failure = error.localizedDescription
+                }
+            }
+        }
+        loading = task
+        return task
+    }
+}
+
+private extension Result where Failure == Error {
+    init(_ body: () async throws -> Success) async {
+        do {
+            self = .success(try await body())
+        } catch {
+            self = .failure(error)
+        }
+    }
+}

@@ -27,6 +27,23 @@ enum DesignSnapshot {
             return
         }
 
+        if ProcessInfo.processInfo.environment["PITH_SNAPSHOT_FILE"] != nil {
+            for _ in 0..<10 where workspace.focusedController.listScreen?.filePath == nil {
+                try? await Task.sleep(nanoseconds: 200_000_000)
+            }
+            if workspace.focusedController.listScreen?.filePath != nil {
+                await workspace.focusedController.file.settled()
+                await capture(window, directory, "21-file-opened")
+            }
+            for mode in [ThemeMode.dark, .light] {
+                themeMode.wrappedValue = mode
+                showSidebar.wrappedValue = true
+                await runFileScene(controller, window: window, directory: directory, mode: mode)
+            }
+            NSApp.terminate(nil)
+            return
+        }
+
         for mode in [ThemeMode.dark, .light] {
             themeMode.wrappedValue = mode
             showSidebar.wrappedValue = true
@@ -155,6 +172,8 @@ enum DesignSnapshot {
                 window.setContentSize(NSSize(width: 1280, height: 820))
             }
 
+            await runFileScene(controller, window: window, directory: directory, mode: mode)
+
             controller.createNewBlankPage()
             await capture(window, directory, "\(mode.rawValue)-10-new-page")
 
@@ -214,6 +233,37 @@ enum DesignSnapshot {
       Writer->>pith: types a paragraph
       pith-->>Writer: renders live
     """
+
+    private static let fileSceneFlowchart = """
+    flowchart LR
+      File[README.md] --> Core[pith-core]
+      Core --> View[File view]
+    """
+
+    private static func runFileScene(_ controller: OutlinerController, window: NSWindow, directory: URL, mode: ThemeMode) async {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("pith-snapshot-file", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("README.md")
+        let text = "---\nstatus: draft\nowner: docs\n---\n\n" + documentSceneText
+            + "\n\n1. Open the file\n2. Read it in [the guide](GUIDE.md#setup)\n\n```mermaid\n" + documentSceneDiagram
+            + "\n```\n\n```mermaid\n" + fileSceneFlowchart + "\n```\n"
+        guard (try? text.write(to: file, atomically: true, encoding: .utf8)) != nil else { return }
+        for diagram in [documentSceneDiagram, fileSceneFlowchart] {
+            _ = await MermaidRenderer.shared.render(diagram, appearance: window.effectiveAppearance)
+        }
+        controller.openFile(path: file.path)
+        await controller.file.settled()
+        for width in [1280, 520, 380] {
+            window.setContentSize(NSSize(width: width, height: 820))
+            await capture(window, directory, "\(mode.rawValue)-21-file-\(width)")
+            if width == 1280 {
+                scrollLongestToBottom(in: window)
+                await capture(window, directory, "\(mode.rawValue)-21-file-\(width)-end")
+            }
+        }
+        window.setContentSize(NSSize(width: 1280, height: 820))
+        try? FileManager.default.removeItem(at: folder)
+    }
 
     private static func runWorkspace(
         _ workspace: Workspace,

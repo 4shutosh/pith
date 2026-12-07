@@ -66,6 +66,7 @@ final class Workspace: ObservableObject {
         case .settings: return "Settings"
         case .picker: return "New split"
         case .tasks: return "Tasks"
+        case let .file(path): return (path as NSString).lastPathComponent
         case nil: return controller.isJournalStream ? "Journals" : (controller.pageTitle ?? "New page")
         }
     }
@@ -178,6 +179,23 @@ final class Workspace: ObservableObject {
         case let .split(direction):
             place(controller, toward: direction, placingCaret: false)
         }
+    }
+
+    func openFile(_ path: String) {
+        let standardized = (path as NSString).standardizingPath
+        if focusedController.listScreen == .file(standardized) {
+            focusedController.file.refreshIfChanged()
+            return
+        }
+        if let index = layout.tabs.firstIndex(where: { controller(for: $0.focusedPane).listScreen == .file(standardized) }) {
+            selectTab(at: index)
+            return
+        }
+        open(.screen(.file(standardized)), .newTab)
+    }
+
+    func announce(_ message: String) {
+        show(message)
     }
 
     @discardableResult
@@ -431,6 +449,7 @@ final class Workspace: ObservableObject {
             case .screen(.settings): controller.showSettings()
             case let .screen(.tasks(scope)): controller.showTasks(scope)
             case .screen(.picker): controller.showPicker()
+            case let .screen(.file(path)): controller.openFile(path: path)
             case .tab, nil:
                 break
             }

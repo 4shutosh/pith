@@ -74,6 +74,8 @@ To build and install a standalone `Pith.app` bundle (with icon and embedded reso
 ./scripts/build-macos-app.sh --dmg               # also creates dist/Pith-<version>.dmg
 ```
 
+The bundle registers Pith as a viewer for Markdown files. To make it the default app for `.md` files, run **Make Pith the Default Markdown Viewer** from ⌘K (or Settings → Import & Export) in the installed app; it has no effect under `swift run`, which is not a bundle. Files opened this way are shown read-only and never enter the tree.
+
 Pass `--skip-rust` to reuse the existing XCFramework, or `--regenerate-icon` to rebuild `apps/macos/Resources/AppIcon.icns` from `scripts/generate-icon.swift`.
 
 ## Check your work

@@ -1652,6 +1652,65 @@ impl From<DocumentParagraphStyle> for FfiDocumentParagraphStyle {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiMarkdownParagraph {
+    pub start: u32,
+    pub end: u32,
+    pub style: FfiDocumentParagraphStyle,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiMarkdownHeading {
+    pub level: u8,
+    pub title: String,
+    pub slug: String,
+    pub offset: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiMarkdownFile {
+    pub properties: Vec<FfiBlockProp>,
+    pub text: String,
+    pub paragraphs: Vec<FfiMarkdownParagraph>,
+    pub headings: Vec<FfiMarkdownHeading>,
+}
+
+impl From<pith_md::MarkdownFile> for FfiMarkdownFile {
+    fn from(file: pith_md::MarkdownFile) -> Self {
+        Self {
+            properties: file.properties.into_iter().map(Into::into).collect(),
+            text: file.view.text,
+            paragraphs: file
+                .view
+                .paragraphs
+                .into_iter()
+                .map(|paragraph| FfiMarkdownParagraph {
+                    start: paragraph.start,
+                    end: paragraph.end,
+                    style: paragraph.style.into(),
+                })
+                .collect(),
+            headings: file
+                .view
+                .headings
+                .into_iter()
+                .map(|heading| FfiMarkdownHeading {
+                    level: heading.level,
+                    title: heading.title,
+                    slug: heading.slug,
+                    offset: heading.offset,
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct FfiTextMatch {
+    pub start: u32,
+    pub len: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiMarkdownImportReport {
     pub files_scanned: u64,
     pub pages_imported: u64,
@@ -1940,6 +1999,16 @@ impl PithGraph {
             |done, total| progress.on_progress(done as u64, total as u64),
         )?;
         Ok(report.into())
+    }
+
+    pub fn read_markdown_file(&self, path: String) -> Result<FfiMarkdownFile, FfiError> {
+        let store = self.store.lock().map_err(|_| FfiError::LockPoisoned)?;
+        Ok(pith_md::read_markdown_file(&store, std::path::Path::new(&path))?.into())
+    }
+
+    pub fn view_markdown(&self, markdown: String) -> Result<FfiMarkdownFile, FfiError> {
+        let store = self.store.lock().map_err(|_| FfiError::LockPoisoned)?;
+        Ok(pith_md::view_markdown(&store, &markdown)?.into())
     }
 
     pub fn set_page_document_mode(
@@ -2903,6 +2972,14 @@ pub fn document_list_indent(
 ) -> Option<FfiRangeEdit> {
     pith_core::document::document_list_indent(&paragraph, start, end, outdent)
         .map(|(text, start, end)| FfiRangeEdit { text, start, end })
+}
+
+#[uniffi::export]
+pub fn find_in_markdown(text: String, query: String) -> Vec<FfiTextMatch> {
+    pith_core::document::find_in_markdown(&text, &query)
+        .into_iter()
+        .map(|(start, len)| FfiTextMatch { start, len })
+        .collect()
 }
 
 #[uniffi::export]

@@ -28,7 +28,7 @@ pub use changes::{ChangeCursor, GraphChanges};
 pub use document::{
     DocumentBaseParagraph, DocumentCaret, DocumentDiagram, DocumentEditResult, DocumentLine,
     DocumentParagraph, DocumentParagraphStyle, DocumentPatch, DocumentRun, DocumentTable,
-    DocumentView, LineKind,
+    DocumentView, LineKind, MarkdownHeading, MarkdownParagraph, MarkdownView,
 };
 pub use editor::DropPlacement;
 pub use error::{Error, Result};

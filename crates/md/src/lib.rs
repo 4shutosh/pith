@@ -65,5 +65,6 @@ pub use logseq::{
     import_logseq_db_with_progress,
 };
 pub use markdown::{
-    MarkdownImportOptions, MarkdownImportReport, import_markdown, import_markdown_with_progress,
+    MarkdownFile, MarkdownImportOptions, MarkdownImportReport, import_markdown,
+    import_markdown_with_progress, read_markdown_file, view_markdown,
 };

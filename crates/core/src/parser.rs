@@ -855,16 +855,26 @@ fn scan_markdown_link(text: &str, start: usize) -> Option<(&str, &str, usize)> {
     }
     let close_paren = after_bracket[1..].find(')')?;
     let url = &after_bracket[1..1 + close_paren];
-    if url.is_empty()
-        || url.contains(char::is_whitespace)
-        || !(url.starts_with("https://")
-            || url.starts_with("http://")
-            || url.starts_with("mailto:"))
-    {
+    if url.is_empty() || url.contains(char::is_whitespace) || !is_link_target(url) {
         return None;
     }
     let end = start + 1 + close_bracket + 2 + close_paren + 1;
     Some((label, url, end))
+}
+
+fn is_link_target(url: &str) -> bool {
+    url.starts_with("https://")
+        || url.starts_with("http://")
+        || url.starts_with("mailto:")
+        || url.starts_with("file://")
+        || (url.starts_with('#') && url.len() > 1)
+        || (url.contains(['/', '.']) && !has_scheme(url))
+}
+
+fn has_scheme(url: &str) -> bool {
+    url.split(['/', '#', '?'])
+        .next()
+        .is_some_and(|head| head.contains(':'))
 }
 
 fn scan_autolink(text: &str, start: usize) -> Option<usize> {
@@ -1601,7 +1611,10 @@ const TAG_OPENERS: &[char] = &[
 fn is_tag_boundary(content: &str, hash_idx: usize) -> bool {
     match content[..hash_idx].chars().next_back() {
         None => true,
-        Some(prev) => prev.is_whitespace() || TAG_OPENERS.contains(&prev),
+        Some(prev) => {
+            (prev.is_whitespace() || TAG_OPENERS.contains(&prev))
+                && !content[..hash_idx].ends_with("](")
+        }
     }
 }
 

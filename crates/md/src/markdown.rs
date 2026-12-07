@@ -2,10 +2,10 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use pith_core::document::{normalize_line_endings, split_markdown_blocks};
+use pith_core::document::{MarkdownView, normalize_line_endings, split_markdown_blocks};
 use pith_core::order;
 use pith_core::parser::{self, RefTarget, Span};
-use pith_core::{Id, Op, Origin, Store, TxMeta};
+use pith_core::{BlockProp, Id, Op, Origin, Store, TxMeta};
 use serde::Serialize;
 
 use crate::{Error, Result};
@@ -199,6 +199,27 @@ where
 
     let _ = on_progress(total, total);
     Ok(report)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarkdownFile {
+    pub properties: Vec<BlockProp>,
+    pub view: MarkdownView,
+}
+
+pub fn read_markdown_file(store: &Store, path: &Path) -> Result<MarkdownFile> {
+    let bytes = fs::read(path)?;
+    view_markdown(store, &String::from_utf8_lossy(&bytes))
+}
+
+pub fn view_markdown(store: &Store, raw: &str) -> Result<MarkdownFile> {
+    let stripped = raw.strip_prefix('\u{feff}').unwrap_or(raw);
+    let normalized = normalize_line_endings(stripped);
+    let (property_lines, body, _) = split_yaml_frontmatter(&normalized);
+    let properties = store.render_markdown_properties(&property_lines.join("\n"))?;
+    let (body, _) = normalize_wikilinks(body);
+    let view = store.render_markdown(&body)?;
+    Ok(MarkdownFile { properties, view })
 }
 
 fn source_key_for(file_path: &Path, root: &Path) -> String {

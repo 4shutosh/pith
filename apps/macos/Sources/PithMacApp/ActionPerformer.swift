@@ -190,6 +190,21 @@ struct ActionPerformer {
             TransferFilePanels.pickExportDirectory { path in
                 controller.startMarkdownExport(outDir: path)
             }
+        case .openMarkdownFile:
+            MarkdownAssociation.pickFile { path in
+                if let workspace {
+                    workspace.openFile(path)
+                } else {
+                    controller.openFile(path: path)
+                }
+            }
+        case .revealFileInFinder:
+            guard let path = controller.listScreen?.filePath else { return }
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+        case .makeDefaultMarkdownViewer:
+            MarkdownAssociation.claim { outcome in
+                workspace?.announce(outcome.message)
+            }
         case .copyPageLink:
             guard controller.isAvailable(.copyPageLink), let page = controller.currentPage else { return }
             NSPasteboard.general.clearContents()

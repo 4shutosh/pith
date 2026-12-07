@@ -1302,6 +1302,60 @@ struct ProjectedBlock {
     end: u32,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarkdownParagraph {
+    pub start: u32,
+    pub end: u32,
+    pub style: DocumentParagraphStyle,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarkdownHeading {
+    pub level: u8,
+    pub title: String,
+    pub slug: String,
+    pub offset: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarkdownView {
+    pub text: String,
+    pub paragraphs: Vec<MarkdownParagraph>,
+    pub headings: Vec<MarkdownHeading>,
+}
+
+pub fn markdown_paragraphs(markdown: &str) -> Vec<String> {
+    split_markdown_blocks(markdown)
+        .into_iter()
+        .map(|block| block.trim_matches('\n').to_string())
+        .filter(|block| !block.trim().is_empty())
+        .collect()
+}
+
+pub fn heading_slug(title: &str) -> String {
+    title
+        .trim()
+        .chars()
+        .filter_map(|ch| {
+            if ch.is_alphanumeric() || ch == '-' || ch == '_' {
+                Some(ch.to_lowercase().collect::<String>())
+            } else if ch == ' ' {
+                Some("-".to_string())
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+pub fn find_in_markdown(text: &str, query: &str) -> Vec<(u32, u32)> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    parser::find_case_insensitive_matches(text, trimmed)
+}
+
 impl Store {
     pub fn document_mode_ops(&self, page_id: Id, document_mode: bool) -> Result<Vec<Op>> {
         let page = self
@@ -1475,6 +1529,68 @@ impl Store {
             lines: layout.lines,
             tables,
             diagrams,
+        })
+    }
+
+    pub fn render_markdown_properties(&self, property_lines: &str) -> Result<Vec<BlockProp>> {
+        let mut title_cache = HashMap::new();
+        Ok(derive::render_block_props_and_body(self.conn(), &mut title_cache, property_lines)?.0)
+    }
+
+    pub fn render_markdown(&self, markdown: &str) -> Result<MarkdownView> {
+        let mut text = String::new();
+        let mut paragraphs = Vec::new();
+        let mut headings = Vec::new();
+        let mut slug_uses: HashMap<String, u32> = HashMap::new();
+        let mut title_cache = HashMap::new();
+        let mut offset: u32 = 0;
+        for segment in markdown_paragraphs(markdown) {
+            if !paragraphs.is_empty() {
+                text.push_str("\n\n");
+                offset += 2;
+            }
+            let style = self.style_document_paragraph(&segment, 0)?;
+            let chars: Vec<char> = segment.chars().collect();
+            for line in &style.lines {
+                let LineKind::Heading { level } = line.kind else {
+                    continue;
+                };
+                let from = (line.start + u32::from(level) + 1) as usize;
+                let to = ((line.start + line.len) as usize).min(chars.len());
+                let source: String = chars[from.min(to)..to].iter().collect();
+                let spans = derive::render_spans(self.conn(), &mut title_cache, &source)?;
+                let title = display::block_display(&spans, &BlockKind::Paragraph)
+                    .text()
+                    .trim()
+                    .to_string();
+                let base = heading_slug(&title);
+                let uses = slug_uses.entry(base.clone()).or_insert(0);
+                let slug = if *uses == 0 {
+                    base
+                } else {
+                    format!("{base}-{uses}")
+                };
+                *uses += 1;
+                headings.push(MarkdownHeading {
+                    level,
+                    title,
+                    slug,
+                    offset: offset + line.start,
+                });
+            }
+            let len = chars.len() as u32;
+            paragraphs.push(MarkdownParagraph {
+                start: offset,
+                end: offset + len,
+                style,
+            });
+            text.push_str(&segment);
+            offset += len;
+        }
+        Ok(MarkdownView {
+            text,
+            paragraphs,
+            headings,
         })
     }
 

@@ -11,6 +11,7 @@ public enum NavTarget: Equatable {
     case journals
     case newPage
     case tasks(TaskScope)
+    case file(String)
 
     var pageId: String? {
         if case let .page(id, _) = self { return id }
@@ -51,9 +52,15 @@ public enum ListScreen: Equatable {
     case settings
     case tasks(TaskScope)
     case picker
+    case file(String)
 
     public var taskScope: TaskScope? {
         if case let .tasks(scope) = self { return scope }
+        return nil
+    }
+
+    public var filePath: String? {
+        if case let .file(path) = self { return path }
         return nil
     }
 }
@@ -90,6 +97,7 @@ public final class OutlinerController: ObservableObject {
     @Published public var rows: [FfiFlatBlockRow] = []
     @Published public var totalVisible: UInt64 = 0
     public let document: DocumentSession
+    public let file: MarkdownFileModel
     @Published public private(set) var earlierRowsAnchor: EarlierRowsAnchor?
     @Published public var linkedReferences: [FfiLinkedReferenceGroup] = []
 
@@ -106,6 +114,9 @@ public final class OutlinerController: ObservableObject {
         didSet {
             if listScreen?.taskScope == nil && tasks.scope != nil {
                 tasks.close()
+            }
+            if oldValue?.filePath != nil && listScreen?.filePath == nil {
+                closeFind()
             }
             if (oldValue == .picker) != (listScreen == .picker) {
                 pickerChanged?()
@@ -245,6 +256,7 @@ public final class OutlinerController: ObservableObject {
         self.worker = worker ?? GraphWorker(graph: graph)
         self.background = background ?? GraphWorker(graph: graph, qos: .utility)
         self.document = DocumentSession(graph: graph, worker: self.worker)
+        self.file = MarkdownFileModel(worker: self.worker)
         self.shortcuts = shortcuts ?? ShortcutStore.shared
         self.actor = actor
         self.today = today
@@ -265,6 +277,10 @@ public final class OutlinerController: ObservableObject {
             },
             autoStart: autoStartSync
         )
+        file.onLoaded = { [weak self] in
+            guard let self, self.find.isOpen, self.listScreen?.filePath != nil else { return }
+            self.refreshFindMatches(jumpToActive: false)
+        }
         document.host = DocumentSession.Host(
             meta: { [weak self] summary, group in
                 FfiTxMeta(writer: .user, actor: self?.actor ?? actor, session: nil, summary: summary, undoGroup: group)
@@ -376,7 +392,7 @@ public final class OutlinerController: ObservableObject {
         case .settings: return .settings
         case .tasks(.open): return .tasks
         case let .tasks(.tag(id)): return .tag(id)
-        case .picker: return nil
+        case .picker, .file: return nil
         case nil: break
         }
         if let page = currentPage, page.tracked, zoomedBlockId == nil {
@@ -1060,6 +1076,33 @@ public final class OutlinerController: ObservableObject {
         forgetHistory()
     }
 
+    public func openFile(path: String, anchor: String? = nil) {
+        let standardized = (path as NSString).standardizingPath
+        record("open file")
+        if listScreen != .file(standardized), openInterceptor?(.screen(.file(standardized))) == true { return }
+        pushHistoryIfNeeded(for: .file(standardized))
+        clearSelection()
+        leaveBlock()
+        closeFind()
+        isJournalStream = false
+        listScreen = .file(standardized)
+        file.open(path: standardized, anchor: anchor)
+    }
+
+    public func followFileLink(_ raw: String) -> URL? {
+        guard let path = listScreen?.filePath, let target = MarkdownLink.resolve(raw, from: path) else { return nil }
+        switch target {
+        case let .anchor(anchor):
+            file.scroll(toAnchor: anchor)
+            return nil
+        case let .markdown(path, anchor):
+            openFile(path: path, anchor: anchor)
+            return nil
+        case let .external(url):
+            return url
+        }
+    }
+
     public func showShortcuts() {
         pushHistoryIfNeeded(for: .shortcuts)
         clearSelection()
@@ -1154,7 +1197,9 @@ public final class OutlinerController: ObservableObject {
         let editablePage = onPage && !isJournalStream && (currentPage.map { $0.journalDay == nil } ?? false)
         let inOutliner = listScreen == nil && (!rows.isEmpty || selectedPageId != nil)
         switch action {
-        case .findInPage: return inOutliner
+        case .findInPage: return inOutliner || listScreen?.filePath != nil
+        case .revealFileInFinder: return listScreen?.filePath != nil
+        case .openMarkdownFile, .makeDefaultMarkdownViewer: return true
         case .expandAll, .collapseAll: return inOutliner && selectedPageId != nil && !isDocumentPage
         case .convertToDocument: return editablePage && currentPage?.documentMode == false
         case .insertTable: return isDocumentPage
@@ -1242,6 +1287,7 @@ public final class OutlinerController: ObservableObject {
         case .openPalette, .searchShortcuts, .toggleSidebar, .toggleTheme, .cycleTask, .bold, .italic, .strikethrough,
              .highlight, .moveBlockUp, .moveBlockDown, .toggleBlockCollapse, .copyBlockMarkdown, .copyPageLink,
              .importLogseqGraph, .importMarkdown, .exportMarkdown, .newTree, .openTree,
+             .openMarkdownFile, .makeDefaultMarkdownViewer, .revealFileInFinder,
              .newTab, .previousTab, .nextTab, .splitRight, .splitDown, .closePane, .maximizePane,
              .focusPaneLeft, .focusPaneRight, .focusPaneUp, .focusPaneDown:
             break
@@ -1445,7 +1491,7 @@ public final class OutlinerController: ObservableObject {
     }
 
     public func openFind() {
-        guard listScreen == nil else { return }
+        guard listScreen == nil || listScreen?.filePath != nil else { return }
         find.isOpen = true
         refreshFindMatches(jumpToActive: false)
     }
@@ -1485,7 +1531,11 @@ public final class OutlinerController: ObservableObject {
         }
         run {
             var found: [FfiPageMatch] = []
-            if isJournalStream && zoomedBlockId == nil {
+            if listScreen?.filePath != nil {
+                found = findInMarkdown(text: file.file?.text ?? "", query: trimmed).map {
+                    FfiPageMatch(blockId: "", start: $0.start, len: $0.len)
+                }
+            } else if isJournalStream && zoomedBlockId == nil {
                 for section in journalSections {
                     if let pid = section.pageId {
                         found.append(contentsOf: try graph.findInPage(pageId: pid, rootBlockId: nil, query: trimmed))
@@ -1510,7 +1560,7 @@ public final class OutlinerController: ObservableObject {
     }
 
     private func scrollToActiveFindMatch() {
-        guard let match = find.activeMatch else { return }
+        guard let match = find.activeMatch, listScreen?.filePath == nil else { return }
         if isDocumentPage {
             find.reveal(match.blockId)
             return
@@ -1634,6 +1684,7 @@ public final class OutlinerController: ObservableObject {
         if listScreen == .allPages { return .allPages }
         if listScreen == .shortcuts { return .shortcuts }
         if listScreen == .settings { return .settings }
+        if let path = listScreen?.filePath { return .file(path) }
         if isJournalStream && zoomedBlockId == nil { return .journals }
         if let id = selectedPageId { return .page(id: id, zoomedBlockId: zoomedBlockId) }
         if let title = pendingJournalTitle { return .pendingJournal(title: title) }
@@ -1698,6 +1749,9 @@ public final class OutlinerController: ObservableObject {
             listScreen = .shortcuts
         case .settings:
             listScreen = .settings
+        case let .file(path):
+            listScreen = .file(path)
+            file.open(path: path)
         case let .tasks(scope):
             tasks.close()
             tasks.open(scope)
@@ -2705,6 +2759,9 @@ public final class OutlinerController: ObservableObject {
 
     public func pollExternalChanges() {
         refreshToday()
+        if listScreen?.filePath != nil {
+            file.refreshIfChanged()
+        }
         do {
             let currentVersion = try graph.dataVersion()
             guard currentVersion != lastDataVersion else { return }

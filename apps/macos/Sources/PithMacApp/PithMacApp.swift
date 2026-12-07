@@ -442,6 +442,25 @@ struct ContentView: View {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var reopenMainWindow: (() -> Void)?
+    private var pendingFiles: [String] = []
+    var openFiles: (([String]) -> Void)? {
+        didSet { deliverPendingFiles() }
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        pendingFiles.append(contentsOf: urls.filter(\.isFileURL).map(\.path))
+        deliverPendingFiles()
+    }
+
+    private func deliverPendingFiles() {
+        guard let openFiles, !pendingFiles.isEmpty else { return }
+        let files = pendingFiles
+        pendingFiles = []
+        if !NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeMain }) {
+            reopenMainWindow?()
+        }
+        openFiles(files)
+    }
 
     func applicationDidBecomeActive(_ notification: Notification) {
         FlightRecorder.shared.note("app active")
@@ -761,6 +780,11 @@ struct PithMacApp: App {
                 .preferredColorScheme(themeMode.colorScheme)
                 .onAppear {
                     appDelegate.reopenMainWindow = { openWindow(id: "main") }
+                    appDelegate.openFiles = { paths in
+                        for path in paths {
+                            bootstrap.workspace?.openFile(path)
+                        }
+                    }
                     NSApp.appearance = themeMode.appearance
                 }
                 .onChange(of: themeMode) { NSApp.appearance = $0.appearance }
