@@ -175,6 +175,22 @@ pub struct Backlink {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkedReferenceItem {
+    pub block_id: Id,
+    pub kind: String,
+    pub ancestors: Vec<Crumb>,
+    pub rows: Vec<FlatBlockRow>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkedReferenceGroup {
+    pub page_id: Id,
+    pub page_title: String,
+    pub journal_day: Option<i32>,
+    pub items: Vec<LinkedReferenceItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RenderedSpan {
     Text(String),
     Code(String),

@@ -46,6 +46,6 @@ pub use tasks::{
 pub use types::{
     ApplyResult, Backlink, Block, BlockContext, BlockKind, BlockLocation, BlockProp, ChangeEntry,
     ChangeFeed, ContextLine, Crumb, EditOutcome, FlatBlockRow, JournalActivity, LinkPreview,
-    OpRecord, Origin, Page, PageMatch, PageSummary, PageWindow, PreviewLine, PropRecord,
-    RenderedSpan, SearchHit, TxMeta, TxnRecord, UnlinkedRef,
+    LinkedReferenceGroup, LinkedReferenceItem, OpRecord, Origin, Page, PageMatch, PageSummary,
+    PageWindow, PreviewLine, PropRecord, RenderedSpan, SearchHit, TxMeta, TxnRecord, UnlinkedRef,
 };

@@ -14,10 +14,10 @@ use pith_core::{
     ApplyResult, Backlink, BlockContext, BlockKind, BlockLocation, BlockProp, ChangeCursor,
     ChangeEntry, ChangeFeed, ContextLine, DocumentBaseParagraph, DocumentDiagram, DocumentLine,
     DocumentParagraph, DocumentParagraphStyle, DocumentRun, DocumentTable, DocumentView,
-    DropPlacement, EditOutcome, Error, FlatBlockRow, GraphChanges, Id, LineKind, LinkPreview, Op,
-    Origin, Page, PageMatch, PageSummary, PageWindow, PreviewLine, RenderedSpan, SearchHit, Store,
-    TaskCounts, TaskFilter, TaskItem, TaskRollup, TaskState, TrackedTag, TxMeta, UnlinkedRef,
-    order,
+    DropPlacement, EditOutcome, Error, FlatBlockRow, GraphChanges, Id, LineKind, LinkPreview,
+    LinkedReferenceGroup, LinkedReferenceItem, Op, Origin, Page, PageMatch, PageSummary,
+    PageWindow, PreviewLine, RenderedSpan, SearchHit, Store, TaskCounts, TaskFilter, TaskItem,
+    TaskRollup, TaskState, TrackedTag, TxMeta, UnlinkedRef, order,
 };
 use thiserror::Error;
 use uuid::Uuid;
@@ -1097,6 +1097,51 @@ impl From<Backlink> for FfiBacklink {
             kind: b.kind,
             rendered_content: b.rendered_content,
             spans: b.spans.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiLinkedReferenceItem {
+    pub block_id: String,
+    pub kind: String,
+    pub ancestors: Vec<FfiCrumb>,
+    pub rows: Vec<FfiFlatBlockRow>,
+}
+
+impl From<LinkedReferenceItem> for FfiLinkedReferenceItem {
+    fn from(item: LinkedReferenceItem) -> Self {
+        Self {
+            block_id: item.block_id.to_string(),
+            kind: item.kind,
+            ancestors: item
+                .ancestors
+                .into_iter()
+                .map(|c| FfiCrumb {
+                    block_id: c.block_id.map(|id| id.to_string()),
+                    label: c.label,
+                })
+                .collect(),
+            rows: item.rows.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiLinkedReferenceGroup {
+    pub page_id: String,
+    pub page_title: String,
+    pub journal_day: Option<i32>,
+    pub items: Vec<FfiLinkedReferenceItem>,
+}
+
+impl From<LinkedReferenceGroup> for FfiLinkedReferenceGroup {
+    fn from(group: LinkedReferenceGroup) -> Self {
+        Self {
+            page_id: group.page_id.to_string(),
+            page_title: group.page_title,
+            journal_day: group.journal_day,
+            items: group.items.into_iter().map(Into::into).collect(),
         }
     }
 }
@@ -2723,6 +2768,19 @@ impl PithGraph {
         let store = self.store.lock().map_err(|_| FfiError::LockPoisoned)?;
         Ok(store
             .backlinks(parsed)?
+            .into_iter()
+            .map(Into::into)
+            .collect())
+    }
+
+    pub fn linked_references(
+        &self,
+        target_id: String,
+    ) -> Result<Vec<FfiLinkedReferenceGroup>, FfiError> {
+        let parsed = parse_id(&target_id)?;
+        let store = self.store.lock().map_err(|_| FfiError::LockPoisoned)?;
+        Ok(store
+            .linked_references(parsed)?
             .into_iter()
             .map(Into::into)
             .collect())

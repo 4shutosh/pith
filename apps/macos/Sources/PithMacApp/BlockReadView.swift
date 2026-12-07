@@ -81,16 +81,37 @@ enum BlockLinkURL {
     }
 }
 
-struct BlockReadView: View {
+struct BlockReadView: View, Equatable {
     let runs: [DisplayRun]
     let closed: Bool
     let kind: FfiBlockKind
     let findMatches: [FfiPageMatch]
     let activeFindOrdinal: Int?
+    let accent: AccentPalette
     let minHeight: CGFloat
     let availableWidth: CGFloat
     let onActivate: (Int) -> Void
     let onShiftClick: () -> Void
+
+    static func == (lhs: BlockReadView, rhs: BlockReadView) -> Bool {
+        lhs.runs == rhs.runs
+            && lhs.closed == rhs.closed
+            && lhs.kind == rhs.kind
+            && lhs.findMatches == rhs.findMatches
+            && lhs.activeFindOrdinal == rhs.activeFindOrdinal
+            && lhs.accent == rhs.accent
+            && lhs.minHeight == rhs.minHeight
+            && lhs.availableWidth == rhs.availableWidth
+    }
+
+    private static let h1Font = Typography.ui(TypeScale.sectionTitle, .bold)
+    private static let h2Font = Typography.ui(TypeScale.searchInput, .bold)
+    private static let h3Font = Typography.ui(TypeScale.block, .bold)
+    private static let h4Font = Typography.ui(TypeScale.block, .semibold)
+    private static let bodyFont = Typography.ui(TypeScale.block)
+    private static let boldFont = Typography.ui(TypeScale.block, .bold)
+    private static let italicFont = Typography.ui(TypeScale.block).italic()
+    private static let codeFont = Typography.mono(TypeScale.code)
 
     private static let h1GlyphHeight: CGFloat = {
         let font = NSFontManager.shared.convert(Typography.nsSans(TypeScale.sectionTitle), toHaveTrait: .boldFontMask)
@@ -124,52 +145,149 @@ struct BlockReadView: View {
         max(0, lineHeight - glyphHeight)
     }
 
+    private var baseFont: Font {
+        switch kind {
+        case let .heading(level):
+            switch level {
+            case 1: return Self.h1Font
+            case 2: return Self.h2Font
+            case 3: return Self.h3Font
+            default: return Self.h4Font
+            }
+        default:
+            return Self.bodyFont
+        }
+    }
+
+    private var baseColor: Color {
+        switch kind {
+        case let .heading(level):
+            return level <= 3 ? Theme.textStrong : Theme.textSecondary
+        case .quote:
+            return Theme.textSecondary
+        case .paragraph, .codeBlock, .divider:
+            return Theme.textPrimary
+        }
+    }
+
+    private var baseKern: CGFloat? {
+        switch kind {
+        case let .heading(level):
+            return level == 1 ? -0.3 : (level == 2 ? -0.2 : nil)
+        default:
+            return nil
+        }
+    }
+
     private var attributed: AttributedString {
-        let ns = BlockStyle.display(
-            runs,
-            closed: closed,
-            kind: kind,
-            findMatches: findMatches,
-            activeFindOrdinal: activeFindOrdinal
-        )
-        let mutable = NSMutableAttributedString(attributedString: ns)
-        let full = NSRange(location: 0, length: mutable.length)
-        mutable.removeAttribute(.baselineOffset, range: full)
-        mutable.removeAttribute(.paragraphStyle, range: full)
+        var result = AttributedString()
+        let isHeading: Bool = if case .heading = kind { true } else { false }
+        let defaultFont = baseFont
+        let defaultColor = baseColor
+        let defaultKern = baseKern
 
-        var linkColors: [(NSRange, NSColor)] = []
-        mutable.enumerateAttributes(in: full) { attrs, range, _ in
-            if let pageId = attrs[.pithPageId] as? String {
-                if let deletedTitle = attrs[.pithDeletedPageTitle] as? String,
-                   let url = BlockLinkURL.url(deletedPageId: pageId, title: deletedTitle) {
-                    mutable.addAttribute(.link, value: url, range: range)
-                } else if let url = BlockLinkURL.url(pageId: pageId) {
-                    mutable.addAttribute(.link, value: url, range: range)
+        for run in runs where !run.display.isEmpty {
+            var segment = AttributedString(run.display)
+            segment.font = defaultFont
+            segment.foregroundColor = defaultColor
+            if let defaultKern {
+                segment.kern = defaultKern
+            }
+
+            switch run.style {
+            case .plain:
+                break
+            case .code:
+                segment.font = Self.codeFont
+                segment.foregroundColor = Theme.codeText
+                segment.backgroundColor = Theme.codeBg
+            case .bracket:
+                segment.foregroundColor = Theme.bullet
+            case .bold:
+                if !isHeading {
+                    segment.font = Self.boldFont
+                    segment.foregroundColor = Theme.textStrong
                 }
-                if let color = attrs[.foregroundColor] as? NSColor {
-                    linkColors.append((range, color))
+            case .italic:
+                if !isHeading {
+                    segment.font = Self.italicFont
                 }
-            } else if let blockId = attrs[.pithBlockRefId] as? String,
-                      let url = BlockLinkURL.url(blockId: blockId) {
-                mutable.addAttribute(.link, value: url, range: range)
-                if let color = attrs[.foregroundColor] as? NSColor {
-                    linkColors.append((range, color))
+            case .strike:
+                segment.strikethroughStyle = Text.LineStyle(pattern: .solid, color: Theme.bullet)
+                segment.foregroundColor = Theme.textSecondary
+            case .highlight:
+                segment.backgroundColor = Theme.selection
+                segment.foregroundColor = Theme.textStrong
+            case let .externalLink(raw):
+                segment.foregroundColor = Theme.link
+                segment.underlineStyle = Text.LineStyle(pattern: .solid, color: Theme.link.opacity(0.45))
+                if let url = URL(string: raw) {
+                    segment.link = url
                 }
-            } else if let raw = attrs[.pithExternalURL] as? String,
-                      let url = URL(string: raw) {
-                mutable.addAttribute(.link, value: url, range: range)
-                if let color = attrs[.foregroundColor] as? NSColor {
-                    linkColors.append((range, color))
+            case let .link(pageId, deleted):
+                if deleted {
+                    segment.foregroundColor = Theme.textTertiary
+                    segment.strikethroughStyle = Text.LineStyle(pattern: .solid, color: Theme.bullet)
+                    if let pageId, let url = BlockLinkURL.url(deletedPageId: pageId, title: run.display) {
+                        segment.link = url
+                    }
+                } else {
+                    segment.foregroundColor = Theme.link
+                    if let pageId, let url = BlockLinkURL.url(pageId: pageId) {
+                        segment.link = url
+                    }
+                }
+            case let .tag(pageId, deleted):
+                if deleted {
+                    segment.foregroundColor = Theme.textTertiary
+                    segment.strikethroughStyle = Text.LineStyle(pattern: .solid, color: Theme.bullet)
+                    if let pageId, let url = BlockLinkURL.url(deletedPageId: pageId, title: run.display) {
+                        segment.link = url
+                    }
+                } else {
+                    segment.foregroundColor = Theme.tag
+                    if let pageId, let url = BlockLinkURL.url(pageId: pageId) {
+                        segment.link = url
+                    }
+                }
+            case let .blockRef(blockId):
+                segment.underlineStyle = Text.LineStyle(pattern: .dash, color: Theme.bullet)
+                if let url = BlockLinkURL.url(blockId: blockId) {
+                    segment.link = url
+                }
+            }
+
+            if closed {
+                segment.foregroundColor = Theme.textTertiary
+                segment.strikethroughStyle = Text.LineStyle(pattern: .solid, color: Theme.bullet)
+            }
+
+            result.append(segment)
+        }
+
+        if !findMatches.isEmpty {
+            let shown = String(result.characters)
+            let scalars = shown.unicodeScalars
+            for (ordinal, match) in findMatches.enumerated() {
+                let startOffset = Int(match.start)
+                let endOffset = Int(match.start + match.len)
+                guard endOffset > startOffset,
+                      let startScalar = scalars.index(scalars.startIndex, offsetBy: startOffset, limitedBy: scalars.endIndex),
+                      let endScalar = scalars.index(scalars.startIndex, offsetBy: endOffset, limitedBy: scalars.endIndex),
+                      let attrStart = AttributedString.Index(startScalar, within: result),
+                      let attrEnd = AttributedString.Index(endScalar, within: result) else {
+                    continue
+                }
+                let range = attrStart..<attrEnd
+                if activeFindOrdinal == ordinal {
+                    result[range].backgroundColor = Theme.accent.opacity(0.45)
+                    result[range].foregroundColor = Theme.textStrong
+                } else {
+                    result[range].backgroundColor = Theme.selection
                 }
             }
         }
 
-        var result = (try? AttributedString(mutable, including: \.appKit)) ?? AttributedString(mutable.string)
-        for (nsRange, color) in linkColors {
-            if let range = Range(nsRange, in: result) {
-                result[range].foregroundColor = Color(nsColor: color)
-            }
-        }
         return result
     }
 

@@ -100,12 +100,12 @@ final class M4dOutlinerTests: XCTestCase {
         await controller.refreshUnlinkedReferences().value
         XCTAssertTrue(controller.unlinked.isLoaded(for: rustPage))
         XCTAssertEqual(controller.unlinked.refs(for: rustPage).count, 1)
-        XCTAssertEqual(controller.backlinks.count, 0)
+        XCTAssertEqual(controller.linkedReferenceCount, 0)
 
         controller.linkUnlinkedReference(blockId: blockId)
         await controller.refreshUnlinkedReferences().value
         XCTAssertEqual(controller.unlinked.refs(for: rustPage).count, 0)
-        XCTAssertEqual(controller.backlinks.count, 1)
+        XCTAssertEqual(controller.linkedReferenceCount, 1)
     }
 
     func testRestoreDeletedPageReopensAndRestoresPage() throws {

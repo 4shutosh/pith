@@ -17,7 +17,8 @@ use crate::tasks::{
 };
 use crate::types::{
     ApplyResult, Backlink, Block, ChangeEntry, ChangeFeed, Crumb, FlatBlockRow, JournalActivity,
-    OpRecord, Origin, Page, PageWindow, PropRecord, SearchHit, TxMeta, TxnRecord,
+    LinkedReferenceGroup, LinkedReferenceItem, OpRecord, Origin, Page, PageWindow, PropRecord,
+    SearchHit, TxMeta, TxnRecord,
 };
 
 pub(crate) struct VisibleBlock {
@@ -532,6 +533,151 @@ impl Store {
 
     pub fn backlinks(&self, target: Id) -> Result<Vec<Backlink>> {
         derive::query_backlinks(&self.conn, target)
+    }
+
+    pub fn linked_references(&self, target: Id) -> Result<Vec<LinkedReferenceGroup>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT r.src_block, b.page_id, p.title, p.journal_day, r.kind
+             FROM refs r
+             JOIN blocks b ON b.id = r.src_block
+             JOIN pages p ON p.id = b.page_id
+             WHERE r.target = ?1 AND b.deleted_at IS NULL AND p.deleted_at IS NULL
+             ORDER BY
+               CASE WHEN p.journal_day IS NOT NULL THEN 0 ELSE 1 END,
+               p.journal_day DESC,
+               p.title_lower ASC,
+               p.id ASC,
+               r.kind ASC",
+        )?;
+        let rows = stmt.query_map(params![target.as_bytes().as_slice()], |r| {
+            Ok((
+                r.get::<_, Vec<u8>>(0)?,
+                r.get::<_, Vec<u8>>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<i32>>(3)?,
+                r.get::<_, String>(4)?,
+            ))
+        })?;
+
+        let mut page_order: Vec<(Id, String, Option<i32>)> = Vec::new();
+        let mut page_matches: HashMap<Id, HashMap<Id, String>> = HashMap::new();
+        for row in rows {
+            let (bid_b, pid_b, page_title, journal_day, kind) = row?;
+            let block_id = Id::from_slice(&bid_b)
+                .ok_or_else(|| Error::InvariantViolation("invalid block id bytes".to_string()))?;
+            let page_id = Id::from_slice(&pid_b)
+                .ok_or_else(|| Error::InvariantViolation("invalid page id bytes".to_string()))?;
+            let entry = page_matches.entry(page_id).or_insert_with(|| {
+                page_order.push((page_id, page_title, journal_day));
+                HashMap::new()
+            });
+            entry.entry(block_id).or_insert(kind);
+        }
+
+        let mut title_cache: HashMap<Id, Option<derive::PageLookup>> = HashMap::new();
+        let mut groups = Vec::with_capacity(page_order.len());
+        for (page_id, page_title, journal_day) in page_order {
+            let Some(matched) = page_matches.get(&page_id) else {
+                continue;
+            };
+            let items = self.linked_reference_items_in_page(page_id, matched, &mut title_cache)?;
+            if !items.is_empty() {
+                groups.push(LinkedReferenceGroup {
+                    page_id,
+                    page_title,
+                    journal_day,
+                    items,
+                });
+            }
+        }
+        Ok(groups)
+    }
+
+    fn linked_reference_items_in_page(
+        &self,
+        page_id: Id,
+        matched: &HashMap<Id, String>,
+        title_cache: &mut HashMap<Id, Option<derive::PageLookup>>,
+    ) -> Result<Vec<LinkedReferenceItem>> {
+        let live_blocks = self.list_live_blocks(page_id)?;
+        let mut by_parent: HashMap<Option<Id>, Vec<&Block>> = HashMap::new();
+        for block in &live_blocks {
+            by_parent.entry(block.parent_id).or_default().push(block);
+        }
+        let rollups = tasks::page_rollups(&self.conn, page_id)?;
+        let mut items = Vec::new();
+        let mut ancestors: Vec<&Block> = Vec::new();
+        let mut stack: Vec<(&Block, usize)> = Vec::new();
+        if let Some(roots) = by_parent.get(&None) {
+            for &root in roots.iter().rev() {
+                stack.push((root, 0));
+            }
+        }
+
+        while let Some((block, depth)) = stack.pop() {
+            ancestors.truncate(depth);
+            if let Some(kind) = matched.get(&block.id) {
+                let mut crumbs = Vec::with_capacity(ancestors.len());
+                for ancestor in &ancestors {
+                    let rendered = derive::render_content_with_cache(
+                        &self.conn,
+                        title_cache,
+                        &ancestor.content,
+                    )?;
+                    crumbs.push(Crumb {
+                        block_id: Some(ancestor.id),
+                        label: crate::snippet::crumb(&rendered),
+                    });
+                }
+                let rows =
+                    self.linked_reference_subtree(block, &by_parent, &rollups, title_cache)?;
+                items.push(LinkedReferenceItem {
+                    block_id: block.id,
+                    kind: kind.clone(),
+                    ancestors: crumbs,
+                    rows,
+                });
+                continue;
+            }
+            if let Some(kids) = by_parent.get(&Some(block.id)) {
+                ancestors.push(block);
+                for &child in kids.iter().rev() {
+                    stack.push((child, depth + 1));
+                }
+            }
+        }
+        Ok(items)
+    }
+
+    fn linked_reference_subtree(
+        &self,
+        root: &Block,
+        by_parent: &HashMap<Option<Id>, Vec<&Block>>,
+        rollups: &HashMap<Id, tasks::TaskRollup>,
+        title_cache: &mut HashMap<Id, Option<derive::PageLookup>>,
+    ) -> Result<Vec<FlatBlockRow>> {
+        let mut rows = Vec::new();
+        let mut stack: Vec<(&Block, u32)> = vec![(root, 0)];
+        while let Some((block, depth)) = stack.pop() {
+            let children = by_parent.get(&Some(block.id));
+            let has_children = children.is_some_and(|c| !c.is_empty());
+            rows.push(self.flat_row(
+                block,
+                None,
+                depth,
+                has_children,
+                rollups.get(&block.id).copied(),
+                title_cache,
+            )?);
+            if !block.collapsed
+                && let Some(kids) = children
+            {
+                for &child in kids.iter().rev() {
+                    stack.push((child, depth + 1));
+                }
+            }
+        }
+        Ok(rows)
     }
 
     pub fn find_props(&self, key: &str, value: Option<&str>) -> Result<Vec<PropRecord>> {

@@ -91,7 +91,11 @@ public final class OutlinerController: ObservableObject {
     @Published public var totalVisible: UInt64 = 0
     public let document: DocumentSession
     @Published public private(set) var earlierRowsAnchor: EarlierRowsAnchor?
-    @Published public var backlinks: [FfiBacklink] = []
+    @Published public var linkedReferences: [FfiLinkedReferenceGroup] = []
+
+    public var linkedReferenceCount: Int {
+        linkedReferences.reduce(0) { $0 + $1.items.count }
+    }
     @Published public var focusedBlockId: String?
     @Published public var selectedBlockIds: Set<String> = []
     public var draftText: String = ""
@@ -799,11 +803,11 @@ public final class OutlinerController: ObservableObject {
 
     private func refreshPageExtras(unlinked: Bool) throws {
         guard listScreen == nil, !isJournalStream || zoomedBlockId != nil, let pageId = selectedPageId else {
-            update(\.backlinks, to: [])
+            update(\.linkedReferences, to: [])
             return
         }
         let targetId = zoomedBlockId ?? pageId
-        update(\.backlinks, to: try graph.backlinks(targetId: targetId))
+        update(\.linkedReferences, to: try graph.linkedReferences(targetId: targetId))
         guard zoomedBlockId == nil, currentPage?.journalDay == nil else { return }
         if unlinked || !self.unlinked.isLoaded(for: pageId) {
             refreshUnlinkedReferences()
@@ -2256,11 +2260,25 @@ public final class OutlinerController: ObservableObject {
         }
     }
 
+    private func blockRowInView(_ blockId: String) -> FfiFlatBlockRow? {
+        if let row = rows.first(where: { $0.id == blockId }) {
+            return row
+        }
+        for group in linkedReferences {
+            for item in group.items {
+                if let row = item.rows.first(where: { $0.id == blockId }) {
+                    return row
+                }
+            }
+        }
+        return nil
+    }
+
     public func toggleTaskDone(_ blockId: String) {
         if focusedBlockId == blockId {
             flushDraft()
         }
-        guard let row = rows.first(where: { $0.id == blockId }) else { return }
+        guard let row = blockRowInView(blockId) else { return }
         let baseVersion = focusedBlockId == blockId ? draftBaseVersion : row.version
         let caretFromEnd = focusedBlockId == blockId ? 0 : nil as Int?
         run {
@@ -2279,7 +2297,7 @@ public final class OutlinerController: ObservableObject {
 
     public func toggleCollapse(_ blockId: String) {
         leaveBlock()
-        guard let row = rows.first(where: { $0.id == blockId }), canToggleCollapse(row) else { return }
+        guard let row = blockRowInView(blockId), canToggleCollapse(row) else { return }
         run {
             _ = try graph.applyOps(
                 ops: [.setCollapsed(id: row.id, collapsed: !row.collapsed)],
@@ -2379,7 +2397,9 @@ public final class OutlinerController: ObservableObject {
 
     public func zoom(into blockId: String) {
         record("zoom", blockId)
-        let pageId = rows.first(where: { $0.id == blockId })?.pageId ?? selectedPageId
+        let pageId = blockRowInView(blockId)?.pageId
+            ?? (try? graph.blockRow(blockId: blockId))?.pageId
+            ?? selectedPageId
         if let pageId {
             pushHistoryIfNeeded(for: .page(id: pageId, zoomedBlockId: blockId))
         }

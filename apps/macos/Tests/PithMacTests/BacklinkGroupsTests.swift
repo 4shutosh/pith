@@ -39,23 +39,67 @@ final class BacklinkGroupsTests: XCTestCase {
             meta: meta
         )
         controller.selectPage(parentId)
-        XCTAssertEqual(controller.backlinks.count, 1)
-        XCTAssertEqual(controller.backlinks.first?.pageTitle, "Other")
+        XCTAssertEqual(controller.linkedReferenceCount, 1)
+        XCTAssertEqual(controller.linkedReferences.first?.pageTitle, "Other")
 
         controller.zoom(into: bulletId)
-        XCTAssertTrue(controller.backlinks.isEmpty)
+        XCTAssertTrue(controller.linkedReferences.isEmpty)
 
         _ = try graph.applyOps(
             ops: [.insertBlock(id: newId(), pageId: otherId, parentId: nil, orderKey: "a1", content: "Refs ((\(bulletId)))")],
             meta: meta
         )
         controller.applyChanges()
-        XCTAssertEqual(controller.backlinks.count, 1)
-        XCTAssertEqual(controller.backlinks.first?.kind, "block")
+        XCTAssertEqual(controller.linkedReferenceCount, 1)
+        XCTAssertEqual(controller.linkedReferences.first?.items.first?.kind, "block")
 
         controller.zoomOutOneLevel()
-        XCTAssertEqual(controller.backlinks.count, 1)
-        XCTAssertEqual(controller.backlinks.first?.kind, "page")
+        XCTAssertEqual(controller.linkedReferenceCount, 1)
+        XCTAssertEqual(controller.linkedReferences.first?.items.first?.kind, "page")
+    }
+
+    @MainActor
+    func testLinkedReferencesExpandCollapseAndZoomIntoSubtreeBlocks() throws {
+        let graph = try PithGraph.openInMemory()
+        let controller = try OutlinerController(graph: graph)
+        let meta = FfiTxMeta(writer: .user, actor: "test", session: nil, summary: "seed", undoGroup: nil)
+
+        controller.openPageByTitle("runable")
+        let targetId = try XCTUnwrap(controller.selectedPageId)
+
+        let journalId = newId()
+        let rootId = newId()
+        let childId = newId()
+        let grandchildId = newId()
+        _ = try graph.applyOps(
+            ops: [
+                .createPage(id: journalId, title: "2026-11-17", journalDay: 20261117, documentMode: false),
+                .insertBlock(id: rootId, pageId: journalId, parentId: nil, orderKey: "a0", content: "[[\(targetId)]]"),
+                .insertBlock(id: childId, pageId: journalId, parentId: rootId, orderKey: "a0", content: "Aryan"),
+                .insertBlock(id: grandchildId, pageId: journalId, parentId: childId, orderKey: "a0", content: "Nested detail"),
+                .setCollapsed(id: childId, collapsed: true),
+            ],
+            meta: meta
+        )
+        controller.applyChanges()
+
+        XCTAssertEqual(controller.linkedReferenceCount, 1)
+        let initialRows = controller.linkedReferences.first?.items.first?.rows ?? []
+        XCTAssertEqual(initialRows.map(\.id), [rootId, childId])
+        XCTAssertEqual(initialRows.map(\.depth), [0, 1])
+
+        controller.toggleCollapse(childId)
+        let expandedRows = controller.linkedReferences.first?.items.first?.rows ?? []
+        XCTAssertEqual(expandedRows.map(\.id), [rootId, childId, grandchildId])
+        XCTAssertEqual(expandedRows.map(\.depth), [0, 1, 2])
+
+        let entries = BacklinkGroups.flatten(controller.linkedReferences)
+        XCTAssertEqual(entries.count, 4)
+
+        controller.zoom(into: childId)
+        XCTAssertEqual(controller.selectedPageId, journalId)
+        XCTAssertEqual(controller.zoomedBlockId, childId)
+        XCTAssertEqual(controller.rows.map(\.id), [childId, grandchildId])
     }
 
     @MainActor

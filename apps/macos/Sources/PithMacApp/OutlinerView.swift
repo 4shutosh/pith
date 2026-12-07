@@ -253,10 +253,19 @@ struct OutlinerView: View {
                 }
             }
 
-            if !controller.backlinks.isEmpty {
-                LinkedReferences(backlinks: controller.backlinks, controller: controller)
-                    .equatable()
-                    .padding(.top, 52)
+            if !controller.linkedReferences.isEmpty {
+                LinkedReferences(
+                    groups: controller.linkedReferences,
+                    totalCount: controller.linkedReferenceCount,
+                    contentWidth: contentWidth,
+                    accent: settings.accent,
+                    showLinkBrackets: settings.showLinkBrackets,
+                    taskMarkStyle: settings.taskMarkStyle,
+                    dateFormat: settings.dateFormat,
+                    controller: controller
+                )
+                .equatable()
+                .padding(.top, 52)
             }
 
             if let pageId = controller.selectedPageId,
@@ -267,7 +276,7 @@ struct OutlinerView: View {
                     controller: controller,
                     model: controller.unlinked,
                     pageId: pageId,
-                    topPadding: controller.backlinks.isEmpty ? 52 : 24
+                    topPadding: controller.linkedReferences.isEmpty ? 52 : 24
                 )
             }
         }
@@ -398,8 +407,8 @@ struct OutlinerView: View {
         if controller.isShowingToday {
             parts.append("Today")
         }
-        if !controller.backlinks.isEmpty {
-            let count = controller.backlinks.count
+        if controller.linkedReferenceCount > 0 {
+            let count = controller.linkedReferenceCount
             parts.append(count == 1 ? "1 linked reference" : "\(count) linked references")
         }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
@@ -667,11 +676,13 @@ private struct OutlineRow: View, Equatable {
                         kind: row.kind,
                         findMatches: findMatches,
                         activeFindOrdinal: activeFindOrdinal,
+                        accent: accent,
                         minHeight: markerHeight,
                         availableWidth: available,
                         onActivate: { controller.focusBlock(row.id, cursorOffset: $0) },
                         onShiftClick: { controller.shiftClickBlock(row.id) }
                     )
+                    .equatable()
 
                     if case .quote = row.kind {
                         HStack(alignment: .top, spacing: 10) {

@@ -29,6 +29,7 @@ final class BlockReadParityTests: XCTestCase {
             kind: kind,
             findMatches: [],
             activeFindOrdinal: nil,
+            accent: .amber,
             minHeight: minHeight,
             availableWidth: width,
             onActivate: { _ in },

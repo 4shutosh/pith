@@ -195,6 +195,7 @@ public enum Theme {
     public static let nsShadow = adaptive(dark: 0x000000, light: 0x1B1916, alpha: 0.30)
     public static let nsClosedText = nsTextTertiary
     public static let nsClosedStrike = nsBullet
+    public static let selection = Color(nsColor: nsSelection)
 
     public static var sidebar: Color { surfaceColor(warmDark: 0x131210, warmLight: 0xF3F1EC, pureDark: 0x000000, pureLight: 0xF5F5F5) }
     public static var canvas: Color { surfaceColor(warmDark: 0x181715, warmLight: 0xFBFAF7, pureDark: 0x0A0A0A, pureLight: 0xFFFFFF) }
