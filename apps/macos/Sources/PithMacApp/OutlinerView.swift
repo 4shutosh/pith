@@ -253,7 +253,8 @@ struct OutlinerView: View {
                 }
             }
 
-            if settings.showLinkedReferences && !controller.linkedReferences.isEmpty {
+            let showLinked = settings.showsLinkedReferences(for: controller.selectedPageId)
+            if showLinked && !controller.linkedReferences.isEmpty {
                 LinkedReferences(
                     groups: controller.linkedReferences,
                     totalCount: controller.linkedReferenceCount,
@@ -268,8 +269,8 @@ struct OutlinerView: View {
                 .padding(.top, 52)
             }
 
-            if settings.showUnlinkedReferences,
-               let pageId = controller.selectedPageId,
+            if let pageId = controller.selectedPageId,
+               settings.showsUnlinkedReferences(for: pageId),
                !controller.isJournalStream,
                controller.zoomedBlockId == nil,
                controller.currentPage?.journalDay == nil {
@@ -277,7 +278,7 @@ struct OutlinerView: View {
                     controller: controller,
                     model: controller.unlinked,
                     pageId: pageId,
-                    topPadding: (settings.showLinkedReferences && !controller.linkedReferences.isEmpty) ? 24 : 52
+                    topPadding: (showLinked && !controller.linkedReferences.isEmpty) ? 24 : 52
                 )
             }
         }
@@ -408,7 +409,7 @@ struct OutlinerView: View {
         if controller.isShowingToday {
             parts.append("Today")
         }
-        if settings.showLinkedReferences, controller.linkedReferenceCount > 0 {
+        if settings.showsLinkedReferences(for: controller.selectedPageId), controller.linkedReferenceCount > 0 {
             let count = controller.linkedReferenceCount
             parts.append(count == 1 ? "1 linked reference" : "\(count) linked references")
         }

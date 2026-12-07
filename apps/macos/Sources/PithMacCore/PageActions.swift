@@ -82,6 +82,9 @@ public enum PageActionMenuBuilder {
 
         let canToggleLinked = controller.isAvailable(.toggleLinkedReferences)
         let canToggleUnlinked = controller.isAvailable(.toggleUnlinkedReferences)
+        let pageId = controller.selectedPageId
+        let showLinked = settings.showsLinkedReferences(for: pageId)
+        let showUnlinked = settings.showsUnlinkedReferences(for: pageId)
 
         let stateSection = PageActionMenuSection(
             id: 0,
@@ -116,7 +119,7 @@ public enum PageActionMenuBuilder {
                     title: "Show Linked References",
                     icon: .linkedRefs,
                     isEnabled: canToggleLinked,
-                    isChecked: settings.showLinkedReferences && canToggleLinked,
+                    isChecked: showLinked && canToggleLinked,
                     badgeCount: linkedCount > 0 && canToggleLinked ? linkedCount : nil,
                     keepsMenuOpen: true
                 ),
@@ -125,7 +128,7 @@ public enum PageActionMenuBuilder {
                     title: "Show Unlinked References",
                     icon: .unlinkedRefs,
                     isEnabled: canToggleUnlinked,
-                    isChecked: settings.showUnlinkedReferences && canToggleUnlinked,
+                    isChecked: showUnlinked && canToggleUnlinked,
                     badgeCount: unlinkedCount > 0 && canToggleUnlinked ? unlinkedCount : nil,
                     keepsMenuOpen: true
                 ),

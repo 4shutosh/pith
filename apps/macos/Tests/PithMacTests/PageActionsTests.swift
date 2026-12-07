@@ -80,8 +80,8 @@ final class PageActionsTests: XCTestCase {
         controller.perform(.toggleFavorite)
         controller.perform(.convertToDocument)
         controller.perform(.toggleTrackedTag)
-        settings.showLinkedReferences = false
-        settings.showUnlinkedReferences = false
+        settings.toggleLinkedReferences(for: pageId)
+        settings.toggleUnlinkedReferences(for: pageId)
 
         let updated = PageActionMenuBuilder.sections(controller: controller, settings: settings).flatMap(\.items)
         XCTAssertEqual(updated[0].title, "Remove from Favorites")
@@ -93,6 +93,11 @@ final class PageActionsTests: XCTestCase {
         XCTAssertFalse(updated[3].isChecked)
         XCTAssertFalse(updated[4].isChecked)
         XCTAssertFalse(updated[5].isEnabled)
+
+        controller.selectPage(otherId)
+        let otherItems = PageActionMenuBuilder.sections(controller: controller, settings: settings).flatMap(\.items)
+        XCTAssertTrue(otherItems[3].isChecked)
+        XCTAssertTrue(otherItems[4].isChecked)
     }
 
     @MainActor
@@ -150,17 +155,26 @@ final class PageActionsTests: XCTestCase {
         controller.showSettings()
         XCTAssertFalse(controller.hasPageActions)
 
-        XCTAssertTrue(settings.showLinkedReferences)
-        XCTAssertTrue(settings.showUnlinkedReferences)
-        settings.showLinkedReferences = false
-        settings.showUnlinkedReferences = false
+        let pageA = newId()
+        let pageB = newId()
+        XCTAssertTrue(settings.showsLinkedReferences(for: pageA))
+        XCTAssertTrue(settings.showsUnlinkedReferences(for: pageA))
+        settings.toggleLinkedReferences(for: pageA)
+        settings.toggleUnlinkedReferences(for: pageA)
+
+        XCTAssertFalse(settings.showsLinkedReferences(for: pageA))
+        XCTAssertFalse(settings.showsUnlinkedReferences(for: pageA))
+        XCTAssertTrue(settings.showsLinkedReferences(for: pageB))
+        XCTAssertTrue(settings.showsUnlinkedReferences(for: pageB))
 
         let reloaded = AppSettings(defaults: defaults)
-        XCTAssertFalse(reloaded.showLinkedReferences)
-        XCTAssertFalse(reloaded.showUnlinkedReferences)
+        XCTAssertFalse(reloaded.showsLinkedReferences(for: pageA))
+        XCTAssertFalse(reloaded.showsUnlinkedReferences(for: pageA))
+        XCTAssertTrue(reloaded.showsLinkedReferences(for: pageB))
+        XCTAssertTrue(reloaded.showsUnlinkedReferences(for: pageB))
 
         reloaded.resetToDefaults()
-        XCTAssertTrue(reloaded.showLinkedReferences)
-        XCTAssertTrue(reloaded.showUnlinkedReferences)
+        XCTAssertTrue(reloaded.showsLinkedReferences(for: pageA))
+        XCTAssertTrue(reloaded.showsUnlinkedReferences(for: pageA))
     }
 }

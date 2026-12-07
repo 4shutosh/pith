@@ -196,11 +196,11 @@ struct ActionPerformer {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString("[[\(page.title)]]", forType: .string)
         case .toggleLinkedReferences:
-            guard controller.isAvailable(.toggleLinkedReferences) else { return }
-            settings.showLinkedReferences.toggle()
+            guard controller.isAvailable(.toggleLinkedReferences), let pageId = controller.selectedPageId else { return }
+            settings.toggleLinkedReferences(for: pageId)
         case .toggleUnlinkedReferences:
-            guard controller.isAvailable(.toggleUnlinkedReferences) else { return }
-            settings.showUnlinkedReferences.toggle()
+            guard controller.isAvailable(.toggleUnlinkedReferences), let pageId = controller.selectedPageId else { return }
+            settings.toggleUnlinkedReferences(for: pageId)
         case .newTree:
             TreeFilePanels.pickNewTree { name, path in
                 bootstrap?.createTree(name: name, path: path)

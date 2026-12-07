@@ -121,15 +121,15 @@ public final class AppSettings: ObservableObject {
         }
     }
 
-    @Published public var showLinkedReferences: Bool {
+    @Published public private(set) var hiddenLinkedReferencePageIds: Set<String> {
         didSet {
-            defaults.set(showLinkedReferences, forKey: showLinkedReferencesKey)
+            defaults.set(Array(hiddenLinkedReferencePageIds).sorted(), forKey: hiddenLinkedReferencesKey)
         }
     }
 
-    @Published public var showUnlinkedReferences: Bool {
+    @Published public private(set) var hiddenUnlinkedReferencePageIds: Set<String> {
         didSet {
-            defaults.set(showUnlinkedReferences, forKey: showUnlinkedReferencesKey)
+            defaults.set(Array(hiddenUnlinkedReferencePageIds).sorted(), forKey: hiddenUnlinkedReferencesKey)
         }
     }
 
@@ -139,8 +139,8 @@ public final class AppSettings: ObservableObject {
     private let surfaceKey = "pith.surface"
     private let dateFormatKey = "pith.dateFormat"
     private let linkBracketsKey = "pith.showLinkBrackets"
-    private let showLinkedReferencesKey = "pith.showLinkedReferences"
-    private let showUnlinkedReferencesKey = "pith.showUnlinkedReferences"
+    private let hiddenLinkedReferencesKey = "pith.hiddenLinkedReferencePages"
+    private let hiddenUnlinkedReferencesKey = "pith.hiddenUnlinkedReferencePages"
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -148,17 +148,43 @@ public final class AppSettings: ObservableObject {
         let storedSurface = defaults.string(forKey: surfaceKey).flatMap(SurfaceStyle.init(rawValue:)) ?? .warm
         let storedDate = defaults.string(forKey: dateFormatKey).flatMap(JournalDateFormat.init(rawValue:)) ?? .iso
         let storedBrackets = defaults.object(forKey: linkBracketsKey) as? Bool ?? true
-        let storedLinkedRefs = defaults.object(forKey: showLinkedReferencesKey) as? Bool ?? true
-        let storedUnlinkedRefs = defaults.object(forKey: showUnlinkedReferencesKey) as? Bool ?? true
+        let storedHiddenLinked = Set(defaults.stringArray(forKey: hiddenLinkedReferencesKey) ?? [])
+        let storedHiddenUnlinked = Set(defaults.stringArray(forKey: hiddenUnlinkedReferencesKey) ?? [])
         self.accent = storedAccent
         self.surface = storedSurface
         self.dateFormat = storedDate
         self.showLinkBrackets = storedBrackets
         self.taskMarkStyle = defaults.string(forKey: taskMarkStyleKey).flatMap(TaskMarkStyle.init(rawValue:)) ?? .arc
-        self.showLinkedReferences = storedLinkedRefs
-        self.showUnlinkedReferences = storedUnlinkedRefs
+        self.hiddenLinkedReferencePageIds = storedHiddenLinked
+        self.hiddenUnlinkedReferencePageIds = storedHiddenUnlinked
         Theme.currentAccent = storedAccent
         Theme.currentSurface = storedSurface
+    }
+
+    public func showsLinkedReferences(for pageId: String?) -> Bool {
+        guard let pageId else { return true }
+        return !hiddenLinkedReferencePageIds.contains(pageId)
+    }
+
+    public func showsUnlinkedReferences(for pageId: String?) -> Bool {
+        guard let pageId else { return true }
+        return !hiddenUnlinkedReferencePageIds.contains(pageId)
+    }
+
+    public func toggleLinkedReferences(for pageId: String) {
+        if hiddenLinkedReferencePageIds.contains(pageId) {
+            hiddenLinkedReferencePageIds.remove(pageId)
+        } else {
+            hiddenLinkedReferencePageIds.insert(pageId)
+        }
+    }
+
+    public func toggleUnlinkedReferences(for pageId: String) {
+        if hiddenUnlinkedReferencePageIds.contains(pageId) {
+            hiddenUnlinkedReferencePageIds.remove(pageId)
+        } else {
+            hiddenUnlinkedReferencePageIds.insert(pageId)
+        }
     }
 
     public func formatJournalTitle(_ raw: String) -> String {
@@ -171,8 +197,8 @@ public final class AppSettings: ObservableObject {
         dateFormat = .iso
         showLinkBrackets = true
         taskMarkStyle = .arc
-        showLinkedReferences = true
-        showUnlinkedReferences = true
+        hiddenLinkedReferencePageIds = []
+        hiddenUnlinkedReferencePageIds = []
     }
 }
 
