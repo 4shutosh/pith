@@ -31,6 +31,7 @@ For notes on prior art, see [research/logseq-db.md](research/logseq-db.md).
 -- content
 pages  (seq INTEGER PRIMARY KEY, id BLOB UNIQUE, title TEXT, title_lower TEXT, journal_day INTEGER NULL,
         document_mode INTEGER DEFAULT 0, favorite INTEGER DEFAULT 0,
+        show_linked_refs INTEGER DEFAULT 1, show_unlinked_refs INTEGER DEFAULT 1,
         tracked INTEGER DEFAULT 0,       -- this page is a tag whose tasks are followed
         default_tag INTEGER DEFAULT 0,   -- tasks with no tag belong here; at most one page
         created_at, updated_at, created_by, updated_by, deleted_at NULL, version INTEGER)
@@ -130,7 +131,7 @@ Markdown export/mirroring runs explicitly (`pith export`) or as a debounced hook
 - **Helpers that compile to content ops:**
   - property set/remove and task-state toggles rewrite the block's text through `update_block` (D2)
   - indent, outdent and move up/down become `move_block`
-- **View-state ops** `set_collapsed` and `set_page_favorite`: persisted and synced, but they do not bump `version` and are not recorded for undo. They are appended to `view_log` instead of `txns`, in the same transaction, so readers and sync see them while undo history and its conflict checks never do.
+- **View-state ops** `set_collapsed`, `set_page_favorite`, `set_page_show_linked_refs` and `set_page_show_unlinked_refs`: persisted and synced, but they do not bump `version` and are not recorded for undo. They are appended to `view_log` instead of `txns`, in the same transaction, so readers and sync see them while undo history and its conflict checks never do.
 
 **Change feed.** A long-lived reader keeps a cursor (the newest `txns` and `view_log` seqs) and asks the core what changed after it. The core answers in viewer terms, derived from the logged ops: pages whose row changed (created, renamed, deleted, restored, favorited, mode changed), pages whose visible tree changed (insert, move from or to, delete, restore, collapse, mode changed), and blocks whose displayed row is stale (edited blocks, plus every block that displays a changed block or page through a ref). It also says whether tasks changed: a task, a block with a tracked tag or a block with tasks below it was written, moved, deleted or restored, a page holding or linked from tasks was renamed, or tag tracking changed. Readers refresh task views only then. Past a fixed number of ops it answers "reload everything" instead of diffing. Readers apply their own writes through the same feed, so there is one refresh path for local, external and synced changes.
 
@@ -257,7 +258,7 @@ Sync is a blind ordered log with client-side compare-and-swap push and client-on
 **Rebase and conflict rules.** When `apply_remote` receives foreign entries while local entries are pending, it runs in one `BEGIN IMMEDIATE` transaction guarded by `pulled_seq == after_seq`:
 1. Record `(id, version, content/title)` for entities touched by pending txns.
 2. Unapply pending txns newest-first (ops in reverse `ops.seq` order; each op's inverse vec in stored order): pending `create_page` and `insert_block` are undone by physically deleting their rows and derived rows; all other ops apply their stored inverses. Pending `txns`, `ops`, `txn_blocks`, and `view_log` rows are deleted and kept in memory (own entries in the pulled batch are treated as remote from here on).
-3. Apply pulled entries in `server_seq` order without canonicalization or version checks, recording remote effects (`content_edited`, `moved`, `deleted`, `created`, `subtree_touched`, `page_touched`, `renamed`). Under sync, view ops (`set_collapsed`, `set_page_favorite`) apply to tombstoned rows as well as live rows so they commute with delete and restore.
+3. Apply pulled entries in `server_seq` order without canonicalization or version checks, recording remote effects (`content_edited`, `moved`, `deleted`, `created`, `subtree_touched`, `page_touched`, `renamed`). Under sync, view ops (`set_collapsed`, `set_page_favorite`, `set_page_show_linked_refs`, `set_page_show_unlinked_refs`) apply to tombstoned rows as well as live rows so they commute with delete and restore.
 4. Re-apply remaining pending txns oldest-first under composable rules with `page_remap` (colliding `create_page` rewritten to remote page id across all later ops and view entries) and `copy_of` (concurrent `update_block` spawns one sibling conflict copy `<local text>\nconflict-of:: ((<block id>))` that absorbs subsequent pending edits to that block). Restores of tombstoned chains run inside a `SAVEPOINT` and roll back if the op is dropped; unplaceable text-carrying ops go to a last-resort home (the page holding the blocked title/journal day, or the txn day's journal page created explicitly).
 5. Re-apply remaining pending view entries (remapped; drop if target row does not exist), restore recorded `version` on entities whose content/title did not change, bump `rebase_epoch` (so `ChangeCursor` yields `reload_all`), advance `pulled_seq` and `head_hash`, verify invariants, and commit.
 

@@ -139,7 +139,7 @@ impl Store {
         self.conn
             .query_row(
                 "SELECT id, title, title_lower, journal_day, document_mode,
-                        created_at, updated_at, created_by, updated_by, deleted_at, version, favorite, tracked, default_tag
+                        created_at, updated_at, created_by, updated_by, deleted_at, version, favorite, tracked, default_tag, show_linked_refs, show_unlinked_refs
                  FROM pages WHERE journal_day = ?1 AND deleted_at IS NULL",
                 params![journal_day],
                 row_to_page,
@@ -219,7 +219,7 @@ impl Store {
         self.conn
             .query_row(
                 "SELECT id, title, title_lower, journal_day, document_mode,
-                        created_at, updated_at, created_by, updated_by, deleted_at, version, favorite, tracked, default_tag
+                        created_at, updated_at, created_by, updated_by, deleted_at, version, favorite, tracked, default_tag, show_linked_refs, show_unlinked_refs
                  FROM pages WHERE id = ?1",
                 params![id.as_bytes().as_slice()],
                 row_to_page,
@@ -233,7 +233,7 @@ impl Store {
         self.conn
             .query_row(
                 "SELECT id, title, title_lower, journal_day, document_mode,
-                        created_at, updated_at, created_by, updated_by, deleted_at, version, favorite, tracked, default_tag
+                        created_at, updated_at, created_by, updated_by, deleted_at, version, favorite, tracked, default_tag, show_linked_refs, show_unlinked_refs
                  FROM pages WHERE title_lower = ?1 AND deleted_at IS NULL",
                 params![lower],
                 row_to_page,
@@ -245,7 +245,7 @@ impl Store {
     pub fn list_live_pages(&self) -> Result<Vec<Page>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, title, title_lower, journal_day, document_mode,
-                    created_at, updated_at, created_by, updated_by, deleted_at, version, favorite, tracked, default_tag
+                    created_at, updated_at, created_by, updated_by, deleted_at, version, favorite, tracked, default_tag, show_linked_refs, show_unlinked_refs
              FROM pages WHERE deleted_at IS NULL ORDER BY title_lower, id",
         )?;
         let rows = stmt.query_map([], row_to_page)?;
@@ -259,7 +259,7 @@ impl Store {
     pub fn journals_before(&self, journal_day: i32, limit: usize) -> Result<Vec<Page>> {
         let sql = format!(
             "SELECT id, title, title_lower, journal_day, document_mode,
-                    created_at, updated_at, created_by, updated_by, deleted_at, version, favorite, tracked, default_tag
+                    created_at, updated_at, created_by, updated_by, deleted_at, version, favorite, tracked, default_tag, show_linked_refs, show_unlinked_refs
              FROM pages
              WHERE deleted_at IS NULL AND journal_day IS NOT NULL AND journal_day < ?1
                AND EXISTS (SELECT 1 FROM blocks WHERE {WRITTEN_BLOCK})
@@ -302,7 +302,7 @@ impl Store {
     pub fn list_journals(&self, limit: usize) -> Result<Vec<Page>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, title, title_lower, journal_day, document_mode,
-                    created_at, updated_at, created_by, updated_by, deleted_at, version, favorite, tracked, default_tag
+                    created_at, updated_at, created_by, updated_by, deleted_at, version, favorite, tracked, default_tag, show_linked_refs, show_unlinked_refs
              FROM pages
              WHERE deleted_at IS NULL AND journal_day IS NOT NULL
              ORDER BY journal_day DESC
@@ -320,7 +320,7 @@ impl Store {
         let mut stmt = self.conn.prepare(
             "SELECT p.id, p.title, p.title_lower, p.journal_day, p.document_mode,
                     p.created_at, p.updated_at, p.created_by, p.updated_by, p.deleted_at,
-                    p.version, p.favorite, p.tracked, p.default_tag,
+                    p.version, p.favorite, p.tracked, p.default_tag, p.show_linked_refs, p.show_unlinked_refs,
                     (SELECT COUNT(*) FROM blocks b
                      WHERE b.page_id = p.id AND b.deleted_at IS NULL),
                     (SELECT COUNT(DISTINCT r.src_block) FROM refs r
@@ -331,8 +331,8 @@ impl Store {
         )?;
         let rows = stmt.query_map([], |row| {
             let page = row_to_page(row)?;
-            let block_count: i64 = row.get(14)?;
-            let backlink_count: i64 = row.get(15)?;
+            let block_count: i64 = row.get(16)?;
+            let backlink_count: i64 = row.get(17)?;
             Ok(crate::types::PageSummary {
                 page,
                 block_count: block_count.max(0) as u64,
@@ -726,7 +726,7 @@ impl Store {
         let by_tag = tasks::counts_by_tag(&tagged);
         let mut stmt = self.conn.prepare(
             "SELECT id, title, title_lower, journal_day, document_mode,
-                    created_at, updated_at, created_by, updated_by, deleted_at, version, favorite, tracked, default_tag
+                    created_at, updated_at, created_by, updated_by, deleted_at, version, favorite, tracked, default_tag, show_linked_refs, show_unlinked_refs
              FROM pages WHERE tracked = 1 AND deleted_at IS NULL ORDER BY title_lower, id",
         )?;
         let rows = stmt.query_map([], row_to_page)?;
@@ -911,7 +911,7 @@ impl Store {
         let mut stmt = self.conn.prepare(
             "SELECT p.id, p.title, p.title_lower, p.journal_day, p.document_mode,
                     p.created_at, p.updated_at, p.created_by, p.updated_by, p.deleted_at, p.version,
-                    p.favorite, p.tracked, p.default_tag, COUNT(DISTINCT r.src_block)
+                    p.favorite, p.tracked, p.default_tag, p.show_linked_refs, p.show_unlinked_refs, COUNT(DISTINCT r.src_block)
              FROM pages p
              JOIN refs r ON r.target = p.id AND r.kind = 'tag'
              JOIN blocks b ON b.id = r.src_block AND b.deleted_at IS NULL
@@ -922,7 +922,7 @@ impl Store {
              LIMIT ?2",
         )?;
         let rows = stmt.query_map(params![needle, limit as i64], |row| {
-            let uses: i64 = row.get(14)?;
+            let uses: i64 = row.get(16)?;
             Ok(TagSuggestion {
                 page: row_to_page(row)?,
                 uses: uses.max(0) as u32,
@@ -940,7 +940,7 @@ impl Store {
         let mut stmt = self.conn.prepare_cached(
             "SELECT p.id, p.title, p.title_lower, p.journal_day, p.document_mode,
                     p.created_at, p.updated_at, p.created_by, p.updated_by, p.deleted_at, p.version,
-                    p.favorite, p.tracked, p.default_tag
+                    p.favorite, p.tracked, p.default_tag, p.show_linked_refs, p.show_unlinked_refs
              FROM pages p
              WHERE p.deleted_at IS NULL AND p.journal_day IS NULL
                AND instr(p.title_lower, ?1) > 0
@@ -1425,7 +1425,7 @@ impl Store {
         if trimmed.is_empty() {
             let mut stmt = self.conn.prepare_cached(
                 "SELECT id, title, title_lower, journal_day, document_mode,
-                        created_at, updated_at, created_by, updated_by, deleted_at, version, favorite, tracked, default_tag
+                        created_at, updated_at, created_by, updated_by, deleted_at, version, favorite, tracked, default_tag, show_linked_refs, show_unlinked_refs
                  FROM pages WHERE deleted_at IS NULL
                  ORDER BY updated_at DESC, title_lower LIMIT ?1",
             )?;
@@ -1438,7 +1438,7 @@ impl Store {
         let upper = format!("{lower}\u{10FFFF}");
         let mut stmt = self.conn.prepare_cached(
             "SELECT id, title, title_lower, journal_day, document_mode,
-                    created_at, updated_at, created_by, updated_by, deleted_at, version, favorite, tracked, default_tag
+                    created_at, updated_at, created_by, updated_by, deleted_at, version, favorite, tracked, default_tag, show_linked_refs, show_unlinked_refs
              FROM pages
              WHERE deleted_at IS NULL AND title_lower >= ?1 AND title_lower <= ?2
              ORDER BY title_lower LIMIT ?3",
@@ -2672,6 +2672,44 @@ pub(crate) fn apply_single_op_with_mode(
                 touched: Vec::new(),
             })
         }
+
+        Op::SetPageShowLinkedRefs { id, show } => {
+            match mode {
+                ApplyMode::Local => {
+                    require_live_page(tx, *id)?;
+                }
+                ApplyMode::Remote => {
+                    fetch_page(tx, *id)?.ok_or(Error::NotFound(*id))?;
+                }
+            }
+            tx.prepare_cached("UPDATE pages SET show_linked_refs = ?1 WHERE id = ?2")?
+                .execute(params![i64::from(*show), id.as_bytes().as_slice()])?;
+
+            Ok(AppliedOp {
+                forward: op.clone(),
+                inverse: Vec::new(),
+                touched: Vec::new(),
+            })
+        }
+
+        Op::SetPageShowUnlinkedRefs { id, show } => {
+            match mode {
+                ApplyMode::Local => {
+                    require_live_page(tx, *id)?;
+                }
+                ApplyMode::Remote => {
+                    fetch_page(tx, *id)?.ok_or(Error::NotFound(*id))?;
+                }
+            }
+            tx.prepare_cached("UPDATE pages SET show_unlinked_refs = ?1 WHERE id = ?2")?
+                .execute(params![i64::from(*show), id.as_bytes().as_slice()])?;
+
+            Ok(AppliedOp {
+                forward: op.clone(),
+                inverse: Vec::new(),
+                touched: Vec::new(),
+            })
+        }
     }
 }
 
@@ -2931,7 +2969,7 @@ fn live_default_tag_other_than(tx: &Connection, id: Id) -> Result<Option<Id>> {
 pub(crate) fn fetch_page(tx: &Connection, id: Id) -> Result<Option<Page>> {
     tx.prepare_cached(
         "SELECT id, title, title_lower, journal_day, document_mode,
-                created_at, updated_at, created_by, updated_by, deleted_at, version, favorite, tracked, default_tag
+                created_at, updated_at, created_by, updated_by, deleted_at, version, favorite, tracked, default_tag, show_linked_refs, show_unlinked_refs
          FROM pages WHERE id = ?1",
     )?
     .query_row(params![id.as_bytes().as_slice()], row_to_page)
@@ -3160,6 +3198,8 @@ fn row_to_page(row: &Row<'_>) -> rusqlite::Result<Page> {
     let favorite: i64 = row.get(11)?;
     let tracked: i64 = row.get(12)?;
     let default_tag: i64 = row.get(13)?;
+    let show_linked_refs: i64 = row.get(14)?;
+    let show_unlinked_refs: i64 = row.get(15)?;
     Ok(Page {
         id,
         title: row.get(1)?,
@@ -3169,6 +3209,8 @@ fn row_to_page(row: &Row<'_>) -> rusqlite::Result<Page> {
         favorite: favorite != 0,
         tracked: tracked != 0,
         default_tag: default_tag != 0,
+        show_linked_refs: show_linked_refs != 0,
+        show_unlinked_refs: show_unlinked_refs != 0,
         created_at: row.get(5)?,
         updated_at: row.get(6)?,
         created_by: row.get(7)?,

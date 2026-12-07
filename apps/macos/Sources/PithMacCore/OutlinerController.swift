@@ -1162,7 +1162,7 @@ public final class OutlinerController: ObservableObject {
         case .toggleFavorite: return onPage && currentPage != nil
         case .renamePage: return editablePage || isNewUnsavedPage
         case .deletePage: return editablePage
-        case .toggleLinkedReferences: return listScreen == nil && !isJournalStream && selectedPageId != nil
+        case .toggleLinkedReferences: return listScreen == nil && !isJournalStream && currentPage != nil
         case .toggleUnlinkedReferences: return editablePage
         case .copyPageLink: return onPage && !isJournalStream && currentPage != nil
         case .previousDay, .nextDay: return isShowingJournal
@@ -1205,6 +1205,10 @@ public final class OutlinerController: ObservableObject {
         case .convertToOutline: convertCurrentPage(toDocument: false)
         case .toggleFavorite:
             if let page = currentPage { toggleFavorite(page.id) }
+        case .toggleLinkedReferences:
+            if let page = currentPage { toggleShowLinkedRefs(page.id) }
+        case .toggleUnlinkedReferences:
+            if let page = currentPage { toggleShowUnlinkedRefs(page.id) }
         case .renamePage:
             beginTitleEdit()
         case .deletePage:
@@ -1237,7 +1241,6 @@ public final class OutlinerController: ObservableObject {
         case .expandSelection: expandSelection()
         case .openPalette, .searchShortcuts, .toggleSidebar, .toggleTheme, .cycleTask, .bold, .italic, .strikethrough,
              .highlight, .moveBlockUp, .moveBlockDown, .toggleBlockCollapse, .copyBlockMarkdown, .copyPageLink,
-             .toggleLinkedReferences, .toggleUnlinkedReferences,
              .importLogseqGraph, .importMarkdown, .exportMarkdown, .newTree, .openTree,
              .newTab, .previousTab, .nextTab, .splitRight, .splitDown, .closePane, .maximizePane,
              .focusPaneLeft, .focusPaneRight, .focusPaneUp, .focusPaneDown:
@@ -1576,6 +1579,28 @@ public final class OutlinerController: ObservableObject {
             _ = try graph.applyOps(
                 ops: [.setPageFavorite(id: page.id, favorite: !page.favorite)],
                 meta: meta(page.favorite ? "unfavorite page" : "favorite page")
+            )
+            applyChanges()
+        }
+    }
+
+    public func toggleShowLinkedRefs(_ pageId: String) {
+        guard let page = library[pageId] else { return }
+        run {
+            _ = try graph.applyOps(
+                ops: [.setPageShowLinkedRefs(id: page.id, show: !page.showLinkedRefs)],
+                meta: meta(page.showLinkedRefs ? "hide linked references" : "show linked references")
+            )
+            applyChanges()
+        }
+    }
+
+    public func toggleShowUnlinkedRefs(_ pageId: String) {
+        guard let page = library[pageId] else { return }
+        run {
+            _ = try graph.applyOps(
+                ops: [.setPageShowUnlinkedRefs(id: page.id, show: !page.showUnlinkedRefs)],
+                meta: meta(page.showUnlinkedRefs ? "hide unlinked references" : "show unlinked references")
             )
             applyChanges()
         }

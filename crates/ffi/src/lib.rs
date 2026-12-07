@@ -239,6 +239,8 @@ pub struct FfiPage {
     pub favorite: bool,
     pub tracked: bool,
     pub default_tag: bool,
+    pub show_linked_refs: bool,
+    pub show_unlinked_refs: bool,
     pub version: i64,
     pub updated_at: i64,
 }
@@ -253,6 +255,8 @@ impl From<Page> for FfiPage {
             favorite: page.favorite,
             tracked: page.tracked,
             default_tag: page.default_tag,
+            show_linked_refs: page.show_linked_refs,
+            show_unlinked_refs: page.show_unlinked_refs,
             version: page.version,
             updated_at: page.updated_at,
         }
@@ -814,6 +818,14 @@ pub enum FfiOp {
         id: String,
         favorite: bool,
     },
+    SetPageShowLinkedRefs {
+        id: String,
+        show: bool,
+    },
+    SetPageShowUnlinkedRefs {
+        id: String,
+        show: bool,
+    },
 }
 
 impl TryFrom<FfiOp> for Op {
@@ -899,6 +911,14 @@ impl TryFrom<FfiOp> for Op {
             FfiOp::SetPageFavorite { id, favorite } => Self::SetPageFavorite {
                 id: parse_id(&id)?,
                 favorite,
+            },
+            FfiOp::SetPageShowLinkedRefs { id, show } => Self::SetPageShowLinkedRefs {
+                id: parse_id(&id)?,
+                show,
+            },
+            FfiOp::SetPageShowUnlinkedRefs { id, show } => Self::SetPageShowUnlinkedRefs {
+                id: parse_id(&id)?,
+                show,
             },
         })
     }

@@ -78,6 +78,8 @@ pub struct Page {
     pub favorite: bool,
     pub tracked: bool,
     pub default_tag: bool,
+    pub show_linked_refs: bool,
+    pub show_unlinked_refs: bool,
     pub created_at: i64,
     pub updated_at: i64,
     pub created_by: String,

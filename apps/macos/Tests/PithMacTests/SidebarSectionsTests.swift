@@ -26,6 +26,8 @@ final class SidebarSectionsTests: XCTestCase {
             favorite: favorite,
             tracked: false,
             defaultTag: false,
+            showLinkedRefs: true,
+            showUnlinkedRefs: true,
             version: 1,
             updatedAt: updatedAt
         )

@@ -5,7 +5,6 @@ struct PageActionsMenu: View {
     @ObservedObject var controller: OutlinerController
     @ObservedObject var unlinked: UnlinkedReferencesModel
     @ObservedObject var shortcuts: ShortcutStore
-    @ObservedObject var settings: AppSettings
     let isSplit: Bool
     let pageTitle: String
     let onPerform: (AppAction) -> Void
@@ -15,7 +14,7 @@ struct PageActionsMenu: View {
     static let width: CGFloat = 272
 
     private var sections: [PageActionMenuSection] {
-        PageActionMenuBuilder.sections(controller: controller, settings: settings)
+        PageActionMenuBuilder.sections(controller: controller)
     }
 
     var body: some View {

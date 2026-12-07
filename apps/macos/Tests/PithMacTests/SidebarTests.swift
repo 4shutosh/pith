@@ -125,6 +125,8 @@ final class SidebarTests: XCTestCase {
                     favorite: favorite,
                     tracked: false,
                     defaultTag: false,
+                    showLinkedRefs: true,
+                    showUnlinkedRefs: true,
                     version: 1,
                     updatedAt: updated
                 ),
@@ -174,7 +176,7 @@ final class SidebarTests: XCTestCase {
 
 final class PageDirectoryMergeTests: XCTestCase {
     private func page(_ id: String, _ title: String, favorite: Bool = false) -> FfiPage {
-        FfiPage(id: id, title: title, journalDay: nil, documentMode: false, favorite: favorite, tracked: false, defaultTag: false, version: 1, updatedAt: 0)
+        FfiPage(id: id, title: title, journalDay: nil, documentMode: false, favorite: favorite, tracked: false, defaultTag: false, showLinkedRefs: true, showUnlinkedRefs: true, version: 1, updatedAt: 0)
     }
 
     func testTheListFollowsTheLibraryWhileCountsCatchUp() {

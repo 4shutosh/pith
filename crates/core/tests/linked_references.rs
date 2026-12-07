@@ -283,3 +283,92 @@ fn linked_references_provide_ancestors_even_under_collapsed_parent_and_deduplica
     assert_eq!(second_row_ids, vec![sibling_match]);
     Ok(())
 }
+
+#[test]
+fn page_reference_visibility_view_ops_persist_per_page_emit_changes_and_roundtrip_snapshot()
+-> Result<()> {
+    let mut store = Store::open_in_memory()?;
+    let page_a = Id::new();
+    let page_b = Id::new();
+    store.apply_ops(
+        &[
+            Op::CreatePage {
+                id: page_a,
+                title: "Page A".to_string(),
+                journal_day: None,
+                document_mode: false,
+            },
+            Op::CreatePage {
+                id: page_b,
+                title: "Page B".to_string(),
+                journal_day: None,
+                document_mode: false,
+            },
+        ],
+        &meta("seed"),
+    )?;
+
+    let initial_a = store.get_page(page_a)?.expect("page a");
+    assert!(initial_a.show_linked_refs);
+    assert!(initial_a.show_unlinked_refs);
+    let cursor = store.change_cursor()?;
+
+    store.apply_ops(
+        &[
+            Op::SetPageShowLinkedRefs {
+                id: page_a,
+                show: false,
+            },
+            Op::SetPageShowUnlinkedRefs {
+                id: page_a,
+                show: false,
+            },
+        ],
+        &meta("hide refs"),
+    )?;
+
+    let updated_a = store.get_page(page_a)?.expect("page a");
+    let untouched_b = store.get_page(page_b)?.expect("page b");
+    assert!(!updated_a.show_linked_refs);
+    assert!(!updated_a.show_unlinked_refs);
+    assert_eq!(updated_a.version, initial_a.version);
+    assert!(untouched_b.show_linked_refs);
+    assert!(untouched_b.show_unlinked_refs);
+
+    let changes = store.changes_after(cursor)?;
+    assert_eq!(changes.pages, vec![page_a]);
+
+    store.enable_sync(Id::new(), Id::new())?;
+    let mut snap = Vec::new();
+    store.write_snapshot(&mut snap)?;
+    let mut restored = Store::open_in_memory()?;
+    restored.load_snapshot(snap.as_slice(), Id::new())?;
+    assert_eq!(
+        store.canonical_state_bytes()?,
+        restored.canonical_state_bytes()?
+    );
+    let restored_a = restored.get_page(page_a)?.expect("restored page a");
+    let restored_b = restored.get_page(page_b)?.expect("restored page b");
+    assert!(!restored_a.show_linked_refs);
+    assert!(!restored_a.show_unlinked_refs);
+    assert!(restored_b.show_linked_refs);
+    assert!(restored_b.show_unlinked_refs);
+
+    store.apply_ops(
+        &[
+            Op::SetPageShowLinkedRefs {
+                id: page_a,
+                show: true,
+            },
+            Op::SetPageShowUnlinkedRefs {
+                id: page_a,
+                show: true,
+            },
+        ],
+        &meta("show refs"),
+    )?;
+    let shown_a = store.get_page(page_a)?.expect("page a");
+    assert!(shown_a.show_linked_refs);
+    assert!(shown_a.show_unlinked_refs);
+    Ok(())
+}

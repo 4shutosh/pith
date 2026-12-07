@@ -61,8 +61,7 @@ public struct PageActionMenuSection: Equatable, Identifiable {
 public enum PageActionMenuBuilder {
     @MainActor
     public static func sections(
-        controller: OutlinerController,
-        settings: AppSettings
+        controller: OutlinerController
     ) -> [PageActionMenuSection] {
         let page = controller.currentPage
         let isFavorite = page?.favorite ?? false
@@ -82,9 +81,8 @@ public enum PageActionMenuBuilder {
 
         let canToggleLinked = controller.isAvailable(.toggleLinkedReferences)
         let canToggleUnlinked = controller.isAvailable(.toggleUnlinkedReferences)
-        let pageId = controller.selectedPageId
-        let showLinked = settings.showsLinkedReferences(for: pageId)
-        let showUnlinked = settings.showsUnlinkedReferences(for: pageId)
+        let showLinked = page?.showLinkedRefs ?? true
+        let showUnlinked = page?.showUnlinkedRefs ?? true
 
         let stateSection = PageActionMenuSection(
             id: 0,

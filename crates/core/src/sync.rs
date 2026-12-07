@@ -602,6 +602,8 @@ fn apply_remote_txn_entry(
                 Op::RestorePage { .. }
                 | Op::SetCollapsed { .. }
                 | Op::SetPageFavorite { .. }
+                | Op::SetPageShowLinkedRefs { .. }
+                | Op::SetPageShowUnlinkedRefs { .. }
                 | Op::SetPageTracked { .. }
                 | Op::SetPageDefaultTag { .. }
                 | Op::SetPageDocumentMode { .. } => {}
@@ -1083,6 +1085,14 @@ fn remap_op(op: &Op, remap: &HashMap<Id, Id>) -> Op {
             id: map_id(id),
             favorite,
         },
+        Op::SetPageShowLinkedRefs { id, show } => Op::SetPageShowLinkedRefs {
+            id: map_id(id),
+            show,
+        },
+        Op::SetPageShowUnlinkedRefs { id, show } => Op::SetPageShowUnlinkedRefs {
+            id: map_id(id),
+            show,
+        },
         Op::SetPageTracked { id, tracked } => Op::SetPageTracked {
             id: map_id(id),
             tracked,
@@ -1109,6 +1119,8 @@ fn op_targets(op: &Op) -> Vec<Id> {
         | Op::RestoreBlock { id }
         | Op::SetCollapsed { id, .. }
         | Op::SetPageFavorite { id, .. }
+        | Op::SetPageShowLinkedRefs { id, .. }
+        | Op::SetPageShowUnlinkedRefs { id, .. }
         | Op::SetPageTracked { id, .. }
         | Op::SetPageDefaultTag { id, .. }
         | Op::SetPageDocumentMode { id, .. } => vec![*id],
@@ -2020,7 +2032,10 @@ fn reapply_pending_op(
             }
         }
 
-        Op::SetCollapsed { .. } | Op::SetPageFavorite { .. } => {}
+        Op::SetCollapsed { .. }
+        | Op::SetPageFavorite { .. }
+        | Op::SetPageShowLinkedRefs { .. }
+        | Op::SetPageShowUnlinkedRefs { .. } => {}
     }
 
     Ok(())
@@ -2043,6 +2058,10 @@ fn write_bytes<W: Write>(writer: &mut W, bytes: &[u8]) -> Result<()> {
         .map_err(|e| Error::InvariantViolation(format!("canonical write failed: {e}")))
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Serialize, Deserialize)]
 struct SnapshotPage {
     id: Id,
@@ -2052,6 +2071,10 @@ struct SnapshotPage {
     favorite: bool,
     tracked: bool,
     default_tag: bool,
+    #[serde(default = "default_true")]
+    show_linked_refs: bool,
+    #[serde(default = "default_true")]
+    show_unlinked_refs: bool,
     created_at: i64,
     updated_at: i64,
     created_by: String,
@@ -2142,6 +2165,7 @@ impl Store {
         {
             let mut stmt = self.conn.prepare(
                 "SELECT id, title, journal_day, document_mode, favorite, tracked, default_tag,
+                        show_linked_refs, show_unlinked_refs,
                         created_at, updated_at, created_by, updated_by, deleted_at
                  FROM pages
                  ORDER BY id ASC",
@@ -2157,9 +2181,11 @@ impl Store {
                     r.get::<_, i64>(6)?,
                     r.get::<_, i64>(7)?,
                     r.get::<_, i64>(8)?,
-                    r.get::<_, String>(9)?,
-                    r.get::<_, String>(10)?,
-                    r.get::<_, Option<i64>>(11)?,
+                    r.get::<_, i64>(9)?,
+                    r.get::<_, i64>(10)?,
+                    r.get::<_, String>(11)?,
+                    r.get::<_, String>(12)?,
+                    r.get::<_, Option<i64>>(13)?,
                 ))
             })?;
             for row in rows {
@@ -2171,6 +2197,8 @@ impl Store {
                     favorite,
                     tracked,
                     default_tag,
+                    show_linked_refs,
+                    show_unlinked_refs,
                     created_at,
                     updated_at,
                     created_by,
@@ -2187,6 +2215,8 @@ impl Store {
                     favorite: favorite != 0,
                     tracked: tracked != 0,
                     default_tag: default_tag != 0,
+                    show_linked_refs: show_linked_refs != 0,
+                    show_unlinked_refs: show_unlinked_refs != 0,
                     created_at,
                     updated_at,
                     created_by,
@@ -2317,8 +2347,8 @@ impl Store {
                 "INSERT INTO pages (
                     id, id_rev, title, title_lower, journal_day, document_mode,
                     created_at, updated_at, created_by, updated_by, deleted_at, version,
-                    favorite, tracked, default_tag
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 1, ?12, ?13, ?14)",
+                    favorite, tracked, default_tag, show_linked_refs, show_unlinked_refs
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 1, ?12, ?13, ?14, ?15, ?16)",
             )?;
             for page in &snapshot.pages {
                 stmt.execute(params![
@@ -2336,6 +2366,8 @@ impl Store {
                     i64::from(page.favorite),
                     i64::from(page.tracked),
                     i64::from(page.default_tag),
+                    i64::from(page.show_linked_refs),
+                    i64::from(page.show_unlinked_refs),
                 ])?;
             }
         }
@@ -2639,7 +2671,8 @@ impl Store {
         let mut pages = Vec::new();
         {
             let mut stmt = self.conn.prepare(
-                "SELECT id, title, journal_day, document_mode, favorite, tracked, default_tag, deleted_at
+                "SELECT id, title, journal_day, document_mode, favorite, tracked, default_tag,
+                        show_linked_refs, show_unlinked_refs, deleted_at
                  FROM pages
                  ORDER BY id ASC",
             )?;
@@ -2652,7 +2685,9 @@ impl Store {
                     r.get::<_, i64>(4)?,
                     r.get::<_, i64>(5)?,
                     r.get::<_, i64>(6)?,
-                    r.get::<_, Option<i64>>(7)?,
+                    r.get::<_, i64>(7)?,
+                    r.get::<_, i64>(8)?,
+                    r.get::<_, Option<i64>>(9)?,
                 ))
             })?;
             for row in rows {
@@ -2660,8 +2695,18 @@ impl Store {
             }
         }
         write_bytes(writer, &(pages.len() as u64).to_le_bytes())?;
-        for (id_bytes, title, journal_day, doc_mode, favorite, tracked, default_tag, deleted_at) in
-            pages
+        for (
+            id_bytes,
+            title,
+            journal_day,
+            doc_mode,
+            favorite,
+            tracked,
+            default_tag,
+            show_linked_refs,
+            show_unlinked_refs,
+            deleted_at,
+        ) in pages
         {
             let id = Id::from_slice(&id_bytes)
                 .ok_or_else(|| Error::InvariantViolation("invalid page id".to_string()))?;
@@ -2681,6 +2726,8 @@ impl Store {
                     u8::from(favorite != 0),
                     u8::from(tracked != 0),
                     u8::from(default_tag != 0),
+                    u8::from(show_linked_refs != 0),
+                    u8::from(show_unlinked_refs != 0),
                     u8::from(deleted_at.is_some()),
                 ],
             )?;
@@ -3012,7 +3059,9 @@ impl Store {
             let remapped = remap_op(&view.op, &rebase_state.page_remap);
             let target_exists = match &remapped {
                 Op::SetCollapsed { id, .. } => fetch_block(&tx, *id)?.is_some(),
-                Op::SetPageFavorite { id, .. } => fetch_page(&tx, *id)?.is_some(),
+                Op::SetPageFavorite { id, .. }
+                | Op::SetPageShowLinkedRefs { id, .. }
+                | Op::SetPageShowUnlinkedRefs { id, .. } => fetch_page(&tx, *id)?.is_some(),
                 _ => false,
             };
             if !target_exists {

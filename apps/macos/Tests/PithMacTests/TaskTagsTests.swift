@@ -49,6 +49,8 @@ final class TaskTagsTests: XCTestCase {
                 favorite: false,
                 tracked: true,
                 defaultTag: isDefault,
+                showLinkedRefs: true,
+                showUnlinkedRefs: true,
                 version: 1,
                 updatedAt: 0
             ),
@@ -147,6 +149,8 @@ final class TaskTagsTests: XCTestCase {
                 favorite: favorite,
                 tracked: tracked,
                 defaultTag: false,
+                showLinkedRefs: true,
+                showUnlinkedRefs: true,
                 version: 1,
                 updatedAt: 0
             )
@@ -266,8 +270,8 @@ final class TaskTagsTests: XCTestCase {
         XCTAssertEqual(run(TaskQuery(tag: .untagged)), ["loose"])
         XCTAssertEqual(run(TaskQuery(text: "call", tag: .tag("home"))), [])
 
-        let home = FfiTrackedTag(page: FfiPage(id: "home", title: "home", journalDay: nil, documentMode: false, favorite: false, tracked: true, defaultTag: false, version: 1, updatedAt: 0), counts: counts())
-        let work = FfiTrackedTag(page: FfiPage(id: "work", title: "work", journalDay: nil, documentMode: false, favorite: false, tracked: true, defaultTag: false, version: 1, updatedAt: 0), counts: counts())
+        let home = FfiTrackedTag(page: FfiPage(id: "home", title: "home", journalDay: nil, documentMode: false, favorite: false, tracked: true, defaultTag: false, showLinkedRefs: true, showUnlinkedRefs: true, version: 1, updatedAt: 0), counts: counts())
+        let work = FfiTrackedTag(page: FfiPage(id: "work", title: "work", journalDay: nil, documentMode: false, favorite: false, tracked: true, defaultTag: false, showLinkedRefs: true, showUnlinkedRefs: true, version: 1, updatedAt: 0), counts: counts())
         XCTAssertEqual(TaskBoard.tagChips(items, tags: [work, home]), [
             TaskTagChip(filter: .all, count: 3),
             TaskTagChip(filter: .tag("home"), count: 2),

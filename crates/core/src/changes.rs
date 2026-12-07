@@ -149,7 +149,10 @@ fn classify(
     into: &mut Classified,
 ) -> Result<()> {
     match forward {
-        Op::CreatePage { id, .. } | Op::SetPageFavorite { id, .. } => {
+        Op::CreatePage { id, .. }
+        | Op::SetPageFavorite { id, .. }
+        | Op::SetPageShowLinkedRefs { id, .. }
+        | Op::SetPageShowUnlinkedRefs { id, .. } => {
             into.pages.insert(*id);
         }
         Op::SetPageDocumentMode { id, .. } => {

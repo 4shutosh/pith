@@ -62,6 +62,14 @@ pub enum Op {
         id: Id,
         favorite: bool,
     },
+    SetPageShowLinkedRefs {
+        id: Id,
+        show: bool,
+    },
+    SetPageShowUnlinkedRefs {
+        id: Id,
+        show: bool,
+    },
     SetPageTracked {
         id: Id,
         tracked: bool,
@@ -80,7 +88,10 @@ impl Op {
     pub fn is_view_state(&self) -> bool {
         matches!(
             self,
-            Self::SetCollapsed { .. } | Self::SetPageFavorite { .. }
+            Self::SetCollapsed { .. }
+                | Self::SetPageFavorite { .. }
+                | Self::SetPageShowLinkedRefs { .. }
+                | Self::SetPageShowUnlinkedRefs { .. }
         )
     }
 

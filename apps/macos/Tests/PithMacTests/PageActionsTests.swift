@@ -9,19 +9,9 @@ final class PageActionsTests: XCTestCase {
     }
 
     @MainActor
-    private func makeSettings() -> (AppSettings, UserDefaults, String) {
-        let suite = "app.pith.tests.pageActions.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defaults.removePersistentDomain(forName: suite)
-        return (AppSettings(defaults: defaults), defaults, suite)
-    }
-
-    @MainActor
-    func testRegularPageMenuReflectsStateCountsAndToggles() async throws {
+    func testRegularPageMenuReflectsStateCountsAndPerPageReferenceToggles() async throws {
         let graph = try PithGraph.openInMemory()
         let controller = try OutlinerController(graph: graph)
-        let (settings, defaults, suite) = makeSettings()
-        defer { defaults.removePersistentDomain(forName: suite) }
 
         let meta = FfiTxMeta(writer: .user, actor: "test", session: nil, summary: "seed", undoGroup: nil)
         controller.openPageByTitle("Roadmap")
@@ -41,7 +31,7 @@ final class PageActionsTests: XCTestCase {
 
         XCTAssertTrue(controller.hasPageActions)
 
-        let sections = PageActionMenuBuilder.sections(controller: controller, settings: settings)
+        let sections = PageActionMenuBuilder.sections(controller: controller)
         XCTAssertEqual(sections.count, 4)
 
         let items = sections.flatMap(\.items)
@@ -80,10 +70,10 @@ final class PageActionsTests: XCTestCase {
         controller.perform(.toggleFavorite)
         controller.perform(.convertToDocument)
         controller.perform(.toggleTrackedTag)
-        settings.toggleLinkedReferences(for: pageId)
-        settings.toggleUnlinkedReferences(for: pageId)
+        controller.perform(.toggleLinkedReferences)
+        controller.perform(.toggleUnlinkedReferences)
 
-        let updated = PageActionMenuBuilder.sections(controller: controller, settings: settings).flatMap(\.items)
+        let updated = PageActionMenuBuilder.sections(controller: controller).flatMap(\.items)
         XCTAssertEqual(updated[0].title, "Remove from Favorites")
         XCTAssertEqual(updated[0].icon, .star(filled: true))
         XCTAssertEqual(updated[1].action, .convertToOutline)
@@ -93,19 +83,21 @@ final class PageActionsTests: XCTestCase {
         XCTAssertFalse(updated[3].isChecked)
         XCTAssertFalse(updated[4].isChecked)
         XCTAssertFalse(updated[5].isEnabled)
+        XCTAssertEqual(controller.currentPage?.showLinkedRefs, false)
+        XCTAssertEqual(controller.currentPage?.showUnlinkedRefs, false)
 
         controller.selectPage(otherId)
-        let otherItems = PageActionMenuBuilder.sections(controller: controller, settings: settings).flatMap(\.items)
+        let otherItems = PageActionMenuBuilder.sections(controller: controller).flatMap(\.items)
         XCTAssertTrue(otherItems[3].isChecked)
         XCTAssertTrue(otherItems[4].isChecked)
+        XCTAssertEqual(controller.currentPage?.showLinkedRefs, true)
+        XCTAssertEqual(controller.currentPage?.showUnlinkedRefs, true)
     }
 
     @MainActor
     func testJournalPageDisablesNonJournalActionsAndNavigationSkipsDisabledItems() throws {
         let graph = try PithGraph.openInMemory()
         let controller = try OutlinerController(graph: graph)
-        let (settings, defaults, suite) = makeSettings()
-        defer { defaults.removePersistentDomain(forName: suite) }
 
         let meta = FfiTxMeta(writer: .user, actor: "test", session: nil, summary: "seed", undoGroup: nil)
         let journalId = newId()
@@ -121,7 +113,7 @@ final class PageActionsTests: XCTestCase {
 
         XCTAssertTrue(controller.hasPageActions)
 
-        let sections = PageActionMenuBuilder.sections(controller: controller, settings: settings)
+        let sections = PageActionMenuBuilder.sections(controller: controller)
         let byAction = Dictionary(uniqueKeysWithValues: sections.flatMap(\.items).map { ($0.action, $0) })
 
         XCTAssertEqual(byAction[.toggleFavorite]?.isEnabled, true)
@@ -142,11 +134,9 @@ final class PageActionsTests: XCTestCase {
     }
 
     @MainActor
-    func testNonPageScreensHidePageActionsAndSettingsPersistVisibility() throws {
+    func testNonPageScreensHidePageActions() throws {
         let graph = try PithGraph.openInMemory()
         let controller = try OutlinerController(graph: graph)
-        let (settings, defaults, suite) = makeSettings()
-        defer { defaults.removePersistentDomain(forName: suite) }
 
         controller.showAllPages()
         XCTAssertFalse(controller.hasPageActions)
@@ -154,27 +144,5 @@ final class PageActionsTests: XCTestCase {
         XCTAssertFalse(controller.hasPageActions)
         controller.showSettings()
         XCTAssertFalse(controller.hasPageActions)
-
-        let pageA = newId()
-        let pageB = newId()
-        XCTAssertTrue(settings.showsLinkedReferences(for: pageA))
-        XCTAssertTrue(settings.showsUnlinkedReferences(for: pageA))
-        settings.toggleLinkedReferences(for: pageA)
-        settings.toggleUnlinkedReferences(for: pageA)
-
-        XCTAssertFalse(settings.showsLinkedReferences(for: pageA))
-        XCTAssertFalse(settings.showsUnlinkedReferences(for: pageA))
-        XCTAssertTrue(settings.showsLinkedReferences(for: pageB))
-        XCTAssertTrue(settings.showsUnlinkedReferences(for: pageB))
-
-        let reloaded = AppSettings(defaults: defaults)
-        XCTAssertFalse(reloaded.showsLinkedReferences(for: pageA))
-        XCTAssertFalse(reloaded.showsUnlinkedReferences(for: pageA))
-        XCTAssertTrue(reloaded.showsLinkedReferences(for: pageB))
-        XCTAssertTrue(reloaded.showsUnlinkedReferences(for: pageB))
-
-        reloaded.resetToDefaults()
-        XCTAssertTrue(reloaded.showsLinkedReferences(for: pageA))
-        XCTAssertTrue(reloaded.showsUnlinkedReferences(for: pageA))
     }
 }

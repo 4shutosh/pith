@@ -2,7 +2,7 @@ use rusqlite::{Connection, TransactionBehavior};
 
 use crate::error::Result;
 
-const CURRENT_SCHEMA_VERSION: i64 = 8;
+const CURRENT_SCHEMA_VERSION: i64 = 9;
 
 const MIGRATION_V1: &str = "
 CREATE TABLE pages (
@@ -191,6 +191,11 @@ CREATE TABLE sync_conflicts (
 );
 ";
 
+const MIGRATION_V9: &str = "
+ALTER TABLE pages ADD COLUMN show_linked_refs INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE pages ADD COLUMN show_unlinked_refs INTEGER NOT NULL DEFAULT 1;
+";
+
 pub fn configure_and_migrate(conn: &mut Connection) -> Result<()> {
     conn.execute_batch(
         "PRAGMA journal_mode = WAL;
@@ -250,6 +255,10 @@ pub fn configure_and_migrate(conn: &mut Connection) -> Result<()> {
                 }
             }
             tx.pragma_update(None, "user_version", 8)?;
+        }
+        if version < 9 {
+            tx.execute_batch(MIGRATION_V9)?;
+            tx.pragma_update(None, "user_version", 9)?;
         }
         tx.commit()?;
     }

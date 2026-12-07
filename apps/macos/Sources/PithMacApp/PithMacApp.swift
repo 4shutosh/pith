@@ -277,7 +277,6 @@ struct ContentView: View {
                         controller: controller,
                         unlinked: controller.unlinked,
                         shortcuts: shortcuts,
-                        settings: settings,
                         isSplit: workspace.layout.activeTab.layout.paneIds.count > 1,
                         pageTitle: Workspace.title(for: controller),
                         onPerform: { action in performer.perform(action) },
@@ -405,7 +404,6 @@ struct ContentView: View {
     private var performer: ActionPerformer {
         ActionPerformer(
             controller: controller,
-            settings: settings,
             bootstrap: bootstrap,
             workspace: workspace,
             showSidebar: $showSidebar,
