@@ -1,7 +1,9 @@
 use std::fs;
 
 use pith_core::{Id, Store};
-use pith_md::{Error, read_markdown_file, view_markdown};
+use pith_md::{
+    Error, MarkdownSource, load_markdown_source_within, read_markdown_file, view_markdown,
+};
 
 #[test]
 fn front_matter_becomes_properties_and_the_body_is_normalized() {
@@ -39,5 +41,30 @@ fn reading_tolerates_invalid_utf8_and_reports_a_missing_file() {
     assert_eq!(file.view.text, "ok \u{fffd} end");
     let missing = read_markdown_file(&store, &dir.join("absent.md"));
     assert!(matches!(missing, Err(Error::Io(_))));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_file_is_prepared_without_the_store_and_refused_past_the_size_limit() {
+    let dir = std::env::temp_dir().join(format!("pith-md-limit-{}", Id::new()));
+    fs::create_dir_all(&dir).expect("create temp dir");
+    let path = dir.join("note.md");
+    fs::write(&path, "---\r\na: b\r\n---\r\nHi [[X|Y]]").expect("write");
+    assert_eq!(
+        load_markdown_source_within(&path, 26).expect("fits exactly"),
+        MarkdownSource {
+            property_lines: "a:: b".to_string(),
+            body: "Hi [[X]]".to_string(),
+        }
+    );
+    let refused = load_markdown_source_within(&path, 25);
+    assert!(matches!(refused, Err(Error::FileTooLarge { limit: 25 })));
+    assert_eq!(
+        Error::FileTooLarge {
+            limit: 20 * 1024 * 1024
+        }
+        .to_string(),
+        "this file is larger than 20 MB, the most Pith shows"
+    );
     let _ = fs::remove_dir_all(&dir);
 }

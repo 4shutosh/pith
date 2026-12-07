@@ -442,24 +442,22 @@ struct ContentView: View {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var reopenMainWindow: (() -> Void)?
-    private var pendingFiles: [String] = []
-    var openFiles: (([String]) -> Void)? {
+    private var inbox = FileInbox()
+    var openFiles: (([String]) -> Bool)? {
         didSet { deliverPendingFiles() }
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        pendingFiles.append(contentsOf: urls.filter(\.isFileURL).map(\.path))
+        inbox.receive(urls.filter(\.isFileURL).map(\.path))
         deliverPendingFiles()
     }
 
-    private func deliverPendingFiles() {
-        guard let openFiles, !pendingFiles.isEmpty else { return }
-        let files = pendingFiles
-        pendingFiles = []
+    func deliverPendingFiles() {
+        guard openFiles != nil, !inbox.waiting.isEmpty else { return }
         if !NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeMain }) {
             reopenMainWindow?()
         }
-        openFiles(files)
+        inbox.deliver(to: openFiles)
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
@@ -781,13 +779,14 @@ struct PithMacApp: App {
                 .onAppear {
                     appDelegate.reopenMainWindow = { openWindow(id: "main") }
                     appDelegate.openFiles = { paths in
-                        for path in paths {
-                            bootstrap.workspace?.openFile(path)
-                        }
+                        guard let workspace = bootstrap.workspace else { return false }
+                        paths.forEach(workspace.openFile)
+                        return true
                     }
                     NSApp.appearance = themeMode.appearance
                 }
                 .onChange(of: themeMode) { NSApp.appearance = $0.appearance }
+                .onChange(of: bootstrap.workspace == nil) { _ in appDelegate.deliverPendingFiles() }
         }
         .windowStyle(.hiddenTitleBar)
         .commands {

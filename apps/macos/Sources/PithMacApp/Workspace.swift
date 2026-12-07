@@ -183,15 +183,14 @@ final class Workspace: ObservableObject {
 
     func openFile(_ path: String) {
         let standardized = (path as NSString).standardizingPath
-        if focusedController.listScreen == .file(standardized) {
-            focusedController.file.refreshIfChanged()
+        let showing = { (pane: UUID) in self.controller(for: pane).listScreen == .file(standardized) }
+        let panes = [layout.focusedPane] + layout.tabs.map(\.focusedPane) + layout.paneIds
+        if let pane = panes.first(where: showing) {
+            moveFocus { $0.focus(pane) }
+            controller(for: pane).file.refreshIfChanged()
             return
         }
-        if let index = layout.tabs.firstIndex(where: { controller(for: $0.focusedPane).listScreen == .file(standardized) }) {
-            selectTab(at: index)
-            return
-        }
-        open(.screen(.file(standardized)), .newTab)
+        open(.file(path: standardized, anchor: nil), .newTab)
     }
 
     func announce(_ message: String) {
@@ -450,6 +449,7 @@ final class Workspace: ObservableObject {
             case let .screen(.tasks(scope)): controller.showTasks(scope)
             case .screen(.picker): controller.showPicker()
             case let .screen(.file(path)): controller.openFile(path: path)
+            case let .file(path, anchor): controller.openFile(path: path, anchor: anchor)
             case .tab, nil:
                 break
             }

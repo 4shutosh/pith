@@ -167,6 +167,11 @@ struct MarkdownFileText: NSViewRepresentable {
         let findOpen: Bool
         let matches: [FfiPageMatch]
         let activeIndex: Int
+
+        func movedOnlyActiveMatch(to next: Signature) -> Bool {
+            activeIndex != next.activeIndex && revision == next.revision && width == next.width
+                && colorScheme == next.colorScheme && findOpen == next.findOpen && matches == next.matches
+        }
     }
 
     func makeCoordinator() -> Coordinator {
@@ -213,8 +218,13 @@ struct MarkdownFileText: NSViewRepresentable {
             if previous?.revision != revision {
                 coordinator.load(file, into: view)
             }
+            let before = coordinator.matches
             coordinator.matches = find.isOpen ? Coordinator.ranges(of: find.matches, activeIndex: find.activeIndex, in: file.text) : []
-            coordinator.paint(view)
+            if let previous, previous.movedOnlyActiveMatch(to: signature) {
+                coordinator.paint(view, .slots(coordinator.slots(holdingActiveOf: before, coordinator.matches)))
+            } else {
+                coordinator.paint(view)
+            }
             let findMoved = previous?.matches != signature.matches || previous?.activeIndex != signature.activeIndex
             if findMoved, let active = coordinator.matches.first(where: \.isActive) {
                 view.scrollRangeToVisible(NSRange(location: active.startUTF16, length: active.lengthUTF16))
@@ -235,6 +245,12 @@ struct MarkdownFileText: NSViewRepresentable {
     final class Coordinator {
         typealias Match = (startUTF16: Int, lengthUTF16: Int, isActive: Bool)
 
+        enum Repaint {
+            case all
+            case diagrams(source: String?)
+            case slots(Set<Int>)
+        }
+
         var controller: OutlinerController?
         var onOpenDiagram: ((NSImage) -> Void)?
         var signature: Signature?
@@ -250,9 +266,9 @@ struct MarkdownFileText: NSViewRepresentable {
             renderSubscription = NotificationCenter.default
                 .publisher(for: MermaidRenderer.didRender, object: MermaidRenderer.shared)
                 .receive(on: RunLoop.main)
-                .sink { [weak self] _ in
+                .sink { [weak self] note in
                     guard let self, let view = self.textView else { return }
-                    self.paint(view, onlyDiagrams: true)
+                    self.paint(view, .diagrams(source: note.userInfo?[MermaidRenderer.renderedSource] as? String))
                 }
             view.onOpenPage = { [weak self] id in
                 self?.controller?.openPage(id: id)
@@ -273,7 +289,10 @@ struct MarkdownFileText: NSViewRepresentable {
                 self?.onOpenDiagram?(image)
             }
             view.onOpenExternal = { [weak self] raw in
-                if let url = self?.controller?.followFileLink(raw) {
+                guard let url = self?.controller?.followFileLink(raw) else { return }
+                if url.isFileURL {
+                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                } else {
                     NSWorkspace.shared.open(url)
                 }
             }
@@ -290,27 +309,56 @@ struct MarkdownFileText: NSViewRepresentable {
             }
         }
 
-        func paint(_ view: DocumentTextView, onlyDiagrams: Bool = false) {
+        func targets(of scope: Repaint) -> [Int] {
+            switch scope {
+            case .all:
+                return Array(slots.indices)
+            case let .diagrams(source):
+                return slots.indices.filter { index in
+                    slots[index].look.diagrams.contains { source == nil || $0.source == source }
+                }
+            case let .slots(wanted):
+                return wanted.filter(slots.indices.contains).sorted()
+            }
+        }
+
+        func slots(holdingActiveOf lists: [Match]...) -> Set<Int> {
+            Set(lists.compactMap { list in
+                list.first(where: \.isActive).flatMap { active in
+                    slots.firstIndex { NSLocationInRange(active.startUTF16, $0.range) }
+                }
+            })
+        }
+
+        func paint(_ view: DocumentTextView, _ scope: Repaint = .all) {
             guard let storage = view.textStorage else { return }
-            let targets = onlyDiagrams ? slots.filter { !$0.look.diagrams.isEmpty } : slots
-            guard !targets.isEmpty || !onlyDiagrams else { return }
+            let targets = targets(of: scope)
+            if case .all = scope {} else if targets.isEmpty { return }
             let appearance = view.effectiveAppearance
             let rendering = DocumentRendering(width: view.textContainer?.containerSize.width ?? 0) { source in
                 MermaidRenderer.shared.outcome(for: source, appearance: appearance)
             }
             storage.beginEditing()
-            if !onlyDiagrams {
+            if case .all = scope {
                 storage.setAttributes(BlockStyle.editingAttributes, range: NSRange(location: 0, length: storage.length))
             }
-            for slot in targets {
+            var cursor = 0
+            for index in targets {
+                let slot = slots[index]
+                while cursor < matches.count, matches[cursor].startUTF16 < slot.range.location {
+                    cursor += 1
+                }
+                var inside: [Match] = []
+                while cursor < matches.count, matches[cursor].startUTF16 < NSMaxRange(slot.range) {
+                    inside.append(matches[cursor])
+                    cursor += 1
+                }
                 DocumentStyle.applyParagraph(
                     slot.look,
                     to: storage,
                     paragraphRange: slot.range,
                     activeLine: nil,
-                    findMatches: matches.filter {
-                        $0.startUTF16 >= slot.range.location && $0.startUTF16 + $0.lengthUTF16 <= NSMaxRange(slot.range)
-                    },
+                    findMatches: inside,
                     rendering: rendering
                 )
             }

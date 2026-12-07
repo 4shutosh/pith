@@ -28,11 +28,13 @@ function shieldReservedParticipants(source) {
   return source.split("\n").map((line) => {
     if (/^\s*%%/.test(line)) return line;
     const colon = line.indexOf(":");
-    const head = colon < 0 ? line : line.slice(0, colon);
+    const alias = /^\s*(create\s+)?(participant|actor)\s/i.test(line) ? line.search(/\sas\s/i) : -1;
+    const cut = alias >= 0 ? alias : colon;
+    const head = cut < 0 ? line : line.slice(0, cut);
     const shielded = head.replace(reservedParticipant, (word, index) =>
       isActorKeyword(head, index) ? word : "\u200B" + word
     );
-    return colon < 0 ? shielded : shielded + line.slice(colon);
+    return cut < 0 ? shielded : shielded + line.slice(cut);
   }).join("\n");
 }
 async function renderDiagram(source, dark, background, font, maxWidth, maxHeight) {

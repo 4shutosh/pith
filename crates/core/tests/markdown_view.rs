@@ -158,14 +158,71 @@ fn relative_paths_and_anchors_are_links_and_bare_words_are_not() {
 }
 
 #[test]
-fn an_anchor_link_target_is_not_a_tag_but_a_bracketed_tag_still_is() {
-    let refs = |text: &str| -> Vec<String> {
-        pith_core::parser::parse_content(text)
-            .refs
-            .into_iter()
-            .map(|r| format!("{:?}", r.target))
+fn file_style_links_stay_out_of_graph_pages() {
+    let store = Store::open_in_memory().expect("open");
+    let source = "[guide](GUIDE.md) [setup](#setup) [site](https://x.dev)";
+    let styles = |runs: Vec<pith_core::DocumentRun>| -> Vec<String> {
+        runs.into_iter()
+            .filter_map(|run| match run.style {
+                pith_core::display::RunStyle::ExternalLink { url } => Some(format!("link {url}")),
+                pith_core::display::RunStyle::Tag { .. } => Some("tag".to_string()),
+                _ => None,
+            })
             .collect()
     };
-    assert_eq!(refs("[setup](#setup)"), Vec::<String>::new());
-    assert_eq!(refs("(#setup)"), vec!["Title(\"setup\")"]);
+    let page = store
+        .style_document_paragraph(source, 0)
+        .expect("style")
+        .runs;
+    assert_eq!(styles(page), vec!["tag", "link https://x.dev"]);
+    let file = store.render_markdown(source).expect("render").paragraphs[0]
+        .style
+        .runs
+        .clone();
+    assert_eq!(
+        styles(file),
+        vec!["link GUIDE.md", "link #setup", "link https://x.dev"]
+    );
+    let refs: Vec<String> = pith_core::parser::parse_content(source)
+        .refs
+        .into_iter()
+        .map(|r| format!("{:?}", r.target))
+        .collect();
+    assert_eq!(refs, vec!["Title(\"setup\")"]);
+}
+
+#[test]
+fn repeated_headings_never_share_a_slug_and_repeated_links_all_resolve() {
+    let mut store = Store::open_in_memory().expect("open");
+    let page = pith_core::Id::new();
+    store
+        .apply_ops(
+            &[Op::CreatePage {
+                id: page,
+                title: "Roadmap".to_string(),
+                journal_day: None,
+                document_mode: false,
+            }],
+            &TxMeta::new(Origin::User, "me", "create"),
+        )
+        .expect("create page");
+    let view = store
+        .render_markdown("# Foo\n\n# Foo\n\n# Foo 1\n\n# Foo\n\n[[Roadmap]] #Roadmap\n\n[[Roadmap]] [[Nope]] [[Nope]]")
+        .expect("render");
+    let slugs: Vec<&str> = view.headings.iter().map(|h| h.slug.as_str()).collect();
+    assert_eq!(slugs, vec!["foo", "foo-1", "foo-1-1", "foo-2"]);
+    let resolved: Vec<Option<pith_core::Id>> = view
+        .paragraphs
+        .iter()
+        .flat_map(|p| p.style.runs.clone())
+        .filter_map(|run| match run.style {
+            pith_core::display::RunStyle::Link { page_id, .. }
+            | pith_core::display::RunStyle::Tag { page_id, .. } => Some(page_id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        resolved,
+        vec![Some(page), Some(page), Some(page), None, None]
+    );
 }

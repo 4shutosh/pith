@@ -19,6 +19,11 @@ public enum NavTarget: Equatable {
     }
 }
 
+struct FileFindJob {
+    let query: String
+    let jumpToActive: Bool
+}
+
 public enum OpenRequest: Equatable {
     case page(String)
     case block(String)
@@ -26,6 +31,7 @@ public enum OpenRequest: Equatable {
     case journal(String)
     case pageTitled(String)
     case screen(ListScreen)
+    case file(path: String, anchor: String?)
     case tab(Int)
 }
 
@@ -117,6 +123,7 @@ public final class OutlinerController: ObservableObject {
             }
             if oldValue?.filePath != nil && listScreen?.filePath == nil {
                 closeFind()
+                file.close()
             }
             if (oldValue == .picker) != (listScreen == .picker) {
                 pickerChanged?()
@@ -214,6 +221,15 @@ public final class OutlinerController: ObservableObject {
         } catch {
             report(error)
         }
+    }
+    private lazy var fileFindFlight: SingleFlight<FileFindJob> = SingleFlight { [weak self] job in
+        guard let self, let text = file.file?.text else { return }
+        let found = await Task.detached(priority: .userInitiated) {
+            findInMarkdown(text: text, query: job.query)
+        }.value
+        guard !fileFindFlight.hasPending, listScreen?.filePath != nil, file.file?.text == text,
+              find.query.trimmingCharacters(in: .whitespacesAndNewlines) == job.query else { return }
+        showFindMatches(found.map { FfiPageMatch(blockId: "", start: $0.start, len: $0.len) }, jumpToActive: job.jumpToActive)
     }
     private lazy var searchFlight: SingleFlight<String> = SingleFlight { [weak self] query in
         guard let self else { return }
@@ -1079,7 +1095,7 @@ public final class OutlinerController: ObservableObject {
     public func openFile(path: String, anchor: String? = nil) {
         let standardized = (path as NSString).standardizingPath
         record("open file")
-        if listScreen != .file(standardized), openInterceptor?(.screen(.file(standardized))) == true { return }
+        if listScreen != .file(standardized), openInterceptor?(.file(path: standardized, anchor: anchor)) == true { return }
         pushHistoryIfNeeded(for: .file(standardized))
         clearSelection()
         leaveBlock()
@@ -1529,13 +1545,13 @@ public final class OutlinerController: ObservableObject {
             find.activeIndex = 0
             return
         }
+        if listScreen?.filePath != nil {
+            fileFindFlight.submit(FileFindJob(query: trimmed, jumpToActive: jumpToActive))
+            return
+        }
         run {
             var found: [FfiPageMatch] = []
-            if listScreen?.filePath != nil {
-                found = findInMarkdown(text: file.file?.text ?? "", query: trimmed).map {
-                    FfiPageMatch(blockId: "", start: $0.start, len: $0.len)
-                }
-            } else if isJournalStream && zoomedBlockId == nil {
+            if isJournalStream && zoomedBlockId == nil {
                 for section in journalSections {
                     if let pid = section.pageId {
                         found.append(contentsOf: try graph.findInPage(pageId: pid, rootBlockId: nil, query: trimmed))
@@ -1547,16 +1563,24 @@ public final class OutlinerController: ObservableObject {
             } else if let pageId = selectedPageId {
                 found = try graph.findInPage(pageId: pageId, rootBlockId: zoomedBlockId, query: trimmed)
             }
-            if find.matches != found {
-                find.matches = found
-            }
-            if find.activeIndex >= found.count {
-                find.activeIndex = 0
-            }
-            if jumpToActive {
-                scrollToActiveFindMatch()
-            }
+            showFindMatches(found, jumpToActive: jumpToActive)
         }
+    }
+
+    private func showFindMatches(_ found: [FfiPageMatch], jumpToActive: Bool) {
+        if find.matches != found {
+            find.matches = found
+        }
+        if find.activeIndex >= found.count {
+            find.activeIndex = 0
+        }
+        if jumpToActive {
+            scrollToActiveFindMatch()
+        }
+    }
+
+    public func findSettled() async {
+        await fileFindFlight.settled()
     }
 
     private func scrollToActiveFindMatch() {

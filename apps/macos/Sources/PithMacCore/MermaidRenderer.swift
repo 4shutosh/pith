@@ -16,6 +16,7 @@ public final class MermaidRenderer: NSObject, WKNavigationDelegate {
 
     public static let shared = MermaidRenderer()
     public static let didRender = Notification.Name("MermaidRendererDidRender")
+    public static let renderedSource = "source"
     public static let maximumWidth: CGFloat = 1600
     public static let maximumHeight: CGFloat = 4000
 
@@ -51,7 +52,7 @@ public final class MermaidRenderer: NSObject, WKNavigationDelegate {
         Task {
             _ = await serialized { await self.produce(key) }
             self.queued.remove(key)
-            NotificationCenter.default.post(name: Self.didRender, object: self)
+            NotificationCenter.default.post(name: Self.didRender, object: self, userInfo: [Self.renderedSource: key.source])
         }
         return nil
     }

@@ -996,6 +996,14 @@ private struct ImportExportSettingsCard: View {
     @State private var opensMarkdown = MarkdownAssociation.isDefault
     @State private var viewerStatus: String? = MarkdownAssociation.isDefault ? MarkdownAssociation.Outcome.alreadyDefault.message : nil
 
+    private func refreshViewerState() {
+        let isDefault = MarkdownAssociation.isDefault
+        if isDefault != opensMarkdown {
+            opensMarkdown = isDefault
+            viewerStatus = isDefault ? MarkdownAssociation.Outcome.alreadyDefault.message : nil
+        }
+    }
+
     var body: some View {
         Card(title: "Import & Export", contentPadding: 16) {
             VStack(alignment: .leading, spacing: 14) {
@@ -1056,6 +1064,10 @@ private struct ImportExportSettingsCard: View {
                         }
                     }
                     .disabled(opensMarkdown)
+                }
+                .onAppear(perform: refreshViewerState)
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                    refreshViewerState()
                 }
 
                 Rectangle().fill(Theme.divider).frame(height: 1)

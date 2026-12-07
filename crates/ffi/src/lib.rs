@@ -2002,13 +2002,15 @@ impl PithGraph {
     }
 
     pub fn read_markdown_file(&self, path: String) -> Result<FfiMarkdownFile, FfiError> {
+        let source = pith_md::load_markdown_source(std::path::Path::new(&path))?;
         let store = self.store.lock().map_err(|_| FfiError::LockPoisoned)?;
-        Ok(pith_md::read_markdown_file(&store, std::path::Path::new(&path))?.into())
+        Ok(pith_md::view_markdown_source(&store, &source)?.into())
     }
 
     pub fn view_markdown(&self, markdown: String) -> Result<FfiMarkdownFile, FfiError> {
+        let source = pith_md::prepare_markdown(&markdown);
         let store = self.store.lock().map_err(|_| FfiError::LockPoisoned)?;
-        Ok(pith_md::view_markdown(&store, &markdown)?.into())
+        Ok(pith_md::view_markdown_source(&store, &source)?.into())
     }
 
     pub fn set_page_document_mode(

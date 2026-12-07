@@ -54,7 +54,8 @@ final class MarkdownFileTests: XCTestCase {
         XCTAssertFalse(controller.hasPageActions)
         let loaded = controller.file.revision
 
-        XCTAssertNil(controller.file.refreshIfChanged())
+        await controller.file.refreshIfChanged()?.value
+        XCTAssertEqual(controller.file.revision, loaded)
         controller.pollExternalChanges()
         await controller.file.settled()
         XCTAssertEqual(controller.file.revision, loaded)
@@ -102,6 +103,16 @@ final class MarkdownFileTests: XCTestCase {
         XCTAssertEqual(controller.file.file?.text, "Intro\n\n## Setup\n\nSteps")
         XCTAssertEqual(controller.file.anchorRequest?.offset, 7)
 
+        var routed: [OpenRequest] = []
+        controller.openInterceptor = { request in
+            routed.append(request)
+            return true
+        }
+        XCTAssertNil(controller.followFileLink("README.md#usage"))
+        XCTAssertEqual(routed, [.file(path: readme, anchor: "usage")])
+        XCTAssertEqual(controller.listScreen, .file(guide))
+        controller.openInterceptor = nil
+
         XCTAssertTrue(controller.canGoBack)
         controller.goBack()
         await controller.file.settled()
@@ -119,16 +130,26 @@ final class MarkdownFileTests: XCTestCase {
         XCTAssertTrue(controller.isAvailable(.revealFileInFinder))
         controller.perform(.findInPage)
         controller.updateFindQuery("ALPHA")
+        await controller.findSettled()
         XCTAssertEqual(controller.find.matches.map { [$0.start, $0.len] }, [[0, 5], [12, 5]])
 
         _ = try write("find.md", "No match here, only alpha at the end")
         controller.pollExternalChanges()
         await controller.file.settled()
+        await controller.findSettled()
         XCTAssertEqual(controller.find.matches.map { [$0.start, $0.len] }, [[20, 5]])
 
+        controller.file.zoomedDiagram = NSImage()
         controller.openTodayJournal()
         XCTAssertFalse(controller.isAvailable(.revealFileInFinder))
         XCTAssertFalse(controller.find.isOpen)
+        XCTAssertNil(controller.file.path)
+        XCTAssertNil(controller.file.file)
+        XCTAssertNil(controller.file.zoomedDiagram)
+
+        controller.goBack()
+        await controller.file.settled()
+        XCTAssertEqual(controller.file.file?.text, "No match here, only alpha at the end")
     }
 
     func testOpeningAFileFromOutsideUsesANewTabAndReusesItTheSecondTime() async throws {
@@ -154,6 +175,25 @@ final class MarkdownFileTests: XCTestCase {
         XCTAssertEqual(workspace.focusedController.listScreen, .file(first))
         await workspace.focusedController.file.settled()
         XCTAssertEqual(workspace.focusedController.file.file?.text, "A")
+
+        let split = workspace.layout.focusedPane
+        workspace.focusedController.openFile(path: second)
+        workspace.focus(workspace.layout.activeTab.layout.paneIds[0])
+        XCTAssertNotEqual(workspace.layout.focusedPane, split)
+        workspace.selectTab(at: 0)
+        _ = try write("a.md", "A changed")
+        workspace.openFile(first)
+        XCTAssertEqual(workspace.layout.tabs.count, 3)
+        XCTAssertEqual(workspace.layout.activeIndex, 1)
+        XCTAssertNotEqual(workspace.layout.focusedPane, split)
+        await workspace.focusedController.file.settled()
+        XCTAssertEqual(workspace.focusedController.file.file?.text, "A changed")
+
+        workspace.selectTab(at: 0)
+        workspace.closeTab(at: 2)
+        workspace.openFile(second)
+        XCTAssertEqual(workspace.layout.tabs.count, 2)
+        XCTAssertEqual(workspace.layout.focusedPane, split)
     }
 
     func testTheFileViewHidesMarkersAndReplacesTablesAndDiagrams() async throws {
@@ -207,5 +247,63 @@ final class MarkdownFileTests: XCTestCase {
         XCTAssertFalse(view.opensOnClick(at: middle(of: "Title")))
         view.onOpenDiagram?(NSImage())
         XCTAssertEqual(opened, 1)
+    }
+
+    func testFilesOpenedBeforeTheWorkspaceIsReadyWaitForIt() {
+        var inbox = FileInbox()
+        var delivered: [[String]] = []
+        inbox.receive(["/a.md"])
+        inbox.deliver(to: nil)
+        inbox.deliver { _ in false }
+        inbox.receive(["/b.md"])
+        XCTAssertEqual(inbox.waiting, ["/a.md", "/b.md"])
+        inbox.deliver { paths in
+            delivered.append(paths)
+            return true
+        }
+        XCTAssertEqual(delivered, [["/a.md", "/b.md"]])
+        XCTAssertEqual(inbox.waiting, [])
+        inbox.deliver { paths in
+            delivered.append(paths)
+            return true
+        }
+        XCTAssertEqual(delivered.count, 1)
+    }
+
+    func testSteppingThroughMatchesRepaintsOnlyTheParagraphsThatHoldTheActiveOne() async throws {
+        let path = try write("steps.md", "one x\n\ntwo\n\nthree x x")
+        let controller = try OutlinerController(graph: try PithGraph.openInMemory())
+        controller.openFile(path: path)
+        await controller.file.settled()
+        let file = try XCTUnwrap(controller.file.file)
+        let view = DocumentTextView()
+        view.textContainer?.containerSize = NSSize(width: 600, height: CGFloat.greatestFiniteMagnitude)
+        let coordinator = MarkdownFileText.Coordinator()
+        coordinator.wire(view, controller: controller)
+        coordinator.load(file, into: view)
+        let storage = try XCTUnwrap(view.textStorage)
+        let found = [4, 16, 18].map { FfiPageMatch(blockId: "", start: UInt32($0), len: 1) }
+        func active() -> [Bool] {
+            [4, 16, 18].map {
+                storage.attribute(.backgroundColor, at: $0, effectiveRange: nil) as? NSColor
+                    == Theme.nsAccent.withAlphaComponent(0.45)
+            }
+        }
+
+        coordinator.matches = MarkdownFileText.Coordinator.ranges(of: found, activeIndex: 0, in: file.text)
+        coordinator.paint(view)
+        XCTAssertEqual(active(), [true, false, false])
+        XCTAssertEqual(coordinator.targets(of: .all), [0, 1, 2])
+
+        let inactive = storage.attributes(at: 16, effectiveRange: nil) as NSDictionary
+        let before = coordinator.matches
+        coordinator.matches = MarkdownFileText.Coordinator.ranges(of: found, activeIndex: 2, in: file.text)
+        let touched = coordinator.slots(holdingActiveOf: before, coordinator.matches)
+        XCTAssertEqual(touched, [0, 2])
+        coordinator.paint(view, .slots(touched))
+        XCTAssertEqual(active(), [false, false, true])
+        XCTAssertEqual(storage.attributes(at: 4, effectiveRange: nil) as NSDictionary, inactive)
+        XCTAssertNil(storage.attribute(.backgroundColor, at: 8, effectiveRange: nil))
+        XCTAssertEqual(coordinator.targets(of: .diagrams(source: nil)), [])
     }
 }

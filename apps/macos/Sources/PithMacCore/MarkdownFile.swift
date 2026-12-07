@@ -61,6 +61,25 @@ public struct FileStamp: Equatable {
         modified = attributes?[.modificationDate] as? Date
         size = (attributes?[.size] as? NSNumber)?.uint64Value
     }
+
+    public static func read(_ path: String) async -> FileStamp {
+        await Task.detached(priority: .utility) { FileStamp(path: path) }.value
+    }
+}
+
+public struct FileInbox {
+    public private(set) var waiting: [String] = []
+
+    public init() {}
+
+    public mutating func receive(_ paths: [String]) {
+        waiting.append(contentsOf: paths)
+    }
+
+    public mutating func deliver(to handler: (([String]) -> Bool)?) {
+        guard let handler, !waiting.isEmpty, handler(waiting) else { return }
+        waiting = []
+    }
 }
 
 public struct AnchorRequest: Equatable {
@@ -84,6 +103,7 @@ public final class MarkdownFileModel: ObservableObject {
     private var pendingAnchor: String?
     private var generation: UInt64 = 0
     private var loading: Task<Void, Never>?
+    private var checking: Task<Void, Never>?
 
     public init(worker: GraphWorker) {
         self.worker = worker
@@ -122,8 +142,19 @@ public final class MarkdownFileModel: ObservableObject {
 
     @discardableResult
     public func refreshIfChanged() -> Task<Void, Never>? {
-        guard let path, FileStamp(path: path) != stamp else { return nil }
-        return load()
+        guard let path else { return nil }
+        if let checking { return checking }
+        let known = stamp
+        let ticket = generation
+        let task = Task { [weak self] in
+            let current = await FileStamp.read(path)
+            guard let self else { return }
+            self.checking = nil
+            guard self.generation == ticket, current != known else { return }
+            await self.load().value
+        }
+        checking = task
+        return task
     }
 
     public func scroll(toAnchor anchor: String) {
@@ -132,6 +163,7 @@ public final class MarkdownFileModel: ObservableObject {
     }
 
     public func settled() async {
+        await checking?.value
         await loading?.value
     }
 
@@ -139,9 +171,9 @@ public final class MarkdownFileModel: ObservableObject {
         guard let path else { return Task {} }
         generation &+= 1
         let ticket = generation
-        let read = FileStamp(path: path)
         let worker = self.worker
         let task = Task { [weak self] in
+            let read = await FileStamp.read(path)
             let result = await Result { try await worker.run { try $0.readMarkdownFile(path: path) } }
             guard let self, self.generation == ticket else { return }
             self.stamp = read

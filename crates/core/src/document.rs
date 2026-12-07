@@ -7,7 +7,7 @@ use crate::error::{Error, Result};
 use crate::id::Id;
 use crate::ops::Op;
 use crate::order;
-use crate::parser::{self, ColumnAlign, Fence, LineMarker};
+use crate::parser::{self, ColumnAlign, Fence, LineMarker, LinkScope};
 use crate::store::Store;
 use crate::types::{
     ApplyResult, Block, BlockKind, BlockProp, Page, PageMatch, RenderedSpan, TxMeta,
@@ -1332,6 +1332,41 @@ pub fn markdown_paragraphs(markdown: &str) -> Vec<String> {
         .collect()
 }
 
+struct ParagraphLookups {
+    scope: LinkScope,
+    titles: HashMap<Id, Option<derive::PageLookup>>,
+    pages: HashMap<String, Option<Id>>,
+}
+
+impl ParagraphLookups {
+    fn new(scope: LinkScope) -> Self {
+        Self {
+            scope,
+            titles: HashMap::new(),
+            pages: HashMap::new(),
+        }
+    }
+}
+
+#[derive(Default)]
+struct HeadingSlugs {
+    taken: HashSet<String>,
+    repeats: HashMap<String, u32>,
+}
+
+impl HeadingSlugs {
+    fn claim(&mut self, base: String) -> String {
+        let mut slug = base.clone();
+        while self.taken.contains(&slug) {
+            let repeat = self.repeats.entry(base.clone()).or_insert(0);
+            *repeat += 1;
+            slug = format!("{base}-{repeat}");
+        }
+        self.taken.insert(slug.clone());
+        slug
+    }
+}
+
 pub fn heading_slug(title: &str) -> String {
     title
         .trim()
@@ -1459,7 +1494,8 @@ impl Store {
                 item.rendered_content.clone(),
             );
             let layout = layout_paragraph(&source, &item.spans, &kind);
-            let (tables, diagrams) = self.rich_blocks(&source, &mut title_cache)?;
+            let (tables, diagrams) =
+                self.rich_blocks(&source, &mut title_cache, LinkScope::Graph)?;
             paragraphs.push(DocumentParagraph {
                 block_id: item.block.id,
                 depth: item.depth,
@@ -1489,6 +1525,15 @@ impl Store {
         segment: &str,
         depth: u32,
     ) -> Result<DocumentParagraphStyle> {
+        self.style_paragraph(segment, depth, &mut ParagraphLookups::new(LinkScope::Graph))
+    }
+
+    fn style_paragraph(
+        &self,
+        segment: &str,
+        depth: u32,
+        lookups: &mut ParagraphLookups,
+    ) -> Result<DocumentParagraphStyle> {
         let prefix = if depth > 0 {
             format!("{}- ", "  ".repeat(depth as usize))
         } else {
@@ -1500,16 +1545,24 @@ impl Store {
             0
         };
         let content = unformat_block_segment(segment, depth);
-        let mut title_cache = HashMap::new();
-        let mut spans = derive::render_spans(self.conn(), &mut title_cache, &content)?;
+        let mut spans =
+            derive::render_spans_in(self.conn(), &mut lookups.titles, &content, lookups.scope)?;
         for span in &mut spans {
             match span {
                 RenderedSpan::PageLink { page_id, title, .. }
                 | RenderedSpan::Tag { page_id, title, .. }
                     if page_id.is_none() =>
                 {
-                    if let Some(page) = self.get_page_by_title(title)? {
-                        *page_id = Some(page.id);
+                    let known = match lookups.pages.get(title.as_str()) {
+                        Some(known) => *known,
+                        None => {
+                            let found = self.get_page_by_title(title)?.map(|page| page.id);
+                            lookups.pages.insert(title.clone(), found);
+                            found
+                        }
+                    };
+                    if known.is_some() {
+                        *page_id = known;
                     }
                 }
                 _ => {}
@@ -1519,7 +1572,7 @@ impl Store {
         let task_state = parser::parse_task_state(&content);
         let source = ParagraphSource::new(segment, depth, prefix_len, content);
         let layout = layout_paragraph(&source, &spans, &kind);
-        let (tables, diagrams) = self.rich_blocks(&source, &mut title_cache)?;
+        let (tables, diagrams) = self.rich_blocks(&source, &mut lookups.titles, lookups.scope)?;
         Ok(DocumentParagraphStyle {
             kind,
             task_state,
@@ -1538,39 +1591,38 @@ impl Store {
     }
 
     pub fn render_markdown(&self, markdown: &str) -> Result<MarkdownView> {
-        let mut text = String::new();
+        let mut text = String::with_capacity(markdown.len());
         let mut paragraphs = Vec::new();
         let mut headings = Vec::new();
-        let mut slug_uses: HashMap<String, u32> = HashMap::new();
-        let mut title_cache = HashMap::new();
+        let mut slugs = HeadingSlugs::default();
+        let mut lookups = ParagraphLookups::new(LinkScope::File);
         let mut offset: u32 = 0;
         for segment in markdown_paragraphs(markdown) {
             if !paragraphs.is_empty() {
                 text.push_str("\n\n");
                 offset += 2;
             }
-            let style = self.style_document_paragraph(&segment, 0)?;
-            let chars: Vec<char> = segment.chars().collect();
+            let style = self.style_paragraph(&segment, 0, &mut lookups)?;
             for line in &style.lines {
                 let LineKind::Heading { level } = line.kind else {
                     continue;
                 };
-                let from = (line.start + u32::from(level) + 1) as usize;
-                let to = ((line.start + line.len) as usize).min(chars.len());
-                let source: String = chars[from.min(to)..to].iter().collect();
-                let spans = derive::render_spans(self.conn(), &mut title_cache, &source)?;
+                let source: String = segment
+                    .chars()
+                    .skip((line.start + u32::from(level) + 1) as usize)
+                    .take((line.len as usize).saturating_sub(usize::from(level) + 1))
+                    .collect();
+                let spans = derive::render_spans_in(
+                    self.conn(),
+                    &mut lookups.titles,
+                    &source,
+                    lookups.scope,
+                )?;
                 let title = display::block_display(&spans, &BlockKind::Paragraph)
                     .text()
                     .trim()
                     .to_string();
-                let base = heading_slug(&title);
-                let uses = slug_uses.entry(base.clone()).or_insert(0);
-                let slug = if *uses == 0 {
-                    base
-                } else {
-                    format!("{base}-{uses}")
-                };
-                *uses += 1;
+                let slug = slugs.claim(heading_slug(&title));
                 headings.push(MarkdownHeading {
                     level,
                     title,
@@ -1578,7 +1630,7 @@ impl Store {
                     offset: offset + line.start,
                 });
             }
-            let len = chars.len() as u32;
+            let len = segment.chars().count() as u32;
             paragraphs.push(MarkdownParagraph {
                 start: offset,
                 end: offset + len,
@@ -1874,6 +1926,7 @@ impl Store {
         &self,
         source: &ParagraphSource<'_>,
         title_cache: &mut HashMap<Id, Option<derive::PageLookup>>,
+        scope: LinkScope,
     ) -> Result<(Vec<DocumentTable>, Vec<DocumentDiagram>)> {
         let (tables, diagrams) = parser::rich_blocks(&source.content);
         if tables.is_empty() && diagrams.is_empty() {
@@ -1886,7 +1939,7 @@ impl Store {
             for row in &table.rows {
                 let mut cells = Vec::with_capacity(row.len());
                 for cell in row {
-                    let spans = derive::render_spans(self.conn(), title_cache, cell)?;
+                    let spans = derive::render_spans_in(self.conn(), title_cache, cell, scope)?;
                     cells.push(display::block_display(&spans, &BlockKind::Paragraph).text());
                 }
                 rows.push(cells);

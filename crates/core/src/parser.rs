@@ -68,7 +68,17 @@ const TASK_STATES: &[&str] = &[
     "CANCELLED",
 ];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkScope {
+    Graph,
+    File,
+}
+
 pub fn tokenize(content: &str) -> Vec<Span<'_>> {
+    tokenize_in(content, LinkScope::Graph)
+}
+
+pub fn tokenize_in(content: &str, scope: LinkScope) -> Vec<Span<'_>> {
     let bytes = content.as_bytes();
     let len = bytes.len();
     let mut out = Vec::new();
@@ -144,7 +154,7 @@ pub fn tokenize(content: &str) -> Vec<Span<'_>> {
             continue;
         }
 
-        if bytes[i] == b'#' && is_tag_boundary(content, i) {
+        if bytes[i] == b'#' && is_tag_boundary(content, i, scope) {
             let start = i + 1;
             let end = content[start..]
                 .char_indices()
@@ -701,6 +711,10 @@ pub enum InlineToken<'a> {
 }
 
 pub fn tokenize_inline(text: &str) -> Vec<InlineToken<'_>> {
+    tokenize_inline_in(text, LinkScope::Graph)
+}
+
+pub fn tokenize_inline_in(text: &str, scope: LinkScope) -> Vec<InlineToken<'_>> {
     let bytes = text.as_bytes();
     let len = bytes.len();
     let mut out = Vec::new();
@@ -764,7 +778,7 @@ pub fn tokenize_inline(text: &str) -> Vec<InlineToken<'_>> {
             continue;
         }
         if bytes[i] == b'['
-            && let Some((label, url, end)) = scan_markdown_link(text, i)
+            && let Some((label, url, end)) = scan_markdown_link(text, i, scope)
         {
             push_inline_text(&mut out, &text[text_start..i]);
             out.push(InlineToken::ExternalLink {
@@ -842,7 +856,7 @@ fn scan_single_italic(text: &str, start: usize) -> Option<(&str, usize)> {
     None
 }
 
-fn scan_markdown_link(text: &str, start: usize) -> Option<(&str, &str, usize)> {
+fn scan_markdown_link(text: &str, start: usize, scope: LinkScope) -> Option<(&str, &str, usize)> {
     let rest = &text[start + 1..];
     let close_bracket = rest.find(']')?;
     let label = &rest[..close_bracket];
@@ -855,20 +869,21 @@ fn scan_markdown_link(text: &str, start: usize) -> Option<(&str, &str, usize)> {
     }
     let close_paren = after_bracket[1..].find(')')?;
     let url = &after_bracket[1..1 + close_paren];
-    if url.is_empty() || url.contains(char::is_whitespace) || !is_link_target(url) {
+    if url.is_empty() || url.contains(char::is_whitespace) || !is_link_target(url, scope) {
         return None;
     }
     let end = start + 1 + close_bracket + 2 + close_paren + 1;
     Some((label, url, end))
 }
 
-fn is_link_target(url: &str) -> bool {
-    url.starts_with("https://")
-        || url.starts_with("http://")
-        || url.starts_with("mailto:")
-        || url.starts_with("file://")
-        || (url.starts_with('#') && url.len() > 1)
-        || (url.contains(['/', '.']) && !has_scheme(url))
+fn is_link_target(url: &str, scope: LinkScope) -> bool {
+    if url.starts_with("https://") || url.starts_with("http://") || url.starts_with("mailto:") {
+        return true;
+    }
+    scope == LinkScope::File
+        && (url.starts_with("file://")
+            || (url.starts_with('#') && url.len() > 1)
+            || (url.contains(['/', '.']) && !has_scheme(url)))
 }
 
 fn has_scheme(url: &str) -> bool {
@@ -1608,12 +1623,12 @@ const TAG_OPENERS: &[char] = &[
     '(', '[', '{', ',', ';', ':', '"', '\'', '“', '‘', '«', '「', '（',
 ];
 
-fn is_tag_boundary(content: &str, hash_idx: usize) -> bool {
+fn is_tag_boundary(content: &str, hash_idx: usize, scope: LinkScope) -> bool {
     match content[..hash_idx].chars().next_back() {
         None => true,
         Some(prev) => {
             (prev.is_whitespace() || TAG_OPENERS.contains(&prev))
-                && !content[..hash_idx].ends_with("](")
+                && !(scope == LinkScope::File && content[..hash_idx].ends_with("]("))
         }
     }
 }
