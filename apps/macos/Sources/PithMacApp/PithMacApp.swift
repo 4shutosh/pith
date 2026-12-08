@@ -453,11 +453,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func deliverPendingFiles() {
-        guard openFiles != nil, !inbox.waiting.isEmpty else { return }
+        guard let openFiles else { return }
+        let files = inbox.take()
+        guard !files.isEmpty else { return }
         if !NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeMain }) {
             reopenMainWindow?()
         }
-        inbox.deliver(to: openFiles)
+        if !openFiles(files) {
+            inbox.restore(files)
+        }
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {

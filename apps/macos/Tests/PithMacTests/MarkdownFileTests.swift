@@ -252,23 +252,40 @@ final class MarkdownFileTests: XCTestCase {
 
     func testFilesOpenedBeforeTheWorkspaceIsReadyWaitForIt() {
         var inbox = FileInbox()
-        var delivered: [[String]] = []
         inbox.receive(["/a.md"])
-        inbox.deliver(to: nil)
-        inbox.deliver { _ in false }
-        inbox.receive(["/b.md"])
-        XCTAssertEqual(inbox.waiting, ["/a.md", "/b.md"])
-        inbox.deliver { paths in
-            delivered.append(paths)
-            return true
-        }
-        XCTAssertEqual(delivered, [["/a.md", "/b.md"]])
+        let first = inbox.take()
+        XCTAssertEqual(first, ["/a.md"])
         XCTAssertEqual(inbox.waiting, [])
-        inbox.deliver { paths in
+        XCTAssertEqual(inbox.take(), [])
+
+        inbox.receive(["/b.md"])
+        inbox.restore(first)
+        XCTAssertEqual(inbox.waiting, ["/a.md", "/b.md"])
+        XCTAssertEqual(inbox.take(), ["/a.md", "/b.md"])
+    }
+
+    func testFilesArrivingWhileEarlierOnesAreBeingOpenedAreDeliveredOnce() {
+        let delegate = AppDelegate()
+        var delivered: [[String]] = []
+        var ready = false
+        delegate.openFiles = { paths in
+            guard ready else { return false }
             delivered.append(paths)
+            if delivered.count == 1 {
+                delegate.openFiles = delegate.openFiles
+                delegate.application(NSApplication.shared, open: [URL(fileURLWithPath: "/c.md")])
+            }
             return true
         }
-        XCTAssertEqual(delivered.count, 1)
+        delegate.application(NSApplication.shared, open: [URL(fileURLWithPath: "/a.md"), URL(string: "https://x.dev")!])
+        XCTAssertEqual(delivered, [])
+        delegate.application(NSApplication.shared, open: [URL(fileURLWithPath: "/b.md")])
+        XCTAssertEqual(delivered, [])
+        ready = true
+        delegate.deliverPendingFiles()
+        XCTAssertEqual(delivered, [["/a.md", "/b.md"], ["/c.md"]])
+        delegate.deliverPendingFiles()
+        XCTAssertEqual(delivered.count, 2)
     }
 
     func testSteppingThroughMatchesRepaintsOnlyTheParagraphsThatHoldTheActiveOne() async throws {

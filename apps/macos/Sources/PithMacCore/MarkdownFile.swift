@@ -76,9 +76,14 @@ public struct FileInbox {
         waiting.append(contentsOf: paths)
     }
 
-    public mutating func deliver(to handler: (([String]) -> Bool)?) {
-        guard let handler, !waiting.isEmpty, handler(waiting) else { return }
+    public mutating func take() -> [String] {
+        let taken = waiting
         waiting = []
+        return taken
+    }
+
+    public mutating func restore(_ paths: [String]) {
+        waiting.insert(contentsOf: paths, at: 0)
     }
 }
 
