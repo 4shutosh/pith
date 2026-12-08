@@ -94,7 +94,7 @@ public final class MarkdownFileModel: ObservableObject {
     @Published public private(set) var failure: String?
     @Published public private(set) var revision: UInt64 = 0
     @Published public private(set) var anchorRequest: AnchorRequest?
-    @Published public var zoomedDiagram: NSImage?
+    @Published public var zoomedDiagram: String?
 
     public var onLoaded: (() -> Void)?
 

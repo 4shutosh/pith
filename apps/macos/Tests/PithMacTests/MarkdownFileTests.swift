@@ -95,7 +95,7 @@ final class MarkdownFileTests: XCTestCase {
         XCTAssertNil(controller.followFileLink("#usage"))
         XCTAssertEqual(controller.file.anchorRequest?.offset, 57)
 
-        controller.file.zoomedDiagram = NSImage()
+        controller.file.zoomedDiagram = "graph TD\n  A --> B"
         XCTAssertNil(controller.followFileLink("GUIDE.md#setup"))
         XCTAssertNil(controller.file.zoomedDiagram)
         await controller.file.settled()
@@ -139,7 +139,7 @@ final class MarkdownFileTests: XCTestCase {
         await controller.findSettled()
         XCTAssertEqual(controller.find.matches.map { [$0.start, $0.len] }, [[20, 5]])
 
-        controller.file.zoomedDiagram = NSImage()
+        controller.file.zoomedDiagram = "graph TD\n  A --> B"
         controller.openTodayJournal()
         XCTAssertFalse(controller.isAvailable(.revealFileInFinder))
         XCTAssertFalse(controller.find.isOpen)
@@ -237,16 +237,17 @@ final class MarkdownFileTests: XCTestCase {
             let line = layout.lineFragmentRect(forGlyphAt: layout.glyphIndexForCharacter(at: location), effectiveRange: nil)
             return NSPoint(x: line.midX, y: line.midY)
         }
-        XCTAssertNotNil(view.diagram(at: middle(of: "```mermaid")))
-        XCTAssertNil(view.diagram(at: middle(of: "| a |")))
-        XCTAssertNil(view.diagram(at: middle(of: "Title")))
+        XCTAssertEqual(view.diagramLocation(at: middle(of: "```mermaid")), 38)
+        XCTAssertNil(view.diagramLocation(at: middle(of: "| a |")))
+        XCTAssertNil(view.diagramLocation(at: middle(of: "Title")))
         XCTAssertFalse(DocumentTextView().opensOnClick(at: middle(of: "```mermaid")))
-        var opened = 0
-        coordinator.onOpenDiagram = { _ in opened += 1 }
+        var opened: [String] = []
+        coordinator.onOpenDiagram = { opened.append($0) }
         XCTAssertTrue(view.opensOnClick(at: middle(of: "```mermaid")))
         XCTAssertFalse(view.opensOnClick(at: middle(of: "Title")))
-        view.onOpenDiagram?(NSImage())
-        XCTAssertEqual(opened, 1)
+        view.onOpenDiagram?(38)
+        view.onOpenDiagram?(2)
+        XCTAssertEqual(opened, ["sequenceDiagram\n  A->>B: hi"])
     }
 
     func testFilesOpenedBeforeTheWorkspaceIsReadyWaitForIt() {

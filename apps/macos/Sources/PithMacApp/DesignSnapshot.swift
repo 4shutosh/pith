@@ -267,11 +267,11 @@ enum DesignSnapshot {
         controller.openFile(path: FileManager.default.fileExists(atPath: given) ? given : file.path)
         await controller.file.settled()
         let diagrams = controller.file.file?.paragraphs.flatMap(\.style.diagrams).map(\.source) ?? []
-        var widest: NSImage?
+        var widest: (source: String, width: CGFloat)?
         for diagram in diagrams {
             if case let .image(image) = await MermaidRenderer.shared.render(diagram, appearance: window.effectiveAppearance),
-               image.size.width > widest?.size.width ?? 0 {
-                widest = image
+               image.size.width > widest?.width ?? 0 {
+                widest = (diagram, image.size.width)
             }
         }
         for width in [1280, 520, 380] {
@@ -280,7 +280,8 @@ enum DesignSnapshot {
             if width == 1280 {
                 scrollLongestToBottom(in: window)
                 await capture(window, directory, "\(mode.rawValue)-21-file-\(width)-end")
-                controller.file.zoomedDiagram = widest
+                controller.file.zoomedDiagram = widest?.source
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
                 await capture(window, directory, "\(mode.rawValue)-21-file-\(width)-zoom")
                 controller.file.zoomedDiagram = nil
             }

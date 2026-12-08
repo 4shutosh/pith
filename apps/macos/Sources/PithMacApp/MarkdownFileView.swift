@@ -140,7 +140,8 @@ struct MarkdownFileView: View {
             }
 
             if let zoomedDiagram = model.zoomedDiagram {
-                DiagramZoom(image: zoomedDiagram) { model.zoomedDiagram = nil }
+                DiagramZoom(source: zoomedDiagram) { model.zoomedDiagram = nil }
+                    .id(zoomedDiagram)
                     .transition(.opacity)
                     .zIndex(6)
             }
@@ -157,7 +158,7 @@ struct MarkdownFileText: NSViewRepresentable {
     let anchor: AnchorRequest?
     @ObservedObject var find: FindState
     let width: CGFloat
-    var onOpenDiagram: (NSImage) -> Void = { _ in }
+    var onOpenDiagram: (String) -> Void = { _ in }
     @Environment(\.colorScheme) private var colorScheme
 
     struct Signature: Equatable {
@@ -252,7 +253,7 @@ struct MarkdownFileText: NSViewRepresentable {
         }
 
         var controller: OutlinerController?
-        var onOpenDiagram: ((NSImage) -> Void)?
+        var onOpenDiagram: ((String) -> Void)?
         var signature: Signature?
         var anchorSeq: UInt64?
         var matches: [Match] = []
@@ -285,8 +286,9 @@ struct MarkdownFileText: NSViewRepresentable {
                 case let .block(id): return self?.controller?.previewBlock(id: id)
                 }
             }
-            view.onOpenDiagram = { [weak self] image in
-                self?.onOpenDiagram?(image)
+            view.onOpenDiagram = { [weak self, weak view] location in
+                guard let self, let text = view?.string, let source = self.diagramSource(at: location, in: text) else { return }
+                self.onOpenDiagram?(source)
             }
             view.onOpenExternal = { [weak self] raw in
                 guard let url = self?.controller?.followFileLink(raw) else { return }
@@ -307,6 +309,13 @@ struct MarkdownFileText: NSViewRepresentable {
                 let start = offsets[index * 2]
                 return (NSRange(location: start, length: max(offsets[index * 2 + 1] - start, 0)), DocumentLook(paragraph.style))
             }
+        }
+
+        func diagramSource(at location: Int, in text: String) -> String? {
+            guard let slot = slots.first(where: { NSLocationInRange(location, $0.range) }) else { return nil }
+            let before = (text as NSString).substring(with: NSRange(location: slot.range.location, length: location - slot.range.location))
+            let offset = UInt32(before.unicodeScalars.count)
+            return (slot.look.diagrams.first { $0.start == offset } ?? slot.look.diagrams.first)?.source
         }
 
         func targets(of scope: Repaint) -> [Int] {
@@ -390,25 +399,203 @@ struct MarkdownFileText: NSViewRepresentable {
 }
 
 struct DiagramZoom: View {
-    let image: NSImage
+    let source: String
     let onClose: () -> Void
+    @StateObject private var viewer = DiagramViewer()
+    @State private var scale = DiagramZoomScale()
+    @State private var natural: CGSize?
+    @State private var failure: String?
 
     var body: some View {
         GeometryReader { proxy in
-            ScrollView([.horizontal, .vertical]) {
-                Image(nsImage: image)
-                    .padding(MarkdownFileLayout.zoomPadding)
-                    .frame(minWidth: proxy.size.width, minHeight: proxy.size.height)
-                    .contentShape(Rectangle())
-                    .onTapGesture(perform: onClose)
-                    .cursor(.pointingHand)
+            ZStack(alignment: .topTrailing) {
+                DiagramCanvas(viewer: viewer, source: source, scale: $scale, natural: $natural, failure: $failure) {
+                    toggleFit(in: proxy.size)
+                }
+                if let failure {
+                    Text("Mermaid: " + failure)
+                        .font(Typography.ui(TypeScale.listRow))
+                        .foregroundColor(Theme.danger)
+                        .padding(MarkdownFileLayout.zoomPadding)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                }
+                controls(in: proxy.size)
+                    .padding(.top, 12)
+                    .padding(.trailing, 24)
+            }
+            .keyScope(.overlay, whileEditingText: true) { stroke in
+                handle(stroke, in: proxy.size)
             }
         }
         .background(Theme.codeBg)
-        .keyScope(.overlay, whileEditingText: true) { stroke in
-            guard case (.escape, []) = (stroke.key, stroke.modifiers) else { return false }
+    }
+
+    private func controls(in viewport: CGSize) -> some View {
+        HStack(spacing: 2) {
+            ZoomGlyphButton(glyph: .minus, label: "Zoom out (⌘−)", disabled: !scale.canZoomOut) { scale.zoomOut() }
+            Button { scale.set(1) } label: {
+                Text("\(scale.percent)%")
+                    .font(Typography.ui(TypeScale.meta, .medium))
+                    .monospacedDigit()
+                    .foregroundColor(Theme.textSecondary)
+                    .frame(width: 44, height: 24)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .cursor(.pointingHand)
+            .help("Actual size (⌘0)")
+            .accessibilityLabel("Zoom \(scale.percent) percent, actual size")
+            ZoomGlyphButton(glyph: .plus, label: "Zoom in (⌘+)", disabled: !scale.canZoomIn) { scale.zoomIn() }
+            ZoomGlyphButton(glyph: .fit, label: "Fit to pane (⌘9)", disabled: natural == nil) { fit(in: viewport) }
+            ZoomGlyphButton(glyph: .close, label: "Close (Esc)", disabled: false, action: onClose)
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 36)
+        .background(Theme.elevated)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.elevatedBorder, lineWidth: 1))
+        .shadow(color: Theme.shadow, radius: 16, y: 6)
+    }
+
+    private func fit(in viewport: CGSize) {
+        guard let natural else { return }
+        scale.fit(natural, in: viewport, padding: DiagramViewer.padding)
+    }
+
+    private func toggleFit(in viewport: CGSize) {
+        var fitted = scale
+        if let natural {
+            fitted.fit(natural, in: viewport, padding: DiagramViewer.padding)
+        }
+        scale = scale == fitted ? DiagramZoomScale() : fitted
+    }
+
+    private func handle(_ stroke: KeyStroke, in viewport: CGSize) -> Bool {
+        switch (stroke.key, stroke.modifiers.subtracting(.shift)) {
+        case (.escape, []):
             onClose()
-            return true
+        case (.character("="), .command), (.character("+"), .command):
+            scale.zoomIn()
+        case (.character("-"), .command):
+            scale.zoomOut()
+        case (.character("0"), .command):
+            scale.set(1)
+        case (.character("9"), .command):
+            fit(in: viewport)
+        default:
+            return false
+        }
+        return true
+    }
+}
+
+private struct ZoomGlyphButton: View {
+    enum Glyph {
+        case minus
+        case plus
+        case fit
+        case close
+    }
+
+    let glyph: Glyph
+    let label: String
+    let disabled: Bool
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Canvas { context, size in
+                var path = Path()
+                let near: CGFloat = 2
+                let far = size.width - 2
+                let middle = size.width / 2
+                switch glyph {
+                case .minus:
+                    path.move(to: CGPoint(x: near, y: middle))
+                    path.addLine(to: CGPoint(x: far, y: middle))
+                case .plus:
+                    path.move(to: CGPoint(x: near, y: middle))
+                    path.addLine(to: CGPoint(x: far, y: middle))
+                    path.move(to: CGPoint(x: middle, y: near))
+                    path.addLine(to: CGPoint(x: middle, y: far))
+                case .fit:
+                    let arm: CGFloat = 2.5
+                    for (x, y, dx, dy) in [(near, near, arm, arm), (far, near, -arm, arm), (near, far, arm, -arm), (far, far, -arm, -arm)] {
+                        path.move(to: CGPoint(x: x + dx, y: y))
+                        path.addLine(to: CGPoint(x: x, y: y))
+                        path.addLine(to: CGPoint(x: x, y: y + dy))
+                    }
+                case .close:
+                    path.move(to: CGPoint(x: near + 1, y: near + 1))
+                    path.addLine(to: CGPoint(x: far - 1, y: far - 1))
+                    path.move(to: CGPoint(x: far - 1, y: near + 1))
+                    path.addLine(to: CGPoint(x: near + 1, y: far - 1))
+                }
+                context.stroke(path, with: .foreground, style: StrokeStyle(lineWidth: 1.25, lineCap: .round, lineJoin: .round))
+            }
+            .frame(width: 12, height: 12)
+            .foregroundColor(disabled ? Theme.textTertiary.opacity(0.4) : (isHovered ? Theme.textPrimary : Theme.textSecondary))
+            .frame(width: 24, height: 24)
+            .background(RoundedRectangle(cornerRadius: 6).fill(isHovered && !disabled ? Theme.hover : Color.clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .cursor(disabled ? .arrow : .pointingHand)
+        .animation(Motion.hover, value: isHovered)
+        .onHover { isHovered = $0 }
+        .help(label)
+        .accessibilityLabel(label)
+    }
+}
+
+struct DiagramCanvas: NSViewRepresentable {
+    let viewer: DiagramViewer
+    let source: String
+    @Binding var scale: DiagramZoomScale
+    @Binding var natural: CGSize?
+    @Binding var failure: String?
+    let onSmartMagnify: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
+
+    final class Coordinator {
+        var presented: ColorScheme?
+        var applied = DiagramZoomScale()
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeNSView(context: Context) -> DiagramWebView {
+        viewer.webView
+    }
+
+    func updateNSView(_ view: DiagramWebView, context: Context) {
+        let coordinator = context.coordinator
+        view.onMagnify = { scale.magnify(by: $0) }
+        view.onSmartMagnify = onSmartMagnify
+        if coordinator.presented != colorScheme {
+            coordinator.presented = colorScheme
+            let appearance = view.effectiveAppearance
+            let wanted = scale
+            Task { @MainActor in
+                switch await viewer.present(source, appearance: appearance) {
+                case let .shown(size):
+                    natural = size
+                    failure = nil
+                    coordinator.applied = wanted
+                    await viewer.apply(wanted)
+                case let .failed(message):
+                    natural = nil
+                    failure = message
+                }
+            }
+        } else if coordinator.applied != scale {
+            coordinator.applied = scale
+            let wanted = scale
+            Task { @MainActor in await viewer.apply(wanted) }
         }
     }
 }

@@ -24,7 +24,7 @@ final class DocumentTextView: EditorTextView {
     }
 
     var onCompletionKey: ((KeyStroke) -> Bool)?
-    var onOpenDiagram: ((NSImage) -> Void)?
+    var onOpenDiagram: ((Int) -> Void)?
     var onStyleActiveParagraph: (() -> Void)?
     var onReturnInsertion: (() -> String?)?
     var onEscape: (() -> Void)?
@@ -373,18 +373,18 @@ final class DocumentTextView: EditorTextView {
         if event.modifierFlags.contains(.command) || linksActive(at: point), openLink(at: point) {
             return
         }
-        if let onOpenDiagram, let image = diagram(at: point) {
-            onOpenDiagram(image)
+        if let onOpenDiagram, let location = diagramLocation(at: point) {
+            onOpenDiagram(location)
             return
         }
         super.mouseDown(with: event)
     }
 
     override func opensOnClick(at point: NSPoint) -> Bool {
-        onOpenDiagram != nil && diagram(at: point) != nil
+        onOpenDiagram != nil && diagramLocation(at: point) != nil
     }
 
-    func diagram(at point: NSPoint) -> NSImage? {
+    func diagramLocation(at point: NSPoint) -> Int? {
         guard let layout = layoutManager, let container = textContainer, let storage = textStorage,
               storage.length > 0 else { return nil }
         let containerPoint = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
@@ -394,9 +394,9 @@ final class DocumentTextView: EditorTextView {
               let replacement = storage.attribute(
                   .pithReplacement, at: index, longestEffectiveRange: &full, in: NSRange(location: 0, length: storage.length)
               ) as? BlockReplacement,
-              case let .diagram(image) = replacement.content else { return nil }
+              case .diagram = replacement.content else { return nil }
         let line = lineFragment(ofLineAt: full.location)
-        return containerPoint.y >= line.minY && containerPoint.y <= line.maxY ? image : nil
+        return containerPoint.y >= line.minY && containerPoint.y <= line.maxY ? full.location : nil
     }
 
     override func linksActive(at point: NSPoint) -> Bool {
