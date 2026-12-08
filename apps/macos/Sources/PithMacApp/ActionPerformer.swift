@@ -201,6 +201,11 @@ struct ActionPerformer {
         case .revealFileInFinder:
             guard let path = controller.listScreen?.filePath else { return }
             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+        case .copyFilePath:
+            guard let path = controller.listScreen?.filePath else { return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(path, forType: .string)
+            workspace?.announce("File path copied")
         case .makeDefaultMarkdownViewer:
             MarkdownAssociation.claim { outcome in
                 workspace?.announce(outcome.message)

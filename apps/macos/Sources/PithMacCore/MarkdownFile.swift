@@ -122,6 +122,10 @@ public final class MarkdownFileModel: ObservableObject {
         path.map { (($0 as NSString).deletingLastPathComponent as NSString).abbreviatingWithTildeInPath } ?? ""
     }
 
+    public var displayPath: String {
+        path.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? ""
+    }
+
     @discardableResult
     public func open(path: String, anchor: String? = nil) -> Task<Void, Never> {
         let standardized = (path as NSString).standardizingPath

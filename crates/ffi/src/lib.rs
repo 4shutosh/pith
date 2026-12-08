@@ -12,12 +12,12 @@ use pith_core::parser::{
 use pith_core::snippet::Segment;
 use pith_core::{
     ApplyResult, Backlink, BlockContext, BlockKind, BlockLocation, BlockProp, ChangeCursor,
-    ChangeEntry, ChangeFeed, ContextLine, DocumentBaseParagraph, DocumentDiagram, DocumentLine,
-    DocumentParagraph, DocumentParagraphStyle, DocumentRun, DocumentTable, DocumentView,
-    DropPlacement, EditOutcome, Error, FlatBlockRow, GraphChanges, Id, LineKind, LinkPreview,
-    LinkedReferenceGroup, LinkedReferenceItem, Op, Origin, Page, PageMatch, PageSummary,
-    PageWindow, PreviewLine, RenderedSpan, SearchHit, Store, TaskCounts, TaskFilter, TaskItem,
-    TaskRollup, TaskState, TrackedTag, TxMeta, UnlinkedRef, order,
+    ChangeEntry, ChangeFeed, ContextLine, DocumentBaseParagraph, DocumentDiagram, DocumentImage,
+    DocumentLine, DocumentParagraph, DocumentParagraphStyle, DocumentRun, DocumentTable,
+    DocumentView, DropPlacement, EditOutcome, Error, FlatBlockRow, GraphChanges, Id, LineKind,
+    LinkPreview, LinkedReferenceGroup, LinkedReferenceItem, Op, Origin, Page, PageMatch,
+    PageSummary, PageWindow, PreviewLine, RenderedSpan, SearchHit, Store, TaskCounts, TaskFilter,
+    TaskItem, TaskRollup, TaskState, TrackedTag, TxMeta, UnlinkedRef, order,
 };
 use thiserror::Error;
 use uuid::Uuid;
@@ -1523,6 +1523,25 @@ impl From<DocumentDiagram> for FfiDocumentDiagram {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiDocumentImage {
+    pub start: u32,
+    pub len: u32,
+    pub alt: String,
+    pub src: String,
+}
+
+impl From<DocumentImage> for FfiDocumentImage {
+    fn from(image: DocumentImage) -> Self {
+        Self {
+            start: image.start,
+            len: image.len,
+            alt: image.alt,
+            src: image.src,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum FfiLineKind {
     Heading {
@@ -1534,6 +1553,7 @@ pub enum FfiLineKind {
         indent: u32,
         marker: u32,
         ordered: bool,
+        checked: Option<bool>,
     },
 }
 
@@ -1557,11 +1577,13 @@ impl From<DocumentLine> for FfiDocumentLine {
                     indent,
                     marker,
                     ordered,
+                    checked,
                 } => FfiLineKind::ListItem {
                     level,
                     indent,
                     marker,
                     ordered,
+                    checked,
                 },
             },
         }
@@ -1583,6 +1605,7 @@ pub struct FfiDocumentParagraph {
     pub lines: Vec<FfiDocumentLine>,
     pub tables: Vec<FfiDocumentTable>,
     pub diagrams: Vec<FfiDocumentDiagram>,
+    pub images: Vec<FfiDocumentImage>,
 }
 
 impl From<DocumentParagraph> for FfiDocumentParagraph {
@@ -1601,6 +1624,7 @@ impl From<DocumentParagraph> for FfiDocumentParagraph {
             lines: p.lines.into_iter().map(Into::into).collect(),
             tables: p.tables.into_iter().map(Into::into).collect(),
             diagrams: p.diagrams.into_iter().map(Into::into).collect(),
+            images: p.images.into_iter().map(Into::into).collect(),
         }
     }
 }
@@ -1634,6 +1658,7 @@ pub struct FfiDocumentParagraphStyle {
     pub lines: Vec<FfiDocumentLine>,
     pub tables: Vec<FfiDocumentTable>,
     pub diagrams: Vec<FfiDocumentDiagram>,
+    pub images: Vec<FfiDocumentImage>,
 }
 
 impl From<DocumentParagraphStyle> for FfiDocumentParagraphStyle {
@@ -1647,6 +1672,7 @@ impl From<DocumentParagraphStyle> for FfiDocumentParagraphStyle {
             lines: s.lines.into_iter().map(Into::into).collect(),
             tables: s.tables.into_iter().map(Into::into).collect(),
             diagrams: s.diagrams.into_iter().map(Into::into).collect(),
+            images: s.images.into_iter().map(Into::into).collect(),
         }
     }
 }

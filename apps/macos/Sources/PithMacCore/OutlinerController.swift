@@ -79,6 +79,7 @@ public enum SidebarDestination: Equatable {
     case tasks
     case tag(String)
     case page(String)
+    case file(String)
 }
 
 @MainActor
@@ -144,6 +145,7 @@ public final class OutlinerController: ObservableObject {
     public var openElsewhere: ((OpenRequest, OpenPlacement) -> Void)?
     public var paneActionAvailable: ((AppAction) -> Bool)?
     public var onChangesApplied: ((_ fromRemote: Bool) -> Void)?
+    public var onFileOpened: ((String) -> Void)?
     public var pickerTabs: (() -> [PaletteTab])?
     public var pickTab: ((Int) -> Void)?
     public var dismissPicker: (() -> Void)?
@@ -408,7 +410,8 @@ public final class OutlinerController: ObservableObject {
         case .settings: return .settings
         case .tasks(.open): return .tasks
         case let .tasks(.tag(id)): return .tag(id)
-        case .picker, .file: return nil
+        case .picker: return nil
+        case let .file(path): return .file(path)
         case nil: break
         }
         if let page = currentPage, page.tracked, zoomedBlockId == nil {
@@ -1103,6 +1106,7 @@ public final class OutlinerController: ObservableObject {
         isJournalStream = false
         listScreen = .file(standardized)
         file.open(path: standardized, anchor: anchor)
+        onFileOpened?(standardized)
     }
 
     public func followFileLink(_ raw: String) -> URL? {
@@ -1205,7 +1209,8 @@ public final class OutlinerController: ObservableObject {
     }
 
     public var hasPageActions: Bool {
-        listScreen == nil && !isJournalStream && (currentPage != nil || isNewUnsavedPage)
+        (listScreen == nil && !isJournalStream && (currentPage != nil || isNewUnsavedPage))
+            || listScreen?.filePath != nil
     }
 
     public func isAvailable(_ action: AppAction) -> Bool {
@@ -1214,7 +1219,7 @@ public final class OutlinerController: ObservableObject {
         let inOutliner = listScreen == nil && (!rows.isEmpty || selectedPageId != nil)
         switch action {
         case .findInPage: return inOutliner || listScreen?.filePath != nil
-        case .revealFileInFinder: return listScreen?.filePath != nil
+        case .revealFileInFinder, .copyFilePath: return listScreen?.filePath != nil
         case .openMarkdownFile, .makeDefaultMarkdownViewer: return true
         case .expandAll, .collapseAll: return inOutliner && selectedPageId != nil && !isDocumentPage
         case .convertToDocument: return editablePage && currentPage?.documentMode == false
@@ -1303,7 +1308,7 @@ public final class OutlinerController: ObservableObject {
         case .openPalette, .searchShortcuts, .toggleSidebar, .toggleTheme, .cycleTask, .bold, .italic, .strikethrough,
              .highlight, .moveBlockUp, .moveBlockDown, .toggleBlockCollapse, .copyBlockMarkdown, .copyPageLink,
              .importLogseqGraph, .importMarkdown, .exportMarkdown, .newTree, .openTree,
-             .openMarkdownFile, .makeDefaultMarkdownViewer, .revealFileInFinder,
+             .openMarkdownFile, .makeDefaultMarkdownViewer, .revealFileInFinder, .copyFilePath,
              .newTab, .previousTab, .nextTab, .splitRight, .splitDown, .closePane, .maximizePane,
              .focusPaneLeft, .focusPaneRight, .focusPaneUp, .focusPaneDown:
             break

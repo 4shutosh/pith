@@ -233,6 +233,7 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
     case exportMarkdown
     case openMarkdownFile
     case revealFileInFinder
+    case copyFilePath
     case makeDefaultMarkdownViewer
     case convertToDocument
     case convertToOutline
@@ -332,6 +333,7 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .exportMarkdown: return "Export as Markdown…"
         case .openMarkdownFile: return "Open Markdown File…"
         case .revealFileInFinder: return "Reveal File in Finder"
+        case .copyFilePath: return "Copy File Path"
         case .makeDefaultMarkdownViewer: return "Make Pith the Default Markdown Viewer"
         case .convertToDocument: return "Convert to Document"
         case .insertTable: return "Insert Table"
@@ -405,6 +407,7 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .exportMarkdown: return "export markdown archive mirror files"
         case .openMarkdownFile: return "open view read markdown md file document preview"
         case .revealFileInFinder: return "reveal show finder file folder location path"
+        case .copyFilePath: return "copy file path location clipboard markdown"
         case .makeDefaultMarkdownViewer: return "default app viewer markdown md files open with finder association"
         case .convertToDocument: return "document mode prose writing markdown freeform switch convert"
         case .insertTable: return "table grid markdown columns rows insert"
@@ -450,7 +453,7 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
              .renamePage, .deletePage, .toggleLinkedReferences, .toggleUnlinkedReferences, .copyPageLink,
              .toggleTrackedTag, .setDefaultTag, .addTagToSidebar, .editTaskTags, .markTaskWaiting, .cancelTask,
              .importLogseqGraph, .importMarkdown, .exportMarkdown, .convertToDocument, .convertToOutline, .insertTable,
-             .openMarkdownFile, .revealFileInFinder, .makeDefaultMarkdownViewer:
+             .openMarkdownFile, .revealFileInFinder, .copyFilePath, .makeDefaultMarkdownViewer:
             return .page
         case .cycleTask, .bold, .italic, .strikethrough, .highlight,
              .moveBlockUp, .moveBlockDown, .toggleBlockCollapse, .copyBlockMarkdown:
@@ -509,7 +512,7 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .importMarkdown: return nil
         case .exportMarkdown: return nil
         case .openMarkdownFile: return KeyCombo(.character("o"), [.command])
-        case .revealFileInFinder, .makeDefaultMarkdownViewer: return nil
+        case .revealFileInFinder, .copyFilePath, .makeDefaultMarkdownViewer: return nil
         case .convertToDocument: return nil
         case .insertTable: return nil
         case .convertToOutline: return nil

@@ -23,15 +23,17 @@ final class Workspace: ObservableObject {
 
     private var controllers: [UUID: OutlinerController]
     private var gates: [UUID: KeyScopeGate] = [:]
+    private let sidebarStore: SidebarStore
     private var noticeTicket = 0
     private var isRouting = false
     private var isBroadcasting = false
     private var routedClick: Int?
 
-    init(primary: OutlinerController) {
+    init(primary: OutlinerController, sidebarStore: SidebarStore? = nil) {
         let pane = UUID()
         self.primary = primary
         self.controllers = [pane: primary]
+        self.sidebarStore = sidebarStore ?? .shared
         self.layout = WorkspaceLayout(tab: UUID(), pane: pane)
         connect(primary)
     }
@@ -363,6 +365,9 @@ final class Workspace: ObservableObject {
         }
         controller.onChangesApplied = { [weak self, weak controller] fromRemote in
             self?.broadcastChanges(from: controller, fromRemote: fromRemote)
+        }
+        controller.onFileOpened = { [weak self] path in
+            self?.sidebarStore.recordOpenedFile(path)
         }
     }
 

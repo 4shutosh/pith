@@ -87,9 +87,10 @@ struct MarkdownFileView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     ScreenHeader(title: model.name) {
-                        Text(model.folder)
+                        Text("Read-only · \(model.folder)")
                             .lineLimit(1)
                             .truncationMode(.middle)
+                            .help(model.path ?? "")
                     } trailing: {
                         EmptyView()
                     }
@@ -258,6 +259,7 @@ struct MarkdownFileText: NSViewRepresentable {
         var anchorSeq: UInt64?
         var matches: [Match] = []
         private var slots: [(range: NSRange, look: DocumentLook)] = []
+        private var imageCache: [String: NSImage?] = [:]
         private weak var textView: DocumentTextView?
         private var renderSubscription: AnyCancellable?
 
@@ -302,6 +304,7 @@ struct MarkdownFileText: NSViewRepresentable {
 
         func load(_ file: FfiMarkdownFile, into view: DocumentTextView) {
             guard let storage = view.textStorage else { return }
+            imageCache.removeAll()
             storage.replaceCharacters(in: NSRange(location: 0, length: storage.length), with: file.text)
             let bounds = file.paragraphs.flatMap { [Int($0.start), Int($0.end)] }
             let offsets = TextOffsets.utf16(fromAscendingScalars: bounds, in: file.text)
@@ -344,9 +347,16 @@ struct MarkdownFileText: NSViewRepresentable {
             let targets = targets(of: scope)
             if case .all = scope {} else if targets.isEmpty { return }
             let appearance = view.effectiveAppearance
-            let rendering = DocumentRendering(width: view.textContainer?.containerSize.width ?? 0) { source in
-                MermaidRenderer.shared.outcome(for: source, appearance: appearance)
-            }
+            let basePath = controller?.listScreen?.filePath
+            let rendering = DocumentRendering(
+                width: view.textContainer?.containerSize.width ?? 0,
+                diagram: { source in
+                    MermaidRenderer.shared.outcome(for: source, appearance: appearance)
+                },
+                image: { [weak self] src in
+                    self?.loadImage(src: src, relativeTo: basePath)
+                }
+            )
             storage.beginEditing()
             if case .all = scope {
                 storage.setAttributes(BlockStyle.editingAttributes, range: NSRange(location: 0, length: storage.length))
@@ -374,6 +384,20 @@ struct MarkdownFileText: NSViewRepresentable {
             storage.endEditing()
             view.invalidateIntrinsicContentSize()
             view.needsDisplay = true
+        }
+
+        private func loadImage(src: String, relativeTo filePath: String?) -> NSImage? {
+            if let cached = imageCache[src] {
+                return cached
+            }
+            guard let filePath, let target = MarkdownLink.resolve(src, from: filePath),
+                  case let .external(url) = target, url.isFileURL else {
+                imageCache[src] = nil
+                return nil
+            }
+            let image = NSImage(contentsOf: url)
+            imageCache[src] = image
+            return image
         }
 
         func scroll(toScalar offset: Int, in view: DocumentTextView) {

@@ -226,3 +226,61 @@ fn repeated_headings_never_share_a_slug_and_repeated_links_all_resolve() {
         vec![Some(page), Some(page), Some(page), None, None]
     );
 }
+
+#[test]
+fn checkboxes_images_h5_h6_dividers_and_code_fences_are_parsed() {
+    let store = Store::open_in_memory().expect("open");
+    let view = store
+        .render_markdown(
+            "##### Five\n###### Six\n\n- [ ] Todo\n- [x] Done\n\n---\n\n![Logo](img/logo.png)\n\n```rust\nlet x = 1;\n```",
+        )
+        .expect("render");
+    assert_eq!(
+        view.headings
+            .iter()
+            .map(|h| (h.level, h.slug.as_str()))
+            .collect::<Vec<_>>(),
+        vec![(5, "five"), (6, "six")]
+    );
+    assert_eq!(
+        view.paragraphs[1].style.lines,
+        vec![
+            pith_core::DocumentLine {
+                start: 0,
+                len: 10,
+                kind: pith_core::LineKind::ListItem {
+                    level: 0,
+                    indent: 0,
+                    marker: 6,
+                    ordered: false,
+                    checked: Some(false),
+                },
+            },
+            pith_core::DocumentLine {
+                start: 11,
+                len: 10,
+                kind: pith_core::LineKind::ListItem {
+                    level: 0,
+                    indent: 0,
+                    marker: 6,
+                    ordered: false,
+                    checked: Some(true),
+                },
+            },
+        ]
+    );
+    assert_eq!(view.paragraphs[2].style.kind, BlockKind::Divider);
+    assert!(view.paragraphs[2].style.runs[0].hidden_when_inactive);
+    assert_eq!(
+        view.paragraphs[3].style.images,
+        vec![pith_core::DocumentImage {
+            start: 0,
+            len: 21,
+            alt: "Logo".to_string(),
+            src: "img/logo.png".to_string(),
+        }]
+    );
+    assert!(view.paragraphs[4].style.runs[0].hidden_when_inactive);
+    assert!(!view.paragraphs[4].style.runs[1].hidden_when_inactive);
+    assert!(view.paragraphs[4].style.runs[2].hidden_when_inactive);
+}

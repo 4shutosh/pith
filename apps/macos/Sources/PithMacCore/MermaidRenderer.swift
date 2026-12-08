@@ -8,10 +8,34 @@ public final class MermaidRenderer: NSObject, WKNavigationDelegate {
         case failure(String)
     }
 
+    public struct Palette: Hashable {
+        public let background: String
+        public let surface: String
+        public let secondary: String
+        public let border: String
+        public let line: String
+        public let text: String
+        public let muted: String
+        public let accent: String
+
+        var dictionary: [String: String] {
+            [
+                "background": background,
+                "surface": surface,
+                "secondary": secondary,
+                "border": border,
+                "line": line,
+                "text": text,
+                "muted": muted,
+                "accent": accent,
+            ]
+        }
+    }
+
     public struct Key: Hashable {
         public let source: String
         public let dark: Bool
-        public let background: String
+        public let palette: Palette
     }
 
     public static let shared = MermaidRenderer()
@@ -126,9 +150,15 @@ public final class MermaidRenderer: NSObject, WKNavigationDelegate {
         do {
             let view = try await preparedWebView()
             let result = try await view.callAsyncJavaScript(
-                "return await renderDiagram(source, dark, background, font, fontSize, maxWidth, maxHeight)",
-                arguments: ["source": key.source, "dark": key.dark, "background": key.background, "font": Typography.sansFamily, "fontSize": Double(TypeScale.block),
-                    "maxWidth": Double(Self.maximumWidth), "maxHeight": Double(Self.maximumHeight),
+                "return await renderDiagram(source, dark, palette, font, fontSize, maxWidth, maxHeight)",
+                arguments: [
+                    "source": key.source,
+                    "dark": key.dark,
+                    "palette": key.palette.dictionary,
+                    "font": Typography.sansFamily,
+                    "fontSize": Double(TypeScale.block),
+                    "maxWidth": Double(Self.maximumWidth),
+                    "maxHeight": Double(Self.maximumHeight),
                 ],
                 contentWorld: .page
             )
@@ -154,18 +184,39 @@ public final class MermaidRenderer: NSObject, WKNavigationDelegate {
     }
 
     static func key(_ source: String, appearance: NSAppearance) -> Key {
-        var background = "transparent"
+        var palette = Palette(
+            background: "transparent",
+            surface: "#FFFFFF",
+            secondary: "#F5F5F5",
+            border: "#CCCCCC",
+            line: "#888888",
+            text: "#111111",
+            muted: "#666666",
+            accent: "#D97706"
+        )
         appearance.performAsCurrentDrawingAppearance {
-            if let rgb = Theme.nsCodeBg.usingColorSpace(.sRGB) {
-                background = String(
-                    format: "#%02X%02X%02X",
-                    Int((rgb.redComponent * 255).rounded()),
-                    Int((rgb.greenComponent * 255).rounded()),
-                    Int((rgb.blueComponent * 255).rounded())
-                )
-            }
+            palette = Palette(
+                background: hex(Theme.nsCodeBg, fallback: "transparent"),
+                surface: hex(Theme.nsCanvas, fallback: "#FFFFFF"),
+                secondary: hex(Theme.nsElevated, fallback: "#F5F5F5"),
+                border: hex(Theme.nsDivider, fallback: "#CCCCCC"),
+                line: hex(Theme.nsBullet, fallback: "#888888"),
+                text: hex(Theme.nsTextPrimary, fallback: "#111111"),
+                muted: hex(Theme.nsTextSecondary, fallback: "#666666"),
+                accent: hex(Theme.nsAccent, fallback: "#D97706")
+            )
         }
-        return Key(source: source, dark: ThemeMode.isDark(appearance), background: background)
+        return Key(source: source, dark: ThemeMode.isDark(appearance), palette: palette)
+    }
+
+    private static func hex(_ color: NSColor, fallback: String) -> String {
+        guard let rgb = color.usingColorSpace(.sRGB) else { return fallback }
+        return String(
+            format: "#%02X%02X%02X",
+            Int((rgb.redComponent * 255).rounded()),
+            Int((rgb.greenComponent * 255).rounded()),
+            Int((rgb.blueComponent * 255).rounded())
+        )
     }
 
     private func preparedWebView() async throws -> WKWebView {
@@ -181,14 +232,15 @@ public final class MermaidRenderer: NSObject, WKNavigationDelegate {
             contentRect: NSRect(x: -10_000, y: -10_000, width: Self.maximumWidth, height: Self.maximumHeight),
             styleMask: [.borderless],
             backing: .buffered,
-            defer: false
+            defer: false,
+            screen: NSScreen.main
         )
         host.contentView = view
         webView = view
         window = host
         try await withCheckedThrowingContinuation { continuation in
             pageLoaded = continuation
-            view.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
+            view.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent().deletingLastPathComponent())
         }
         isWebViewLoaded = true
         return view

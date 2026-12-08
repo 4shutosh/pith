@@ -48,10 +48,13 @@ final class MarkdownFileTests: XCTestCase {
 
         XCTAssertEqual(controller.listScreen, .file(path))
         XCTAssertEqual(controller.file.name, "note.md")
+        XCTAssertEqual(controller.file.displayPath, (path as NSString).abbreviatingWithTildeInPath)
         XCTAssertEqual(controller.file.file?.text, "# One\n\nFirst")
         XCTAssertEqual(controller.file.file?.properties.map(\.key), ["status"])
-        XCTAssertNil(controller.sidebarDestination)
-        XCTAssertFalse(controller.hasPageActions)
+        XCTAssertEqual(controller.sidebarDestination, .file(path))
+        XCTAssertTrue(controller.hasPageActions)
+        let menuActions = PageActionMenuBuilder.sections(controller: controller).flatMap(\.items).map(\.action)
+        XCTAssertEqual(menuActions, [.findInPage, .revealFileInFinder, .copyFilePath, .openMarkdownFile])
         let loaded = controller.file.revision
 
         await controller.file.refreshIfChanged()?.value
@@ -155,7 +158,11 @@ final class MarkdownFileTests: XCTestCase {
     func testOpeningAFileFromOutsideUsesANewTabAndReusesItTheSecondTime() async throws {
         let first = try write("a.md", "A")
         let second = try write("b.md", "B")
-        let workspace = Workspace(primary: try OutlinerController(graph: try PithGraph.openInMemory()))
+        let suite = "pith.tests.recent.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let sidebar = SidebarStore(defaults: defaults, storageKey: "sidebar")
+        let workspace = Workspace(primary: try OutlinerController(graph: try PithGraph.openInMemory()), sidebarStore: sidebar)
         workspace.paneArea = CGSize(width: 1200, height: 800)
 
         workspace.openFile(first)
@@ -164,9 +171,11 @@ final class MarkdownFileTests: XCTestCase {
         XCTAssertEqual(workspace.focusedController.listScreen, .file(first))
         XCTAssertEqual(Workspace.title(for: workspace.focusedController), "a.md")
         XCTAssertFalse(workspace.focusedController.canGoBack)
+        XCTAssertEqual(sidebar.recentFiles.map(\.path), [first])
 
         workspace.openFile(second)
         XCTAssertEqual(workspace.layout.tabs.count, 3)
+        XCTAssertEqual(sidebar.recentFiles.map(\.path), [second, first])
         workspace.openFile(first)
         XCTAssertEqual(workspace.layout.tabs.count, 3)
         XCTAssertEqual(workspace.layout.activeIndex, 1)
@@ -194,6 +203,127 @@ final class MarkdownFileTests: XCTestCase {
         workspace.openFile(second)
         XCTAssertEqual(workspace.layout.tabs.count, 2)
         XCTAssertEqual(workspace.layout.focusedPane, split)
+    }
+
+    func testRecentFilesMergeWithPagesPersistAndCanBeRemoved() throws {
+        let suite = "pith.tests.recent.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SidebarStore(defaults: defaults, storageKey: "sidebar")
+
+        store.recordOpenedFile("/tmp/docs/older.md", at: 100)
+        store.recordOpenedFile("/tmp/docs/newer.md", at: 300)
+        store.recordOpenedFile("/tmp/docs/older.md", at: 400)
+        XCTAssertEqual(store.recentFiles.map(\.path), ["/tmp/docs/older.md", "/tmp/docs/newer.md"])
+
+        let page = FfiPage(
+            id: "p1",
+            title: "Notes",
+            journalDay: nil,
+            documentMode: false,
+            favorite: false,
+            tracked: false,
+            defaultTag: false,
+            showLinkedRefs: true,
+            showUnlinkedRefs: true,
+            version: 1,
+            updatedAt: 200
+        )
+        let merged = store.recentItems(in: PageLibrary([page]))
+        XCTAssertEqual(
+            merged.map(\.id),
+            ["file:/tmp/docs/older.md", "file:/tmp/docs/newer.md", "page:p1"]
+        )
+
+        let reloaded = SidebarStore(defaults: defaults, storageKey: "sidebar")
+        XCTAssertEqual(reloaded.recentFiles.map(\.path), ["/tmp/docs/older.md", "/tmp/docs/newer.md"])
+
+        reloaded.removeRecentFile("/tmp/docs/older.md")
+        XCTAssertEqual(reloaded.recentFiles.map(\.path), ["/tmp/docs/newer.md"])
+    }
+
+    func testRichMarkdownRenderingHandlesCheckboxesDividersCodeHighlightingTablesAndLocalImages() async throws {
+        let png = try XCTUnwrap(NSImage(size: NSSize(width: 40, height: 20), flipped: false) { rect in
+            Theme.nsAccent.setFill()
+            rect.fill()
+            return true
+        }.tiffRepresentation)
+        let imageURL = folder.appendingPathComponent("pic.png")
+        try png.write(to: imageURL)
+
+        let markdown = """
+        - [ ] Open item
+        - [x] Done item
+
+        ---
+
+        ```swift
+        // comment
+        let count = 42
+        let name = "pith"
+        ```
+
+        ![Diagram](pic.png)
+
+        ![Missing](missing.png)
+        """
+        let path = try write("rich.md", markdown)
+        let controller = try OutlinerController(graph: try PithGraph.openInMemory())
+        controller.openFile(path: path)
+        await controller.file.settled()
+        let file = try XCTUnwrap(controller.file.file)
+
+        let view = DocumentTextView()
+        view.appearance = NSAppearance(named: .aqua)
+        view.textContainer?.containerSize = NSSize(width: 600, height: CGFloat.greatestFiniteMagnitude)
+        let coordinator = MarkdownFileText.Coordinator()
+        coordinator.wire(view, controller: controller)
+        coordinator.load(file, into: view)
+        coordinator.paint(view)
+
+        let storage = try XCTUnwrap(view.textStorage)
+        let ns = storage.string as NSString
+
+        let openBox = ns.range(of: "- [ ] Open").location
+        let doneBox = ns.range(of: "- [x] Done").location
+        XCTAssertEqual(storage.attribute(.pithCheckbox, at: openBox, effectiveRange: nil) as? Bool, false)
+        XCTAssertEqual(storage.attribute(.pithCheckbox, at: doneBox, effectiveRange: nil) as? Bool, true)
+        XCTAssertNotNil(storage.attribute(.pithHidden, at: openBox + 2, effectiveRange: nil))
+        XCTAssertNotNil(storage.attribute(.strikethroughStyle, at: doneBox + 6, effectiveRange: nil))
+
+        let dividerLoc = ns.range(of: "---").location
+        XCTAssertEqual(storage.attribute(.pithBlockDecoration, at: dividerLoc, effectiveRange: nil) as? String, BlockDecoration.divider.rawValue)
+        XCTAssertNotNil(storage.attribute(.pithHidden, at: dividerLoc, effectiveRange: nil))
+
+        let fenceLoc = ns.range(of: "```swift").location
+        XCTAssertEqual(storage.attribute(.pithCodeLanguage, at: fenceLoc, effectiveRange: nil) as? String, "swift")
+        XCTAssertNotNil(storage.attribute(.pithHidden, at: fenceLoc, effectiveRange: nil))
+        let letLoc = ns.range(of: "let count").location
+        XCTAssertEqual(storage.attribute(.foregroundColor, at: letLoc, effectiveRange: nil) as? NSColor, Theme.nsLink)
+
+        let picLoc = ns.range(of: "![Diagram](pic.png)").location
+        guard case .image = (storage.attribute(.pithReplacement, at: picLoc, effectiveRange: nil) as? BlockReplacement)?.content else {
+            return XCTFail("local image not replaced")
+        }
+        let missingLoc = ns.range(of: "![Missing](missing.png)").location
+        guard case let .imageAlt(alt) = (storage.attribute(.pithReplacement, at: missingLoc, effectiveRange: nil) as? BlockReplacement)?.content else {
+            return XCTFail("missing image did not fall back to alt")
+        }
+        XCTAssertEqual(alt, "Missing")
+
+        let wideTable = FfiDocumentTable(
+            start: 0,
+            len: 10,
+            alignments: [.left, .left],
+            rows: [
+                ["Column", "Description"],
+                ["Key", "A very long table cell description that definitely needs to wrap onto multiple lines in a narrow column"],
+            ]
+        )
+        let widths = TableLayout.columnWidths(natural: TableLayout.naturalWidths(wideTable), available: 240, minimum: DocumentLayout.tableMinimumColumn)
+        let heights = TableLayout.rowHeights(wideTable, widths: widths)
+        XCTAssertEqual(heights.count, 2)
+        XCTAssertGreaterThan(heights[1], DocumentLayout.tableRowHeight)
     }
 
     func testTheFileViewHidesMarkersAndReplacesTablesAndDiagrams() async throws {

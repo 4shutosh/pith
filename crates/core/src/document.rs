@@ -43,6 +43,7 @@ pub enum LineKind {
         indent: u32,
         marker: u32,
         ordered: bool,
+        checked: Option<bool>,
     },
 }
 
@@ -77,6 +78,14 @@ pub struct DocumentDiagram {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentImage {
+    pub start: u32,
+    pub len: u32,
+    pub alt: String,
+    pub src: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParagraphLayout {
     pub runs: Vec<DocumentRun>,
     pub lines: Vec<DocumentLine>,
@@ -97,6 +106,7 @@ pub struct DocumentParagraph {
     pub lines: Vec<DocumentLine>,
     pub tables: Vec<DocumentTable>,
     pub diagrams: Vec<DocumentDiagram>,
+    pub images: Vec<DocumentImage>,
 }
 
 impl DocumentParagraph {
@@ -298,6 +308,7 @@ pub struct DocumentParagraphStyle {
     pub lines: Vec<DocumentLine>,
     pub tables: Vec<DocumentTable>,
     pub diagrams: Vec<DocumentDiagram>,
+    pub images: Vec<DocumentImage>,
 }
 
 pub fn format_block_segment(rendered: &str, depth: u32) -> (String, u32) {
@@ -701,7 +712,7 @@ fn layout_paragraph(
                 start: 0,
                 len: total_len,
                 style: RunStyle::Marker,
-                hidden_when_inactive: false,
+                hidden_when_inactive: true,
             }],
             lines: Vec::new(),
         };
@@ -745,6 +756,7 @@ fn layout_paragraph(
                 indent,
                 marker: 2,
                 ordered: false,
+                checked: None,
             },
         });
     }
@@ -760,9 +772,11 @@ fn layout_paragraph(
         .iter()
         .filter_map(|mark| match mark.kind {
             LineMarkKind::Line(_) => Some((mark.start, mark.marker_len, RunStyle::Marker, true)),
-            LineMarkKind::List { ordered: false, .. } => {
-                Some((mark.start + mark.marker_len - 2, 1, RunStyle::Bullet, false))
-            }
+            LineMarkKind::List {
+                ordered: false,
+                indent,
+                ..
+            } => Some((mark.start + indent, 1, RunStyle::Bullet, false)),
             LineMarkKind::List { ordered: true, .. } => None,
         })
         .collect();
@@ -806,11 +820,16 @@ fn layout_paragraph(
             let start = to_seg(mark.start);
             let kind = match mark.kind {
                 LineMarkKind::Line(kind) => kind,
-                LineMarkKind::List { indent, ordered } => LineKind::ListItem {
+                LineMarkKind::List {
+                    indent,
+                    ordered,
+                    checked,
+                } => LineKind::ListItem {
                     level: list_level(indent),
                     indent,
                     marker: mark.marker_len - indent,
                     ordered,
+                    checked,
                 },
             };
             DocumentLine {
@@ -832,7 +851,21 @@ struct LineMark {
 
 enum LineMarkKind {
     Line(LineKind),
-    List { indent: u32, ordered: bool },
+    List {
+        indent: u32,
+        ordered: bool,
+        checked: Option<bool>,
+    },
+}
+
+fn checkbox_state(after_bullet: &str) -> Option<bool> {
+    if after_bullet.starts_with("[ ] ") {
+        Some(false)
+    } else if after_bullet.starts_with("[x] ") || after_bullet.starts_with("[X] ") {
+        Some(true)
+    } else {
+        None
+    }
 }
 
 fn line_marks(content: &str) -> Vec<LineMark> {
@@ -848,26 +881,40 @@ fn line_marks(content: &str) -> Vec<LineMark> {
         } else {
             LineMarker::of(line)
         };
-        let kind = match marker {
-            Some((LineMarker::Heading { level }, _)) => {
-                Some(LineMarkKind::Line(LineKind::Heading { level }))
+        let (kind, extra_marker) = match marker {
+            Some((LineMarker::Heading { level }, _)) => (
+                Some(LineMarkKind::Line(LineKind::Heading { level })),
+                0usize,
+            ),
+            Some((LineMarker::Quote, _)) => (Some(LineMarkKind::Line(LineKind::Quote)), 0usize),
+            Some((LineMarker::Bullet, marker_len)) => {
+                let indent = line.len() as u32 - line.trim_start_matches(' ').len() as u32;
+                let checked = checkbox_state(&line[marker_len..]);
+                let extra = if checked.is_some() { 4 } else { 0 };
+                (
+                    Some(LineMarkKind::List {
+                        indent,
+                        ordered: false,
+                        checked,
+                    }),
+                    extra,
+                )
             }
-            Some((LineMarker::Quote, _)) => Some(LineMarkKind::Line(LineKind::Quote)),
-            Some((LineMarker::Bullet, _)) => Some(LineMarkKind::List {
-                indent: line.len() as u32 - line.trim_start_matches(' ').len() as u32,
-                ordered: false,
-            }),
-            Some((LineMarker::Numbered { .. }, _)) => Some(LineMarkKind::List {
-                indent: line.len() as u32 - line.trim_start_matches(' ').len() as u32,
-                ordered: true,
-            }),
-            None => None,
+            Some((LineMarker::Numbered { .. }, _)) => (
+                Some(LineMarkKind::List {
+                    indent: line.len() as u32 - line.trim_start_matches(' ').len() as u32,
+                    ordered: true,
+                    checked: None,
+                }),
+                0usize,
+            ),
+            None => (None, 0usize),
         };
         if let (Some(kind), Some((_, marker_len))) = (kind, marker) {
             marks.push(LineMark {
                 start: line_start,
                 len,
-                marker_len: marker_len as u32,
+                marker_len: (marker_len + extra_marker) as u32,
                 kind,
             });
         }
@@ -925,7 +972,7 @@ fn build_code_block_runs(segment: &str, prefix_len: u32) -> Vec<DocumentRun> {
                 } else {
                     RunStyle::Code
                 },
-                hidden_when_inactive: false,
+                hidden_when_inactive: is_fence_line,
             });
         }
         pos += len;
@@ -1494,7 +1541,7 @@ impl Store {
                 item.rendered_content.clone(),
             );
             let layout = layout_paragraph(&source, &item.spans, &kind);
-            let (tables, diagrams) =
+            let (tables, diagrams, images) =
                 self.rich_blocks(&source, &mut title_cache, LinkScope::Graph)?;
             paragraphs.push(DocumentParagraph {
                 block_id: item.block.id,
@@ -1510,6 +1557,7 @@ impl Store {
                 lines: layout.lines,
                 tables,
                 diagrams,
+                images,
             });
         }
         Ok(DocumentView {
@@ -1572,7 +1620,8 @@ impl Store {
         let task_state = parser::parse_task_state(&content);
         let source = ParagraphSource::new(segment, depth, prefix_len, content);
         let layout = layout_paragraph(&source, &spans, &kind);
-        let (tables, diagrams) = self.rich_blocks(&source, &mut lookups.titles, lookups.scope)?;
+        let (tables, diagrams, images) =
+            self.rich_blocks(&source, &mut lookups.titles, lookups.scope)?;
         Ok(DocumentParagraphStyle {
             kind,
             task_state,
@@ -1582,6 +1631,7 @@ impl Store {
             lines: layout.lines,
             tables,
             diagrams,
+            images,
         })
     }
 
@@ -1927,10 +1977,11 @@ impl Store {
         source: &ParagraphSource<'_>,
         title_cache: &mut HashMap<Id, Option<derive::PageLookup>>,
         scope: LinkScope,
-    ) -> Result<(Vec<DocumentTable>, Vec<DocumentDiagram>)> {
+    ) -> Result<(Vec<DocumentTable>, Vec<DocumentDiagram>, Vec<DocumentImage>)> {
         let (tables, diagrams) = parser::rich_blocks(&source.content);
-        if tables.is_empty() && diagrams.is_empty() {
-            return Ok((Vec::new(), Vec::new()));
+        let images = parser::image_blocks(&source.content);
+        if tables.is_empty() && diagrams.is_empty() && images.is_empty() {
+            return Ok((Vec::new(), Vec::new(), Vec::new()));
         }
         let to_seg = |raw: usize| source.to_seg(raw as u32);
         let mut document_tables = Vec::with_capacity(tables.len());
@@ -1964,7 +2015,19 @@ impl Store {
                 }
             })
             .collect();
-        Ok((document_tables, document_diagrams))
+        let document_images = images
+            .into_iter()
+            .map(|image| {
+                let start = to_seg(image.start);
+                DocumentImage {
+                    start,
+                    len: to_seg(image.start + image.len) - start,
+                    alt: image.alt,
+                    src: image.src,
+                }
+            })
+            .collect();
+        Ok((document_tables, document_diagrams, document_images))
     }
 
     fn insert_paragraphs_before(

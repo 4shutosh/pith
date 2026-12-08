@@ -15,7 +15,15 @@ fn block_kinds_classify_headings_code_quote_divider_and_paragraph() {
         classify_block("#### Fourth"),
         BlockKind::Heading { level: 4 }
     );
-    assert_eq!(classify_block("##### Too deep"), BlockKind::Paragraph);
+    assert_eq!(
+        classify_block("##### Fifth"),
+        BlockKind::Heading { level: 5 }
+    );
+    assert_eq!(
+        classify_block("###### Sixth"),
+        BlockKind::Heading { level: 6 }
+    );
+    assert_eq!(classify_block("####### Too deep"), BlockKind::Paragraph);
     assert_eq!(classify_block("#tag is not heading"), BlockKind::Paragraph);
     assert_eq!(classify_block("> quoted line"), BlockKind::Quote);
     assert_eq!(classify_block("---"), BlockKind::Divider);

@@ -83,10 +83,13 @@ public final class DiagramViewer: NSObject, ObservableObject, WKNavigationDelega
         do {
             try await load()
             let result = try await webView.callAsyncJavaScript(
-                "return await presentDiagram(source, dark, background, font, fontSize)",
+                "return await presentDiagram(source, dark, palette, font, fontSize)",
                 arguments: [
-                    "source": key.source, "dark": key.dark, "background": key.background,
-                    "font": Typography.sansFamily, "fontSize": Double(TypeScale.block),
+                    "source": key.source,
+                    "dark": key.dark,
+                    "palette": key.palette.dictionary,
+                    "font": Typography.sansFamily,
+                    "fontSize": Double(TypeScale.block),
                 ],
                 contentWorld: .page
             )
@@ -123,7 +126,7 @@ public final class DiagramViewer: NSObject, ObservableObject, WKNavigationDelega
         }
         try await withCheckedThrowingContinuation { continuation in
             pageLoaded = continuation
-            webView.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
+            webView.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent().deletingLastPathComponent())
         }
         isLoaded = true
     }

@@ -334,7 +334,7 @@ pub enum LineMarker {
 impl LineMarker {
     pub fn of(line: &str) -> Option<(LineMarker, usize)> {
         let hashes = line.chars().take_while(|&c| c == '#').count();
-        if (1..=4).contains(&hashes) && line[hashes..].starts_with(' ') {
+        if (1..=6).contains(&hashes) && line[hashes..].starts_with(' ') {
             return Some((
                 LineMarker::Heading {
                     level: hashes as u8,
@@ -384,6 +384,56 @@ pub struct DiagramBlock {
     pub len: usize,
     pub language: String,
     pub source: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageBlock {
+    pub start: usize,
+    pub len: usize,
+    pub alt: String,
+    pub src: String,
+}
+
+pub fn image_blocks(content: &str) -> Vec<ImageBlock> {
+    let lines: Vec<&str> = content.split('\n').collect();
+    let mut images = Vec::new();
+    let mut fence: Option<Fence> = None;
+    let mut offset = 0;
+    for line in lines {
+        let len = line.chars().count();
+        let was_fenced = fence.is_some();
+        Fence::track(&mut fence, line);
+        if !was_fenced
+            && fence.is_none()
+            && let Some((alt, src)) = parse_standalone_image(line)
+        {
+            images.push(ImageBlock {
+                start: offset,
+                len,
+                alt,
+                src,
+            });
+        }
+        offset += len + 1;
+    }
+    images
+}
+
+fn parse_standalone_image(line: &str) -> Option<(String, String)> {
+    let trimmed = line.trim();
+    let rest = trimmed.strip_prefix("![")?;
+    let close_bracket = rest.find("](")?;
+    let alt = &rest[..close_bracket];
+    let after = &rest[close_bracket + 2..];
+    let target = after.strip_suffix(')')?;
+    if target.is_empty() || target.contains(')') {
+        return None;
+    }
+    let src = target.split_whitespace().next()?;
+    if src.is_empty() {
+        return None;
+    }
+    Some((alt.to_string(), src.to_string()))
 }
 
 pub const DIAGRAM_LANGUAGES: [&str; 1] = ["mermaid"];

@@ -3,7 +3,25 @@
 <head>
 <meta charset="utf-8">
 <style>
-html, body { margin: 0; padding: 0; background: transparent; }
+@font-face {
+  font-family: "Inter";
+  src: url("../Fonts/Inter.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+}
+@font-face {
+  font-family: "Inter";
+  src: url("../Fonts/Inter-Italic.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: italic;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../Fonts/JetBrainsMono.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+}
+html, body { margin: 0; padding: 0; background: transparent; font-family: "Inter", -apple-system, sans-serif; }
 #diagram { display: inline-block; padding: 12px; }
 .viewer body { display: flex; min-width: 100vw; min-height: 100vh; width: max-content; }
 .viewer #diagram { margin: auto; padding: 24px; }
@@ -38,9 +56,9 @@ function scaleDiagram(scale) {
   window.scrollTo(centerX * page.scrollWidth - window.innerWidth / 2, centerY * page.scrollHeight - window.innerHeight / 2);
   return { width: node.getBoundingClientRect().width, height: node.getBoundingClientRect().height };
 }
-async function presentDiagram(source, dark, background, font, fontSize) {
+async function presentDiagram(source, dark, palette, font, fontSize) {
   document.documentElement.classList.add("viewer");
-  return renderDiagram(source, dark, background, font, fontSize, 1e7, 1e7);
+  return renderDiagram(source, dark, palette, font, fontSize, 1e7, 1e7);
 }
 function shieldReservedParticipants(source) {
   if (!/^\s*sequenceDiagram\b/m.test(source)) return source;
@@ -56,15 +74,65 @@ function shieldReservedParticipants(source) {
     return cut < 0 ? shielded : shielded + line.slice(cut);
   }).join("\n");
 }
-async function renderDiagram(source, dark, background, font, fontSize, maxWidth, maxHeight) {
+async function renderDiagram(source, dark, palette, font, fontSize, maxWidth, maxHeight) {
+  const family = font + ", -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif";
+  const background = palette.background || "transparent";
   mermaid.initialize({
     startOnLoad: false,
     securityLevel: "strict",
-    theme: dark ? "dark" : "neutral",
-    fontFamily: font + ", -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif",
-    themeVariables: { background: background, fontSize: fontSize + "px" },
-    sequence: { actorFontSize: fontSize, messageFontSize: fontSize, noteFontSize: fontSize - 1 }
+    theme: "base",
+    fontFamily: family,
+    themeVariables: {
+      darkMode: dark,
+      background: background,
+      fontFamily: family,
+      fontSize: fontSize + "px",
+      primaryColor: palette.surface,
+      primaryTextColor: palette.text,
+      primaryBorderColor: palette.line,
+      secondaryColor: palette.secondary,
+      secondaryTextColor: palette.text,
+      secondaryBorderColor: palette.border,
+      tertiaryColor: palette.background,
+      tertiaryTextColor: palette.muted,
+      tertiaryBorderColor: palette.border,
+      lineColor: palette.line,
+      textColor: palette.text,
+      mainBkg: palette.surface,
+      nodeBorder: palette.line,
+      clusterBkg: palette.secondary,
+      clusterBorder: palette.border,
+      actorBkg: palette.surface,
+      actorBorder: palette.line,
+      actorTextColor: palette.text,
+      actorLineColor: palette.line,
+      signalColor: palette.text,
+      signalTextColor: palette.text,
+      labelBoxBkgColor: palette.secondary,
+      labelBoxBorderColor: palette.border,
+      labelTextColor: palette.text,
+      noteBkgColor: palette.secondary,
+      noteBorderColor: palette.accent,
+      noteTextColor: palette.text,
+      activationBkgColor: palette.secondary,
+      activationBorderColor: palette.accent,
+      edgeLabelBackground: background
+    },
+    flowchart: { htmlLabels: true, wrappingWidth: 260 },
+    sequence: {
+      wrap: true,
+      wrapPadding: 10,
+      actorFontFamily: family,
+      messageFontFamily: family,
+      noteFontFamily: family,
+      actorFontSize: fontSize,
+      messageFontSize: fontSize,
+      noteFontSize: fontSize - 1
+    }
   });
+  if (document.fonts && document.fonts.ready) {
+    await document.fonts.ready;
+  }
   const host = document.getElementById("diagram");
   host.innerHTML = "";
   document.body.style.background = background;
