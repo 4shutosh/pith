@@ -25,6 +25,7 @@ final class DocumentTextView: EditorTextView {
 
     var onCompletionKey: ((KeyStroke) -> Bool)?
     var onOpenDiagram: ((Int) -> Void)?
+    var onHierarchyChanged: (() -> Void)?
     var onStyleActiveParagraph: (() -> Void)?
     var onReturnInsertion: (() -> String?)?
     var onEscape: (() -> Void)?
@@ -295,14 +296,21 @@ final class DocumentTextView: EditorTextView {
             switch decoration {
             case .code:
                 let left = max(indent - DocumentLayout.codeInset, 0)
+                let spacingBefore = (storage.attribute(.paragraphStyle, at: effective.location, effectiveRange: nil) as? NSParagraphStyle)?.paragraphSpacingBefore ?? 0
+                let top = bounds.minY + spacingBefore
+                let height = max(bounds.height - spacingBefore, 0)
                 let panel = NSRect(
                     x: origin.x + left,
-                    y: origin.y + bounds.minY - DocumentLayout.codePanelPadding,
+                    y: origin.y + top - DocumentLayout.codeBlockVerticalPadding,
                     width: width - left,
-                    height: bounds.height + DocumentLayout.codePanelPadding * 2
+                    height: height + DocumentLayout.codeBlockVerticalPadding * 2
                 )
+                let rounded = NSBezierPath(roundedRect: panel, xRadius: DocumentLayout.codePanelRadius, yRadius: DocumentLayout.codePanelRadius)
                 Theme.nsCodeBg.setFill()
-                NSBezierPath(roundedRect: panel, xRadius: DocumentLayout.codePanelRadius, yRadius: DocumentLayout.codePanelRadius).fill()
+                rounded.fill()
+                Theme.nsDivider.setStroke()
+                rounded.lineWidth = 1
+                rounded.stroke()
                 if let language = storage.attribute(.pithCodeLanguage, at: effective.location, effectiveRange: nil) as? String,
                    !language.isEmpty {
                     let attrs: [NSAttributedString.Key: Any] = [
@@ -312,7 +320,7 @@ final class DocumentTextView: EditorTextView {
                     let labelSize = (language as NSString).size(withAttributes: attrs)
                     let labelOrigin = NSPoint(
                         x: panel.maxX - labelSize.width - DocumentLayout.codeInset,
-                        y: panel.minY + DocumentLayout.codePanelPadding
+                        y: panel.minY + 6
                     )
                     if labelOrigin.x > panel.minX + DocumentLayout.codeInset {
                         (language as NSString).draw(at: labelOrigin, withAttributes: attrs)
@@ -458,6 +466,16 @@ final class DocumentTextView: EditorTextView {
                 context.strokePath()
             }
         }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        onHierarchyChanged?()
+    }
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        onHierarchyChanged?()
     }
 
     override func mouseDown(with event: NSEvent) {

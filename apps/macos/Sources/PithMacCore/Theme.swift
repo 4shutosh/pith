@@ -182,6 +182,15 @@ public enum Theme {
         return NSColor(hex: ThemeMode.isDark(appearance) ? palette.darkTagHex : palette.lightTagHex)
     }
     public static let nsCodeText = adaptive(dark: 0xD6B89A, light: 0x8A5528)
+    public static let nsSyntaxPlain = adaptive(dark: 0xDDD9D0, light: 0x2A2723)
+    public static let nsSyntaxKeyword = adaptive(dark: 0xD98A7C, light: 0xA8463B)
+    public static let nsSyntaxString = adaptive(dark: 0x9BB88A, light: 0x3D6B48)
+    public static let nsSyntaxFunction = adaptive(dark: 0xE0B475, light: 0x9C5D18)
+    public static let nsSyntaxType = adaptive(dark: 0xD4A373, light: 0x8C5A2B)
+    public static let nsSyntaxNumber = adaptive(dark: 0xC29BB8, light: 0x7A4870)
+    public static let nsSyntaxProperty = adaptive(dark: 0x8EB2B5, light: 0x2F666B)
+    public static let nsSyntaxComment = adaptive(dark: 0x7E786E, light: 0x8A8378)
+    public static let nsSyntaxPunctuation = adaptive(dark: 0x8F897F, light: 0x787168)
     public static let nsDone = adaptive(dark: 0x73AD8F, light: 0x2E7352)
     public static let nsDanger = adaptive(dark: 0xD96B6B, light: 0xBF4540)
 

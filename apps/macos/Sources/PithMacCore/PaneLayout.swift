@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 
-public enum PaneAxis: Equatable {
+public enum PaneAxis: String, Codable, Equatable {
     case columns
     case rows
 }
@@ -439,6 +439,13 @@ public struct WorkspaceTab: Equatable, Identifiable {
         self.focusedPane = pane
         self.isMaximized = false
     }
+
+    public init(id: UUID, layout: PaneLayout, focusedPane: UUID, isMaximized: Bool = false) {
+        self.id = id
+        self.layout = layout
+        self.focusedPane = layout.contains(focusedPane) ? focusedPane : layout.paneIds[0]
+        self.isMaximized = isMaximized && layout.paneIds.count > 1
+    }
 }
 
 public enum PaneRefusal: Equatable {
@@ -453,6 +460,12 @@ public struct WorkspaceLayout: Equatable {
     public init(tab: UUID, pane: UUID) {
         self.tabs = [WorkspaceTab(id: tab, pane: pane)]
         self.activeIndex = 0
+    }
+
+    public init?(tabs: [WorkspaceTab], activeIndex: Int) {
+        guard !tabs.isEmpty else { return nil }
+        self.tabs = tabs
+        self.activeIndex = min(max(0, activeIndex), tabs.count - 1)
     }
 
     public var activeTab: WorkspaceTab {

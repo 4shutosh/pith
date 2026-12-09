@@ -62,6 +62,9 @@ struct Sidebar: View {
                 } action: {
                     controller.openTodayJournal()
                 }
+                .contextMenu {
+                    OpenElsewhereButtons(noun: "Open", open: controller.openElsewhere.map { open in { open(.journals, $0) } })
+                }
                 SidebarNavItem(
                     title: "All pages",
                     shortcut: shortcuts.displayString(for: .openAllPages),
@@ -71,6 +74,9 @@ struct Sidebar: View {
                     PagesIcon()
                 } action: {
                     controller.showAllPages()
+                }
+                .contextMenu {
+                    OpenElsewhereButtons(noun: "Open", open: controller.openElsewhere.map { open in { open(.screen(.allPages), $0) } })
                 }
                 SidebarNavItem(
                     title: "Tasks",
@@ -83,6 +89,9 @@ struct Sidebar: View {
                     InProgressIcon()
                 } action: {
                     controller.showTasks(.open)
+                }
+                .contextMenu {
+                    OpenElsewhereButtons(noun: "Open", open: controller.openElsewhere.map { open in { open(.screen(.tasks(.open)), $0) } })
                 }
             }
             .padding(.bottom, 8)
@@ -139,6 +148,9 @@ struct Sidebar: View {
                 } action: {
                     controller.showShortcuts()
                 }
+                .contextMenu {
+                    OpenElsewhereButtons(noun: "Open", open: controller.openElsewhere.map { open in { open(.screen(.shortcuts), $0) } })
+                }
                 SidebarNavItem(
                     title: "Settings",
                     shortcut: shortcuts.displayString(for: .openSettings),
@@ -148,6 +160,9 @@ struct Sidebar: View {
                     SettingsIcon()
                 } action: {
                     controller.showSettings()
+                }
+                .contextMenu {
+                    OpenElsewhereButtons(noun: "Open", open: controller.openElsewhere.map { open in { open(.screen(.settings), $0) } })
                 }
             }
             .padding(.bottom, 12)

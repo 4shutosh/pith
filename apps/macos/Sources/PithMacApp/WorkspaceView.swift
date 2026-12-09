@@ -77,6 +77,7 @@ struct PaneScreen: View {
                 controller: controller,
                 model: controller.file,
                 find: controller.find,
+                paneWidth: width,
                 contentLeading: layout.leading,
                 contentWidth: layout.width
             )

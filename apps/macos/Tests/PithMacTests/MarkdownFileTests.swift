@@ -3,6 +3,7 @@ import Foundation
 import PithCore
 @testable import PithMacApp
 import PithMacCore
+import SwiftUI
 import XCTest
 
 @MainActor
@@ -55,6 +56,12 @@ final class MarkdownFileTests: XCTestCase {
         XCTAssertTrue(controller.hasPageActions)
         let menuActions = PageActionMenuBuilder.sections(controller: controller).flatMap(\.items).map(\.action)
         XCTAssertEqual(menuActions, [.findInPage, .revealFileInFinder, .copyFilePath, .openMarkdownFile])
+        XCTAssertTrue(controller.isAvailable(.toggleFileOutline))
+        XCTAssertFalse(controller.file.isOutlineOpen)
+        controller.perform(.toggleFileOutline)
+        XCTAssertTrue(controller.file.isOutlineOpen)
+        controller.perform(.toggleFileOutline)
+        XCTAssertFalse(controller.file.isOutlineOpen)
         let loaded = controller.file.revision
 
         await controller.file.refreshIfChanged()?.value
@@ -298,8 +305,14 @@ final class MarkdownFileTests: XCTestCase {
         let fenceLoc = ns.range(of: "```swift").location
         XCTAssertEqual(storage.attribute(.pithCodeLanguage, at: fenceLoc, effectiveRange: nil) as? String, "swift")
         XCTAssertNotNil(storage.attribute(.pithHidden, at: fenceLoc, effectiveRange: nil))
+        let commentLoc = ns.range(of: "// comment").location
+        XCTAssertEqual(storage.attribute(.foregroundColor, at: commentLoc, effectiveRange: nil) as? NSColor, Theme.nsSyntaxComment)
         let letLoc = ns.range(of: "let count").location
-        XCTAssertEqual(storage.attribute(.foregroundColor, at: letLoc, effectiveRange: nil) as? NSColor, Theme.nsLink)
+        XCTAssertEqual(storage.attribute(.foregroundColor, at: letLoc, effectiveRange: nil) as? NSColor, Theme.nsSyntaxKeyword)
+        let numLoc = ns.range(of: "42").location
+        XCTAssertEqual(storage.attribute(.foregroundColor, at: numLoc, effectiveRange: nil) as? NSColor, Theme.nsSyntaxNumber)
+        let strLoc = ns.range(of: "\"pith\"").location
+        XCTAssertEqual(storage.attribute(.foregroundColor, at: strLoc, effectiveRange: nil) as? NSColor, Theme.nsSyntaxString)
 
         let picLoc = ns.range(of: "![Diagram](pic.png)").location
         guard case .image = (storage.attribute(.pithReplacement, at: picLoc, effectiveRange: nil) as? BlockReplacement)?.content else {
@@ -324,6 +337,56 @@ final class MarkdownFileTests: XCTestCase {
         let heights = TableLayout.rowHeights(wideTable, widths: widths)
         XCTAssertEqual(heights.count, 2)
         XCTAssertGreaterThan(heights[1], DocumentLayout.tableRowHeight)
+    }
+
+    func testEmbeddedFencedCodeBlockInsideAParagraphGetsGitHubSyntaxHighlighting() async throws {
+        let path = try write(
+            "embedded.md",
+            "**Lead:**\n```ts\nwhile (state.status === \"RUNNING\") {\n  db.load(MAX_STEPS)\n}\n```"
+        )
+        let controller = try OutlinerController(graph: try PithGraph.openInMemory())
+        controller.openFile(path: path)
+        await controller.file.settled()
+        let file = try XCTUnwrap(controller.file.file)
+
+        let view = DocumentTextView()
+        view.appearance = NSAppearance(named: .darkAqua)
+        view.textContainer?.containerSize = NSSize(width: 600, height: CGFloat.greatestFiniteMagnitude)
+        let coordinator = MarkdownFileText.Coordinator()
+        coordinator.wire(view, controller: controller)
+        coordinator.load(file, into: view)
+        coordinator.paint(view)
+
+        let storage = try XCTUnwrap(view.textStorage)
+        let ns = storage.string as NSString
+        let tsLoc = ns.range(of: "ts\n").location
+        XCTAssertNotNil(storage.attribute(.pithHidden, at: tsLoc, effectiveRange: nil))
+        let whileLoc = ns.range(of: "while").location
+        XCTAssertEqual(storage.attribute(.pithCodeLanguage, at: whileLoc, effectiveRange: nil) as? String, "ts")
+        XCTAssertEqual(storage.attribute(.pithBlockDecoration, at: whileLoc, effectiveRange: nil) as? String, BlockDecoration.code.rawValue)
+        XCTAssertEqual(storage.attribute(.foregroundColor, at: whileLoc, effectiveRange: nil) as? NSColor, Theme.nsSyntaxKeyword)
+        XCTAssertEqual(storage.attribute(.foregroundColor, at: ns.range(of: "\"RUNNING\"").location, effectiveRange: nil) as? NSColor, Theme.nsSyntaxString)
+        XCTAssertEqual(storage.attribute(.foregroundColor, at: ns.range(of: "load").location, effectiveRange: nil) as? NSColor, Theme.nsSyntaxFunction)
+        XCTAssertEqual(storage.attribute(.foregroundColor, at: ns.range(of: "MAX_STEPS").location, effectiveRange: nil) as? NSColor, Theme.nsSyntaxNumber)
+        XCTAssertEqual(storage.attribute(.foregroundColor, at: ns.range(of: "status").location, effectiveRange: nil) as? NSColor, Theme.nsSyntaxProperty)
+    }
+
+    func testFileOutlineMinimapVisibilityTickWidthsAndActiveScrollSection() {
+        XCTAssertTrue(MarkdownOutline.showsMinimap(paneWidth: 900, headingCount: 3))
+        XCTAssertFalse(MarkdownOutline.showsMinimap(paneWidth: 720, headingCount: 3))
+        XCTAssertFalse(MarkdownOutline.showsMinimap(paneWidth: 1000, headingCount: 0))
+
+        XCTAssertEqual(MarkdownOutline.tickWidth(indent: 0, isActive: true), 14)
+        XCTAssertEqual(MarkdownOutline.tickWidth(indent: 0, isActive: false), 10)
+        XCTAssertEqual(MarkdownOutline.tickWidth(indent: 1, isActive: false), 6)
+
+        XCTAssertEqual(MarkdownOutline.activeIndex(offsets: [100, 420, 900], scrollTop: 0), 0)
+        XCTAssertEqual(MarkdownOutline.activeIndex(offsets: [100, 420, 900], scrollTop: 350), 1)
+        XCTAssertEqual(MarkdownOutline.activeIndex(offsets: [100, 420, 900], scrollTop: 850), 2)
+
+        XCTAssertEqual(MarkdownOutline.indentLevel(for: 2, minimumLevel: 2), 0)
+        XCTAssertEqual(MarkdownOutline.indentLevel(for: 4, minimumLevel: 2), 2)
+        XCTAssertEqual(MarkdownOutline.indentLevel(for: 6, minimumLevel: 1), 3)
     }
 
     func testTheFileViewHidesMarkersAndReplacesTablesAndDiagrams() async throws {
@@ -453,5 +516,61 @@ final class MarkdownFileTests: XCTestCase {
         XCTAssertEqual(storage.attributes(at: 4, effectiveRange: nil) as NSDictionary, inactive)
         XCTAssertNil(storage.attribute(.backgroundColor, at: 8, effectiveRange: nil))
         XCTAssertEqual(coordinator.targets(of: .diagrams(source: nil)), [])
+    }
+
+    func testCommandNumberSwitchesTabsWhileViewingMarkdownFileWithOutlineMinimap() async throws {
+        let path = try write("guide.md", "# One\n\nBody\n\n## Two\n\nMore\n")
+        let graph = try PithGraph.openInMemory()
+        let shortcuts = ShortcutStore(defaults: try XCTUnwrap(UserDefaults(suiteName: try TestDefaults.suiteName())), storageKey: "bindings")
+        let primary = try OutlinerController(graph: graph, shortcuts: shortcuts)
+        let workspace = Workspace(primary: primary)
+        primary.openFile(path: path)
+        await primary.file.settled()
+
+        workspace.open(.screen(.allPages), .newTab)
+        workspace.open(.screen(.shortcuts), .newTab)
+        workspace.open(.journals, .newTab)
+        workspace.selectTab(at: 0)
+        XCTAssertEqual(workspace.layout.tabs.count, 4)
+        XCTAssertEqual(workspace.layout.activeIndex, 0)
+
+        let keyRouter = KeyRouter()
+        var showSearch = false
+        var showSidebar = false
+        var sidebarCompact = false
+        var sidebarPeek = false
+        var themeMode = ThemeMode.dark
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        let host = NSHostingView(
+            rootView: ContentView(
+                controller: primary,
+                shortcuts: shortcuts,
+                workspace: workspace,
+                showSearch: Binding(get: { showSearch }, set: { showSearch = $0 }),
+                showSidebar: Binding(get: { showSidebar }, set: { showSidebar = $0 }),
+                sidebarCompact: Binding(get: { sidebarCompact }, set: { sidebarCompact = $0 }),
+                sidebarPeek: Binding(get: { sidebarPeek }, set: { sidebarPeek = $0 }),
+                themeMode: Binding(get: { themeMode }, set: { themeMode = $0 }),
+                keyRouter: keyRouter,
+                monitorSystemEvents: false
+            )
+        )
+        host.frame = NSRect(x: 0, y: 0, width: 1280, height: 820)
+        window.contentView = host
+        window.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(50))
+        window.layoutIfNeeded()
+        defer {
+            window.contentView = nil
+        }
+
+        let commandFour = KeyStroke(keyCode: 21, characters: "4", modifiers: .command)
+        XCTAssertTrue(keyRouter.dispatch(commandFour))
+        XCTAssertEqual(workspace.layout.activeIndex, 3)
     }
 }

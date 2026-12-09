@@ -223,9 +223,7 @@ struct ActionPerformer {
                 bootstrap?.openExistingTree(path: path)
             }
         case .closePane:
-            if workspace?.closeFocusedPane() != true {
-                NSApp.keyWindow?.performClose(nil)
-            }
+            _ = workspace?.closeFocusedPane()
         default:
             if action.isPaneAction {
                 workspace?.perform(action)

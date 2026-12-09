@@ -28,6 +28,7 @@ public enum OpenRequest: Equatable {
     case page(String)
     case block(String)
     case zoom(String)
+    case journals
     case journal(String)
     case pageTitled(String)
     case screen(ListScreen)
@@ -549,6 +550,7 @@ public final class OutlinerController: ObservableObject {
 
     public func showTasks(_ scope: TaskScope) {
         record("show tasks")
+        if openInterceptor?(.screen(.tasks(scope))) == true { return }
         pushHistoryIfNeeded(for: .tasks(scope))
         clearSelection()
         leaveBlock()
@@ -989,6 +991,7 @@ public final class OutlinerController: ObservableObject {
 
     public func openTodayJournal() {
         record("open journals")
+        if openInterceptor?(.journals) == true { return }
         openJournal(date: todayTitle, asStream: true)
     }
 
@@ -1059,6 +1062,7 @@ public final class OutlinerController: ObservableObject {
 
     public func showAllPages() {
         record("show all pages")
+        if openInterceptor?(.screen(.allPages)) == true { return }
         if listScreen != .allPages {
             directory.selectedTab = .journals
             directory.journalCalendar = nil
@@ -1124,6 +1128,7 @@ public final class OutlinerController: ObservableObject {
     }
 
     public func showShortcuts() {
+        if openInterceptor?(.screen(.shortcuts)) == true { return }
         pushHistoryIfNeeded(for: .shortcuts)
         clearSelection()
         leaveBlock()
@@ -1133,6 +1138,7 @@ public final class OutlinerController: ObservableObject {
     }
 
     public func showSettings() {
+        if openInterceptor?(.screen(.settings)) == true { return }
         pushHistoryIfNeeded(for: .settings)
         clearSelection()
         leaveBlock()
@@ -1220,6 +1226,7 @@ public final class OutlinerController: ObservableObject {
         switch action {
         case .findInPage: return inOutliner || listScreen?.filePath != nil
         case .revealFileInFinder, .copyFilePath: return listScreen?.filePath != nil
+        case .toggleFileOutline: return listScreen?.filePath != nil && !(file.file?.headings.isEmpty ?? true)
         case .openMarkdownFile, .makeDefaultMarkdownViewer: return true
         case .expandAll, .collapseAll: return inOutliner && selectedPageId != nil && !isDocumentPage
         case .convertToDocument: return editablePage && currentPage?.documentMode == false
@@ -1275,6 +1282,9 @@ public final class OutlinerController: ObservableObject {
             if let page = currentPage { toggleShowLinkedRefs(page.id) }
         case .toggleUnlinkedReferences:
             if let page = currentPage { toggleShowUnlinkedRefs(page.id) }
+        case .toggleFileOutline:
+            file.isOutlineOpen.toggle()
+            objectWillChange.send()
         case .renamePage:
             beginTitleEdit()
         case .deletePage:

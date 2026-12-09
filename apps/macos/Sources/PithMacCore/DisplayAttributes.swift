@@ -328,10 +328,11 @@ public enum DocumentLayout {
     public static let wrapIndent: CGFloat = 12
     public static let quoteInset: CGFloat = 16
     public static let quoteBarWidth: CGFloat = 3
-    public static let codeInset: CGFloat = 12
+    public static let codeInset: CGFloat = 14
     public static let codePanelPadding: CGFloat = 4
-    public static let codePanelRadius: CGFloat = 6
-    public static let codeLineHeight: CGFloat = 20
+    public static let codeBlockVerticalPadding: CGFloat = 8
+    public static let codePanelRadius: CGFloat = 8
+    public static let codeLineHeight: CGFloat = 21
     public static let bulletDiameter = OutlineMetrics.bulletDiameter
     public static let minimumLines: CGFloat = 3
     public static let tableRowHeight: CGFloat = 32
@@ -372,6 +373,7 @@ public enum DocumentStyle {
         style.maximumLineHeight = DocumentLayout.codeLineHeight
         style.firstLineHeadIndent = DocumentLayout.codeInset
         style.headIndent = DocumentLayout.codeInset
+        style.tailIndent = -DocumentLayout.codeInset
         return style
     }()
 
@@ -390,7 +392,7 @@ public enum DocumentStyle {
         case let .codeBlock(language, _):
             attrs = [
                 .font: BlockStyle.codeAttributes[.font] ?? BlockStyle.font,
-                .foregroundColor: Theme.nsTextPrimary,
+                .foregroundColor: Theme.nsSyntaxPlain,
                 .paragraphStyle: indentedParagraph(base: codeParagraph, depth: depth),
                 .pithBlockDecoration: BlockDecoration.code.rawValue,
             ]
@@ -575,16 +577,37 @@ public enum DocumentStyle {
                 continue
             }
 
-            if case let .codeBlock(language, _) = look.kind, case .code = run.style {
-                CodeHighlighter.apply(to: storage, range: runRange, language: language)
+            if case .codeBlock = look.kind, case .code = run.style {
                 continue
             }
 
             let isHeading = headingRanges.contains { NSIntersectionRange($0, runRange).length > 0 }
             let display = (storage.string as NSString).substring(with: runRange)
+            if case .code = run.style, display.contains("\n") {
+                applyEmbeddedCodeBlock(
+                    display: display,
+                    runRange: runRange,
+                    depth: depth,
+                    activeLine: activeLine,
+                    in: storage
+                )
+                continue
+            }
             let attrs = BlockStyle.runAttributes(RunStyle(run.style), display: display, inHeading: isHeading, closed: closed)
             if !attrs.isEmpty {
                 storage.addAttributes(attrs, range: runRange)
+            }
+        }
+
+        if case let .codeBlock(language, _) = look.kind {
+            let codeRuns = look.runs.filter { $0.style == .code }
+            if let first = codeRuns.first, let last = codeRuns.last {
+                let start = utf16(first.start)
+                let end = utf16(last.start + last.len)
+                if end > start {
+                    let bodyRange = NSRange(location: paragraphRange.location + start, length: end - start)
+                    CodeHighlighter.apply(to: storage, range: bodyRange, language: language)
+                }
             }
         }
 
@@ -625,6 +648,59 @@ public enum DocumentStyle {
                 }
             }
         }
+    }
+
+    private static func applyEmbeddedCodeBlock(
+        display: String,
+        runRange: NSRange,
+        depth: UInt32,
+        activeLine: NSRange?,
+        in storage: NSTextStorage
+    ) {
+        let ns = display as NSString
+        let firstNewline = ns.range(of: "\n")
+        let inactive = !reveals(activeLine, runRange)
+        let firstLine = firstNewline.location != NSNotFound ? ns.substring(to: firstNewline.location).trimmingCharacters(in: .whitespaces) : ""
+        let isLanguageLine = firstNewline.location != NSNotFound
+            && !firstLine.contains(" ")
+            && firstLine.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) || $0 == "_" || $0 == "-" || $0 == "+" || $0 == "#" || $0 == "." }
+        let language: String? = isLanguageLine && !firstLine.isEmpty ? firstLine : nil
+        let bodyOffset = isLanguageLine ? firstNewline.location + 1 : 0
+        var bodyEnd = runRange.length
+        if inactive, bodyEnd > bodyOffset, ns.character(at: bodyEnd - 1) == 0x0A {
+            storage.addAttribute(.pithHidden, value: true, range: NSRange(location: runRange.location + bodyEnd - 1, length: 1))
+            bodyEnd -= 1
+        }
+        if inactive, bodyOffset > 0 {
+            storage.addAttribute(.pithHidden, value: true, range: NSRange(location: runRange.location, length: bodyOffset))
+        }
+        guard bodyEnd > bodyOffset else { return }
+        let bodyRange = NSRange(location: runRange.location + bodyOffset, length: bodyEnd - bodyOffset)
+        let fullText = storage.string as NSString
+        let firstLineStart = fullText.lineRange(for: NSRange(location: runRange.location, length: 0)).location
+        let fullBlockRange = NSRange(location: firstLineStart, length: NSMaxRange(runRange) - firstLineStart)
+        let baseCodeStyle = indentedParagraph(base: codeParagraph, depth: depth)
+        let firstCodeStyle = (baseCodeStyle.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
+        firstCodeStyle.paragraphSpacingBefore = 18
+
+        var attrs: [NSAttributedString.Key: Any] = [
+            .font: BlockStyle.codeAttributes[.font] ?? BlockStyle.font,
+            .foregroundColor: Theme.nsSyntaxPlain,
+            .paragraphStyle: baseCodeStyle,
+            .pithBlockDecoration: BlockDecoration.code.rawValue,
+        ]
+        if let language {
+            attrs[.pithCodeLanguage] = language
+        }
+        storage.removeAttribute(.backgroundColor, range: fullBlockRange)
+        storage.addAttributes(attrs, range: fullBlockRange)
+        let firstBodyLine = fullText.lineRange(for: NSRange(location: firstLineStart, length: 0))
+        storage.addAttribute(.paragraphStyle, value: firstCodeStyle, range: firstBodyLine)
+        if bodyRange.location > firstLineStart {
+            let bodyFirstLine = fullText.lineRange(for: NSRange(location: bodyRange.location, length: 0))
+            storage.addAttribute(.paragraphStyle, value: firstCodeStyle, range: bodyFirstLine)
+        }
+        CodeHighlighter.apply(to: storage, range: bodyRange, language: language)
     }
 
     private static func utf16Offsets(for look: DocumentLook, in segment: String) -> (UInt32) -> Int {

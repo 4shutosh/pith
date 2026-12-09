@@ -87,6 +87,36 @@ public struct FileInbox {
     }
 }
 
+public enum MarkdownOutline {
+    public static let minimumPaneWidth: CGFloat = 860
+
+    public static func showsMinimap(paneWidth: CGFloat, headingCount: Int) -> Bool {
+        headingCount > 0 && paneWidth >= minimumPaneWidth
+    }
+
+    public static func indentLevel(for level: UInt8, minimumLevel: UInt8) -> Int {
+        min(max(Int(level) - Int(minimumLevel), 0), 3)
+    }
+
+    public static func tickWidth(indent: Int, isActive: Bool) -> CGFloat {
+        if isActive { return 14 }
+        return indent == 0 ? 10 : 6
+    }
+
+    public static func activeIndex(offsets: [CGFloat], scrollTop: CGFloat, threshold: CGFloat = 96) -> Int {
+        guard !offsets.isEmpty else { return 0 }
+        var current = 0
+        for (index, y) in offsets.enumerated() {
+            if y <= scrollTop + threshold {
+                current = index
+            } else {
+                break
+            }
+        }
+        return current
+    }
+}
+
 public struct AnchorRequest: Equatable {
     public let offset: UInt32
     public let seq: UInt64
@@ -100,6 +130,8 @@ public final class MarkdownFileModel: ObservableObject {
     @Published public private(set) var revision: UInt64 = 0
     @Published public private(set) var anchorRequest: AnchorRequest?
     @Published public var zoomedDiagram: String?
+    @Published public var isOutlineOpen = false
+    @Published public var activeHeadingIndex: Int = 0
 
     public var onLoaded: (() -> Void)?
 
@@ -134,6 +166,8 @@ public final class MarkdownFileModel: ObservableObject {
             file = nil
             failure = nil
             zoomedDiagram = nil
+            isOutlineOpen = false
+            activeHeadingIndex = 0
         }
         pendingAnchor = anchor
         return load()
@@ -147,6 +181,8 @@ public final class MarkdownFileModel: ObservableObject {
         stamp = nil
         pendingAnchor = nil
         zoomedDiagram = nil
+        isOutlineOpen = false
+        activeHeadingIndex = 0
     }
 
     @discardableResult
@@ -167,8 +203,20 @@ public final class MarkdownFileModel: ObservableObject {
     }
 
     public func scroll(toAnchor anchor: String) {
-        guard let heading = file?.headings.first(where: { $0.slug == anchor }) else { return }
+        guard let index = file?.headings.firstIndex(where: { $0.slug == anchor }),
+              let heading = file?.headings[index] else { return }
+        if activeHeadingIndex != index {
+            activeHeadingIndex = index
+        }
         anchorRequest = AnchorRequest(offset: heading.offset, seq: (anchorRequest?.seq ?? 0) &+ 1)
+    }
+
+    public func updateActiveHeading(_ index: Int) {
+        guard let count = file?.headings.count, count > 0 else { return }
+        let clamped = min(max(index, 0), count - 1)
+        if activeHeadingIndex != clamped {
+            activeHeadingIndex = clamped
+        }
     }
 
     public func settled() async {

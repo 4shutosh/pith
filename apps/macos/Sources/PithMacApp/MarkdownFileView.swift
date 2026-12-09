@@ -79,10 +79,12 @@ struct MarkdownFileView: View {
     @ObservedObject var controller: OutlinerController
     @ObservedObject var model: MarkdownFileModel
     @ObservedObject var find: FindState
+    let paneWidth: CGFloat
     let contentLeading: CGFloat
     let contentWidth: CGFloat
 
     var body: some View {
+        let headings = model.file?.headings ?? []
         ZStack(alignment: .topTrailing) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -118,7 +120,8 @@ struct MarkdownFileView: View {
                                 anchor: model.anchorRequest,
                                 find: find,
                                 width: contentWidth,
-                                onOpenDiagram: { model.zoomedDiagram = $0 }
+                                onOpenDiagram: { model.zoomedDiagram = $0 },
+                                onActiveHeadingChanged: { model.updateActiveHeading($0) }
                             )
                             .frame(width: contentWidth, alignment: .leading)
                         }
@@ -140,6 +143,23 @@ struct MarkdownFileView: View {
                     .zIndex(5)
             }
 
+            if MarkdownOutline.showsMinimap(paneWidth: paneWidth, headingCount: headings.count),
+               model.failure == nil,
+               model.zoomedDiagram == nil {
+                MarkdownOutlineMinimap(
+                    headings: headings,
+                    activeIndex: min(model.activeHeadingIndex, max(headings.count - 1, 0)),
+                    isPinnedOpen: $model.isOutlineOpen,
+                    onSelect: { heading in
+                        model.isOutlineOpen = false
+                        model.scroll(toAnchor: heading.slug)
+                    }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .padding(.leading, 14)
+                .zIndex(4)
+            }
+
             if let zoomedDiagram = model.zoomedDiagram {
                 DiagramZoom(source: zoomedDiagram) { model.zoomedDiagram = nil }
                     .id(zoomedDiagram)
@@ -149,6 +169,7 @@ struct MarkdownFileView: View {
         }
         .animation(Motion.fast, value: find.isOpen)
         .animation(Motion.fast, value: model.zoomedDiagram)
+        .animation(Motion.fast, value: model.isOutlineOpen)
     }
 }
 
@@ -160,6 +181,7 @@ struct MarkdownFileText: NSViewRepresentable {
     @ObservedObject var find: FindState
     let width: CGFloat
     var onOpenDiagram: (String) -> Void = { _ in }
+    var onActiveHeadingChanged: (Int) -> Void = { _ in }
     @Environment(\.colorScheme) private var colorScheme
 
     struct Signature: Equatable {
@@ -201,6 +223,8 @@ struct MarkdownFileText: NSViewRepresentable {
         let coordinator = context.coordinator
         coordinator.controller = controller
         coordinator.onOpenDiagram = onOpenDiagram
+        coordinator.onActiveHeadingChanged = onActiveHeadingChanged
+        coordinator.attachScrollObserver(for: view)
         view.selectedTextAttributes = [.backgroundColor: Theme.nsSelection]
         let targetWidth = max(width, 120)
         if let container = view.textContainer, abs(container.containerSize.width - targetWidth) > 0.5 {
@@ -255,13 +279,17 @@ struct MarkdownFileText: NSViewRepresentable {
 
         var controller: OutlinerController?
         var onOpenDiagram: ((String) -> Void)?
+        var onActiveHeadingChanged: ((Int) -> Void)?
         var signature: Signature?
         var anchorSeq: UInt64?
         var matches: [Match] = []
         private var slots: [(range: NSRange, look: DocumentLook)] = []
+        private var headingLocations: [Int] = []
         private var imageCache: [String: NSImage?] = [:]
         private weak var textView: DocumentTextView?
+        private weak var observedClipView: NSClipView?
         private var renderSubscription: AnyCancellable?
+        private var scrollSubscription: AnyCancellable?
 
         func wire(_ view: DocumentTextView, controller: OutlinerController) {
             self.controller = controller
@@ -292,6 +320,11 @@ struct MarkdownFileText: NSViewRepresentable {
                 guard let self, let text = view?.string, let source = self.diagramSource(at: location, in: text) else { return }
                 self.onOpenDiagram?(source)
             }
+            view.onHierarchyChanged = { [weak self, weak view] in
+                guard let self, let view else { return }
+                self.attachScrollObserver(for: view)
+                self.reportActiveHeading(in: view)
+            }
             view.onOpenExternal = { [weak self] raw in
                 guard let url = self?.controller?.followFileLink(raw) else { return }
                 if url.isFileURL {
@@ -312,6 +345,42 @@ struct MarkdownFileText: NSViewRepresentable {
                 let start = offsets[index * 2]
                 return (NSRange(location: start, length: max(offsets[index * 2 + 1] - start, 0)), DocumentLook(paragraph.style))
             }
+            headingLocations = TextOffsets.utf16(
+                fromAscendingScalars: file.headings.map { Int($0.offset) },
+                in: file.text
+            )
+            attachScrollObserver(for: view)
+            reportActiveHeading(in: view)
+        }
+
+        func attachScrollObserver(for view: DocumentTextView) {
+            guard let clipView = view.enclosingScrollView?.contentView, clipView !== observedClipView else { return }
+            observedClipView = clipView
+            clipView.postsBoundsChangedNotifications = true
+            scrollSubscription = NotificationCenter.default
+                .publisher(for: NSView.boundsDidChangeNotification, object: clipView)
+                .sink { [weak self, weak view] _ in
+                    guard let self, let view else { return }
+                    self.reportActiveHeading(in: view)
+                }
+        }
+
+        private func reportActiveHeading(in view: DocumentTextView) {
+            guard !headingLocations.isEmpty,
+                  let layout = view.layoutManager,
+                  let storage = view.textStorage,
+                  storage.length > 0,
+                  let clipView = view.enclosingScrollView?.contentView else { return }
+            let distancesFromTop: [CGFloat] = headingLocations.map { location in
+                let clamped = min(max(location, 0), storage.length - 1)
+                let glyph = layout.glyphIndexForCharacter(at: clamped)
+                let rect = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+                let pointInView = NSPoint(x: 0, y: rect.minY + view.textContainerOrigin.y)
+                let yInClip = view.convert(pointInView, to: clipView).y
+                return clipView.isFlipped ? (yInClip - clipView.bounds.minY) : (clipView.bounds.maxY - yInClip)
+            }
+            let active = MarkdownOutline.activeIndex(offsets: distancesFromTop, scrollTop: 0)
+            onActiveHeadingChanged?(active)
         }
 
         func diagramSource(at location: Int, in text: String) -> String? {
@@ -627,4 +696,137 @@ struct DiagramCanvas: NSViewRepresentable {
 enum MarkdownFileLayout {
     static let zoomPadding: CGFloat = 24
     static let anchorMargin: CGFloat = 12
+}
+
+private struct MarkdownOutlineMinimap: View {
+    let headings: [FfiMarkdownHeading]
+    let activeIndex: Int
+    @Binding var isPinnedOpen: Bool
+    let onSelect: (FfiMarkdownHeading) -> Void
+
+    @State private var isHovered = false
+    @State private var hoveredRow: Int?
+
+    private static let railWidth: CGFloat = 192
+    private static let collapsedWidth: CGFloat = 24
+    private static let maxHeight: CGFloat = 380
+
+    private var minimumLevel: UInt8 {
+        headings.map(\.level).min() ?? 1
+    }
+
+    private var showsRail: Bool {
+        isHovered || isPinnedOpen
+    }
+
+    private func rowHeight(indent: Int) -> CGFloat {
+        if showsRail {
+            return indent == 0 ? 23 : 20
+        }
+        return indent == 0 ? 11 : 9
+    }
+
+    private func topGap(index: Int, indent: Int) -> CGFloat {
+        guard index > 0 else { return 0 }
+        if showsRail {
+            return indent == 0 ? 10 : 2
+        }
+        return indent == 0 ? 7 : 1
+    }
+
+    private var targetHeight: CGFloat {
+        let minLevel = minimumLevel
+        var total: CGFloat = 16
+        for (index, heading) in headings.enumerated() {
+            let indent = MarkdownOutline.indentLevel(for: heading.level, minimumLevel: minLevel)
+            total += rowHeight(indent: indent) + topGap(index: index, indent: indent)
+        }
+        return min(total, Self.maxHeight)
+    }
+
+    var body: some View {
+        let minLevel = minimumLevel
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(headings.enumerated()), id: \.offset) { index, heading in
+                    let indent = MarkdownOutline.indentLevel(for: heading.level, minimumLevel: minLevel)
+                    let isActive = index == activeIndex
+                    let isRowHovered = hoveredRow == index
+                    Button {
+                        onSelect(heading)
+                    } label: {
+                        ZStack(alignment: .leading) {
+                            Capsule()
+                                .fill(isActive ? Theme.accent : Theme.textTertiary)
+                                .opacity(showsRail ? (isActive ? 1 : 0) : (isActive ? 0.85 : 0.22))
+                                .frame(
+                                    width: showsRail ? 2 : MarkdownOutline.tickWidth(indent: indent, isActive: isActive),
+                                    height: showsRail ? (isActive ? 12 : 1.5) : 1.5
+                                )
+
+                            Text(heading.title)
+                                .font(Typography.ui(indent == 0 ? TypeScale.meta : TypeScale.label, isActive ? .medium : .regular))
+                                .foregroundColor(
+                                    isActive
+                                        ? Theme.textStrong
+                                        : (isRowHovered ? Theme.textPrimary : (indent == 0 ? Theme.textSecondary : Theme.textTertiary))
+                                )
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .frame(width: Self.railWidth - 20, alignment: .leading)
+                                .padding(.leading, 12 + CGFloat(indent) * 10)
+                                .mask(alignment: .leading) {
+                                    Rectangle()
+                                        .frame(width: showsRail ? Self.railWidth : 0)
+                                }
+                                .opacity(showsRail ? 1 : 0)
+                                .allowsHitTesting(showsRail)
+                        }
+                        .frame(
+                            width: showsRail ? Self.railWidth - 8 : Self.collapsedWidth - 8,
+                            height: rowHeight(indent: indent),
+                            alignment: .leading
+                        )
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .cursor(.pointingHand)
+                    .padding(.top, topGap(index: index, indent: indent))
+                    .onHover { inside in
+                        if inside, showsRail {
+                            hoveredRow = index
+                        } else if hoveredRow == index {
+                            hoveredRow = nil
+                        }
+                    }
+                }
+            }
+            .overlay(alignment: .leading) {
+                Rectangle()
+                    .fill(Theme.divider)
+                    .frame(width: 1)
+                    .padding(.leading, 0.5)
+                    .opacity(showsRail ? 1 : 0)
+            }
+            .padding(.vertical, 8)
+            .padding(.horizontal, 4)
+        }
+        .frame(width: showsRail ? Self.railWidth : Self.collapsedWidth, height: targetHeight, alignment: .leading)
+        .contentShape(Rectangle())
+        .animation(Motion.drawer, value: showsRail)
+        .animation(Motion.fast, value: activeIndex)
+        .onHover { inside in
+            isHovered = inside
+            if !inside {
+                hoveredRow = nil
+            }
+        }
+        .keyScope(.screen, whileEditingText: true, isActive: isPinnedOpen) { stroke in
+            guard isPinnedOpen, case (.escape, []) = (stroke.key, stroke.modifiers) else { return false }
+            isPinnedOpen = false
+            return true
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Table of contents")
+    }
 }
