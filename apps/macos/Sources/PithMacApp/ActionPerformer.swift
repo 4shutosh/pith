@@ -190,6 +190,26 @@ struct ActionPerformer {
             TransferFilePanels.pickExportDirectory { path in
                 controller.startMarkdownExport(outDir: path)
             }
+        case .openMarkdownFile:
+            MarkdownAssociation.pickFile { path in
+                if let workspace {
+                    workspace.openFile(path)
+                } else {
+                    controller.openFile(path: path)
+                }
+            }
+        case .revealFileInFinder:
+            guard let path = controller.listScreen?.filePath else { return }
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+        case .copyFilePath:
+            guard let path = controller.listScreen?.filePath else { return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(path, forType: .string)
+            workspace?.announce("File path copied")
+        case .makeDefaultMarkdownViewer:
+            MarkdownAssociation.claim { outcome in
+                workspace?.announce(outcome.message)
+            }
         case .copyPageLink:
             guard controller.isAvailable(.copyPageLink), let page = controller.currentPage else { return }
             NSPasteboard.general.clearContents()
@@ -203,9 +223,7 @@ struct ActionPerformer {
                 bootstrap?.openExistingTree(path: path)
             }
         case .closePane:
-            if workspace?.closeFocusedPane() != true {
-                NSApp.keyWindow?.performClose(nil)
-            }
+            _ = workspace?.closeFocusedPane()
         default:
             if action.isPaneAction {
                 workspace?.perform(action)

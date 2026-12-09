@@ -3,29 +3,149 @@
 <head>
 <meta charset="utf-8">
 <style>
-html, body { margin: 0; padding: 0; background: transparent; }
+@font-face {
+  font-family: "Inter";
+  src: url("../Fonts/Inter.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+}
+@font-face {
+  font-family: "Inter";
+  src: url("../Fonts/Inter-Italic.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: italic;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../Fonts/JetBrainsMono.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+}
+html, body { margin: 0; padding: 0; background: transparent; font-family: "Inter", -apple-system, sans-serif; }
 #diagram { display: inline-block; padding: 12px; }
+.viewer body { display: flex; min-width: 100vw; min-height: 100vh; width: max-content; }
+.viewer #diagram { margin: auto; padding: 24px; }
 </style>
 <script src="mermaid.min.js"></script>
 <script>
 let counter = 0;
-async function renderDiagram(source, dark, background, font) {
+const reservedParticipant = /\bactor\b/gi;
+function isActorKeyword(head, index) {
+  const before = head.slice(0, index);
+  const after = head.slice(index + 5);
+  return /^\s*(create\s+)?$/i.test(before) && /^\s+[^\s\-<]/.test(after);
+}
+function fitToNaturalSize(node, maxWidth, maxHeight) {
+  const box = node && node.viewBox && node.viewBox.baseVal;
+  if (!box || !(box.width > 0) || !(box.height > 0)) return null;
+  const scale = Math.min(1, maxWidth / box.width, maxHeight / box.height);
+  node.style.maxWidth = "none";
+  node.setAttribute("width", box.width * scale);
+  node.setAttribute("height", box.height * scale);
+  return { width: box.width, height: box.height };
+}
+function scaleDiagram(scale) {
+  const node = document.querySelector("#diagram svg");
+  const box = node && node.viewBox && node.viewBox.baseVal;
+  if (!box || !(box.width > 0)) return null;
+  const page = document.documentElement;
+  const centerX = (window.scrollX + window.innerWidth / 2) / page.scrollWidth;
+  const centerY = (window.scrollY + window.innerHeight / 2) / page.scrollHeight;
+  node.setAttribute("width", box.width * scale);
+  node.setAttribute("height", box.height * scale);
+  window.scrollTo(centerX * page.scrollWidth - window.innerWidth / 2, centerY * page.scrollHeight - window.innerHeight / 2);
+  return { width: node.getBoundingClientRect().width, height: node.getBoundingClientRect().height };
+}
+async function presentDiagram(source, dark, palette, font, fontSize) {
+  document.documentElement.classList.add("viewer");
+  return renderDiagram(source, dark, palette, font, fontSize, 1e7, 1e7);
+}
+function shieldReservedParticipants(source) {
+  if (!/^\s*sequenceDiagram\b/m.test(source)) return source;
+  return source.split("\n").map((line) => {
+    if (/^\s*%%/.test(line)) return line;
+    const colon = line.indexOf(":");
+    const alias = /^\s*(create\s+)?(participant|actor)\s/i.test(line) ? line.search(/\sas\s/i) : -1;
+    const cut = alias >= 0 ? alias : colon;
+    const head = cut < 0 ? line : line.slice(0, cut);
+    const shielded = head.replace(reservedParticipant, (word, index) =>
+      isActorKeyword(head, index) ? word : "\u200B" + word
+    );
+    return cut < 0 ? shielded : shielded + line.slice(cut);
+  }).join("\n");
+}
+async function renderDiagram(source, dark, palette, font, fontSize, maxWidth, maxHeight) {
+  const family = font + ", -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif";
+  const background = palette.background || "transparent";
   mermaid.initialize({
     startOnLoad: false,
     securityLevel: "strict",
-    theme: dark ? "dark" : "neutral",
-    fontFamily: font + ", -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif",
-    themeVariables: { background: background }
+    theme: "base",
+    fontFamily: family,
+    themeVariables: {
+      darkMode: dark,
+      background: background,
+      fontFamily: family,
+      fontSize: fontSize + "px",
+      primaryColor: palette.surface,
+      primaryTextColor: palette.text,
+      primaryBorderColor: palette.line,
+      secondaryColor: palette.secondary,
+      secondaryTextColor: palette.text,
+      secondaryBorderColor: palette.border,
+      tertiaryColor: palette.background,
+      tertiaryTextColor: palette.muted,
+      tertiaryBorderColor: palette.border,
+      lineColor: palette.line,
+      textColor: palette.text,
+      mainBkg: palette.surface,
+      nodeBorder: palette.line,
+      clusterBkg: palette.secondary,
+      clusterBorder: palette.border,
+      actorBkg: palette.surface,
+      actorBorder: palette.line,
+      actorTextColor: palette.text,
+      actorLineColor: palette.line,
+      signalColor: palette.text,
+      signalTextColor: palette.text,
+      labelBoxBkgColor: palette.secondary,
+      labelBoxBorderColor: palette.border,
+      labelTextColor: palette.text,
+      noteBkgColor: palette.secondary,
+      noteBorderColor: palette.accent,
+      noteTextColor: palette.text,
+      activationBkgColor: palette.secondary,
+      activationBorderColor: palette.accent,
+      edgeLabelBackground: background
+    },
+    flowchart: { htmlLabels: true, wrappingWidth: 260 },
+    sequence: {
+      wrap: true,
+      wrapPadding: 10,
+      actorFontFamily: family,
+      messageFontFamily: family,
+      noteFontFamily: family,
+      actorFontSize: fontSize,
+      messageFontSize: fontSize,
+      noteFontSize: fontSize - 1
+    }
   });
+  if (document.fonts && document.fonts.ready) {
+    await document.fonts.ready;
+  }
   const host = document.getElementById("diagram");
   host.innerHTML = "";
   document.body.style.background = background;
   try {
     counter += 1;
-    const { svg } = await mermaid.render("pith-diagram-" + counter, source);
+    const { svg } = await mermaid.render("pith-diagram-" + counter, shieldReservedParticipants(source));
     host.innerHTML = svg;
+    const natural = fitToNaturalSize(host.querySelector("svg"), maxWidth - 24, maxHeight - 24);
     const rect = host.getBoundingClientRect();
-    return { ok: true, width: Math.ceil(rect.width), height: Math.ceil(rect.height) };
+    return {
+      ok: true, width: Math.ceil(rect.width), height: Math.ceil(rect.height),
+      naturalWidth: natural ? natural.width : rect.width, naturalHeight: natural ? natural.height : rect.height
+    };
   } catch (error) {
     document.querySelectorAll("[id^='dpith-diagram-']").forEach((node) => node.remove());
     return { ok: false, message: String((error && error.message) || error) };

@@ -38,6 +38,23 @@ struct PageActionsMenu: View {
                 divider
             }
 
+            if controller.listScreen?.filePath != nil {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Read-only local file")
+                        .font(Typography.ui(TypeScale.label, .medium))
+                        .foregroundColor(Theme.textTertiary)
+                    Text(controller.file.displayPath)
+                        .font(Typography.ui(TypeScale.meta))
+                        .foregroundColor(Theme.textSecondary)
+                        .lineLimit(2)
+                        .truncationMode(.middle)
+                }
+                .padding(.horizontal, 9)
+                .padding(.top, 5)
+                .padding(.bottom, 6)
+                divider
+            }
+
             ForEach(Array(currentSections.enumerated()), id: \.element.id) { index, section in
                 if index > 0 {
                     divider

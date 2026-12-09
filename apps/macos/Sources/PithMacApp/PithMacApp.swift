@@ -326,6 +326,7 @@ struct ContentView: View {
             }
         }
         .onDisappear {
+            workspace.saveSession()
             flushDrafts()
             keyRouter.stopMonitoring()
         }
@@ -386,9 +387,11 @@ struct ContentView: View {
             )
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)) { _ in
+            workspace.saveSession()
             flushDrafts()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+            workspace.saveSession()
             flushDrafts()
         }
     }
@@ -442,6 +445,27 @@ struct ContentView: View {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var reopenMainWindow: (() -> Void)?
+    private var inbox = FileInbox()
+    var openFiles: (([String]) -> Bool)? {
+        didSet { deliverPendingFiles() }
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        inbox.receive(urls.filter(\.isFileURL).map(\.path))
+        deliverPendingFiles()
+    }
+
+    func deliverPendingFiles() {
+        guard let openFiles else { return }
+        let files = inbox.take()
+        guard !files.isEmpty else { return }
+        if !NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeMain }) {
+            reopenMainWindow?()
+        }
+        if !openFiles(files) {
+            inbox.restore(files)
+        }
+    }
 
     func applicationDidBecomeActive(_ notification: Notification) {
         FlightRecorder.shared.note("app active")
@@ -486,6 +510,7 @@ final class AppBootstrap: ObservableObject {
     @Published var startupError: String?
     @Published var switchError: String?
     let treeStore: TreeStore
+    private let sessionStore: WorkspaceSessionStore
     private var envOverridePath: String?
     private let autoStartSync: Bool
     private let credentialStoreFactory: () -> SyncCredentialStore
@@ -511,10 +536,12 @@ final class AppBootstrap: ObservableObject {
     init(
         treeStore: TreeStore? = nil,
         envOverridePath: String? = ProcessInfo.processInfo.environment["PITH_DB"],
-        isSnapshot: Bool? = nil
+        isSnapshot: Bool? = nil,
+        sessionStore: WorkspaceSessionStore? = nil
     ) {
         Typography.registerBundledFonts()
         self.treeStore = treeStore ?? .shared
+        self.sessionStore = sessionStore ?? .shared
         if let raw = envOverridePath?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
             self.envOverridePath = TreeStore.normalizePath(raw)
         } else {
@@ -532,7 +559,7 @@ final class AppBootstrap: ObservableObject {
         let path = dbPath
         do {
             let next = try buildController(at: path)
-            replaceController(with: next)
+            replaceController(with: next, path: path)
             self.startupError = nil
             self.switchError = nil
         } catch {
@@ -556,7 +583,7 @@ final class AppBootstrap: ObservableObject {
         controller?.flushDraft()
         do {
             let next = try buildController(at: target.path)
-            replaceController(with: next)
+            replaceController(with: next, path: target.path)
             envOverridePath = nil
             treeStore.select(id)
             startupError = nil
@@ -581,7 +608,7 @@ final class AppBootstrap: ObservableObject {
         controller?.flushDraft()
         do {
             let next = try buildController(at: normalized)
-            replaceController(with: next)
+            replaceController(with: next, path: normalized)
             envOverridePath = nil
             treeStore.add(name: name, path: normalized, activate: true)
             startupError = nil
@@ -609,7 +636,9 @@ final class AppBootstrap: ObservableObject {
             guard let fallback = treeStore.trees.first(where: { $0.id != id }) else { return false }
             guard switchTree(fallback.id) else { return false }
         }
-        return treeStore.remove(id) != nil
+        guard let removed = treeStore.remove(id) else { return false }
+        sessionStore.remove(forTreePath: removed.path)
+        return true
     }
 
     private func buildController(at path: String) throws -> OutlinerController {
@@ -630,11 +659,12 @@ final class AppBootstrap: ObservableObject {
         )
     }
 
-    private func replaceController(with next: OutlinerController) {
+    private func replaceController(with next: OutlinerController, path: String) {
+        workspace?.saveSession()
         workspace?.flushDrafts()
         controller?.flushDraft()
         controller?.sync.stop()
-        let nextWorkspace = Workspace(primary: next)
+        let nextWorkspace = Workspace(primary: next, sessionStore: sessionStore, treePath: path)
         workspaceChanges = nextWorkspace.$layout
             .map { MenuShape(focusedPane: $0.focusedPane, tabs: $0.tabs.count, panes: $0.activeTab.layout.paneIds.count, isMaximized: $0.activeTab.isMaximized) }
             .removeDuplicates()
@@ -761,9 +791,15 @@ struct PithMacApp: App {
                 .preferredColorScheme(themeMode.colorScheme)
                 .onAppear {
                     appDelegate.reopenMainWindow = { openWindow(id: "main") }
+                    appDelegate.openFiles = { paths in
+                        guard let workspace = bootstrap.workspace else { return false }
+                        paths.forEach(workspace.openFile)
+                        return true
+                    }
                     NSApp.appearance = themeMode.appearance
                 }
                 .onChange(of: themeMode) { NSApp.appearance = $0.appearance }
+                .onChange(of: bootstrap.workspace == nil) { _ in appDelegate.deliverPendingFiles() }
         }
         .windowStyle(.hiddenTitleBar)
         .commands {

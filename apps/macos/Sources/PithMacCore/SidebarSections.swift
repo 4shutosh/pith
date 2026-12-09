@@ -15,6 +15,52 @@ public struct SidebarSection: Identifiable, Codable, Equatable {
     }
 }
 
+public struct RecentFile: Identifiable, Codable, Equatable {
+    public let path: String
+    public var openedAt: Int64
+
+    public var id: String { path }
+
+    public var name: String {
+        (path as NSString).lastPathComponent
+    }
+
+    public var abbreviatedPath: String {
+        (path as NSString).abbreviatingWithTildeInPath
+    }
+
+    public init(path: String, openedAt: Int64) {
+        self.path = (path as NSString).standardizingPath
+        self.openedAt = openedAt
+    }
+}
+
+public enum RecentItem: Identifiable, Equatable {
+    case page(FfiPage)
+    case file(RecentFile)
+
+    public var id: String {
+        switch self {
+        case let .page(page): return "page:\(page.id)"
+        case let .file(file): return "file:\(file.path)"
+        }
+    }
+
+    public var timestamp: Int64 {
+        switch self {
+        case let .page(page): return page.updatedAt
+        case let .file(file): return file.openedAt
+        }
+    }
+
+    public var sortName: String {
+        switch self {
+        case let .page(page): return page.title
+        case let .file(file): return file.name
+        }
+    }
+}
+
 private struct SidebarStatePayload: Codable {
     var sections: [SidebarSection]
     var favoritesCollapsed: Bool
@@ -23,6 +69,7 @@ private struct SidebarStatePayload: Codable {
     var recentLimit: Int
     var favoritesPreviewLimit: Int
     var tagsCollapsed: Bool?
+    var recentFiles: [RecentFile]?
 }
 
 @MainActor
@@ -30,6 +77,7 @@ public final class SidebarStore: ObservableObject {
     public static let shared = SidebarStore(defaults: AppDefaults.store)
 
     @Published public private(set) var sections: [SidebarSection] = []
+    @Published public private(set) var recentFiles: [RecentFile] = []
     @Published public var tagsCollapsed: Bool = false { didSet { save() } }
     @Published public var favoritesCollapsed: Bool = false { didSet { save() } }
     @Published public var recentCollapsed: Bool = false { didSet { save() } }
@@ -76,6 +124,38 @@ public final class SidebarStore: ObservableObject {
         let excluded = allSectionPageIds
         let candidates = library.byId.values.filter { $0.journalDay == nil && !$0.favorite && !$0.tracked && !excluded.contains($0.id) }
         return PageLibrary.recent(candidates, limit: max(1, recentLimit))
+    }
+
+    public func recentItems(in library: PageLibrary) -> [RecentItem] {
+        guard showRecent else { return [] }
+        let limit = max(1, recentLimit)
+        let pages = recentPages(in: library).map(RecentItem.page)
+        let files = recentFiles.map(RecentItem.file)
+        return Array(
+            (pages + files)
+                .sorted { ($0.timestamp, $0.sortName) > ($1.timestamp, $1.sortName) }
+                .prefix(limit)
+        )
+    }
+
+    public func recordOpenedFile(_ path: String, at timestamp: Int64 = Int64((Date().timeIntervalSince1970 * 1000).rounded())) {
+        let standardized = (path as NSString).standardizingPath
+        guard !standardized.isEmpty else { return }
+        recentFiles.removeAll { $0.path == standardized }
+        recentFiles.insert(RecentFile(path: standardized, openedAt: timestamp), at: 0)
+        if recentFiles.count > 20 {
+            recentFiles.removeSubrange(20...)
+        }
+        save()
+    }
+
+    public func removeRecentFile(_ path: String) {
+        let standardized = (path as NSString).standardizingPath
+        let before = recentFiles.count
+        recentFiles.removeAll { $0.path == standardized }
+        if recentFiles.count != before {
+            save()
+        }
     }
 
     @discardableResult
@@ -170,6 +250,7 @@ public final class SidebarStore: ObservableObject {
         recentLimit = payload.recentLimit
         favoritesPreviewLimit = payload.favoritesPreviewLimit
         tagsCollapsed = payload.tagsCollapsed ?? false
+        recentFiles = payload.recentFiles ?? []
     }
 
     private func save() {
@@ -181,7 +262,8 @@ public final class SidebarStore: ObservableObject {
             showRecent: showRecent,
             recentLimit: recentLimit,
             favoritesPreviewLimit: favoritesPreviewLimit,
-            tagsCollapsed: tagsCollapsed
+            tagsCollapsed: tagsCollapsed,
+            recentFiles: recentFiles
         )
         if let data = try? JSONEncoder().encode(payload) {
             defaults.set(data, forKey: storageKey)

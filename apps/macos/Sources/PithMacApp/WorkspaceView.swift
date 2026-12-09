@@ -71,6 +71,16 @@ struct PaneScreen: View {
                 contentLeading: directory.leading,
                 contentWidth: directory.width
             )
+        } else if controller.listScreen?.filePath != nil {
+            let layout = column(EditorLayout.maximumContentWidth)
+            MarkdownFileView(
+                controller: controller,
+                model: controller.file,
+                find: controller.find,
+                paneWidth: width,
+                contentLeading: layout.leading,
+                contentWidth: layout.width
+            )
         } else if controller.listScreen == .settings {
             let directory = column(EditorLayout.directoryWidth)
             SettingsView(

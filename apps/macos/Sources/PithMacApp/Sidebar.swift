@@ -39,7 +39,7 @@ struct Sidebar: View {
     }
 
     var body: some View {
-        let recentPages = sidebarStore.recentPages(in: controller.library)
+        let recentItems = sidebarStore.recentItems(in: controller.library)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 SearchFieldButton(shortcut: shortcuts.displayString(for: .openPalette)) {
@@ -62,6 +62,9 @@ struct Sidebar: View {
                 } action: {
                     controller.openTodayJournal()
                 }
+                .contextMenu {
+                    OpenElsewhereButtons(noun: "Open", open: controller.openElsewhere.map { open in { open(.journals, $0) } })
+                }
                 SidebarNavItem(
                     title: "All pages",
                     shortcut: shortcuts.displayString(for: .openAllPages),
@@ -71,6 +74,9 @@ struct Sidebar: View {
                     PagesIcon()
                 } action: {
                     controller.showAllPages()
+                }
+                .contextMenu {
+                    OpenElsewhereButtons(noun: "Open", open: controller.openElsewhere.map { open in { open(.screen(.allPages), $0) } })
                 }
                 SidebarNavItem(
                     title: "Tasks",
@@ -83,6 +89,9 @@ struct Sidebar: View {
                     InProgressIcon()
                 } action: {
                     controller.showTasks(.open)
+                }
+                .contextMenu {
+                    OpenElsewhereButtons(noun: "Open", open: controller.openElsewhere.map { open in { open(.screen(.tasks(.open)), $0) } })
                 }
             }
             .padding(.bottom, 8)
@@ -104,8 +113,8 @@ struct Sidebar: View {
                         newSectionEditor
                     }
 
-                    if sidebarStore.showRecent && !recentPages.isEmpty {
-                        recentSection(recentPages)
+                    if sidebarStore.showRecent && !recentItems.isEmpty {
+                        recentSection(recentItems)
                     }
                 }
                 .padding(.bottom, 12)
@@ -139,6 +148,9 @@ struct Sidebar: View {
                 } action: {
                     controller.showShortcuts()
                 }
+                .contextMenu {
+                    OpenElsewhereButtons(noun: "Open", open: controller.openElsewhere.map { open in { open(.screen(.shortcuts), $0) } })
+                }
                 SidebarNavItem(
                     title: "Settings",
                     shortcut: shortcuts.displayString(for: .openSettings),
@@ -148,6 +160,9 @@ struct Sidebar: View {
                     SettingsIcon()
                 } action: {
                     controller.showSettings()
+                }
+                .contextMenu {
+                    OpenElsewhereButtons(noun: "Open", open: controller.openElsewhere.map { open in { open(.screen(.settings), $0) } })
                 }
             }
             .padding(.bottom, 12)
@@ -355,10 +370,10 @@ struct Sidebar: View {
     }
 
     @ViewBuilder
-    private func recentSection(_ recentPages: [FfiPage]) -> some View {
+    private func recentSection(_ recentItems: [RecentItem]) -> some View {
         CollapsibleSectionHeader(
             title: "Recent",
-            count: recentPages.count,
+            count: recentItems.count,
             isCollapsed: sidebarStore.recentCollapsed,
             onToggle: {
                 withAnimation(Motion.fast) {
@@ -375,7 +390,32 @@ struct Sidebar: View {
         }
 
         if !sidebarStore.recentCollapsed {
-            pageList(recentPages, section: nil)
+            VStack(spacing: 1) {
+                ForEach(recentItems) { item in
+                    switch item {
+                    case let .page(page):
+                        pageItem(page, section: nil)
+                    case let .file(file):
+                        SidebarRecentFileItem(
+                            file: file,
+                            isSelected: destination == .file(file.path),
+                            selectionNamespace: selectionNamespace,
+                            onOpen: { controller.openFile(path: file.path) },
+                            onOpenElsewhere: controller.openElsewhere.map { open in { open(.screen(.file(file.path)), $0) } },
+                            onReveal: { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: file.path)]) },
+                            onCopyPath: {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(file.path, forType: .string)
+                            },
+                            onRemove: {
+                                withAnimation(Motion.fast) {
+                                    sidebarStore.removeRecentFile(file.path)
+                                }
+                            }
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -958,6 +998,54 @@ private struct SidebarPageItem: View {
                 Divider()
                 Button("Delete Page", role: .destructive, action: onDelete)
             }
+        }
+    }
+}
+
+private struct SidebarRecentFileItem: View {
+    let file: RecentFile
+    let isSelected: Bool
+    let selectionNamespace: Namespace.ID
+    let onOpen: () -> Void
+    var onOpenElsewhere: ((OpenPlacement) -> Void)? = nil
+    let onReveal: () -> Void
+    let onCopyPath: () -> Void
+    let onRemove: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: onOpen) {
+            HStack(spacing: 6) {
+                Text(file.name)
+                    .font(Typography.ui(TypeScale.ui, isSelected ? .medium : .regular))
+                    .foregroundColor(isSelected || isHovered ? Theme.textStrong : Theme.textSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 4)
+                Text("File")
+                    .font(Typography.ui(TypeScale.label))
+                    .foregroundColor(Theme.textTertiary)
+                    .fixedSize()
+            }
+            .padding(.leading, SidebarMetrics.nestedInset)
+            .padding(.trailing, SidebarMetrics.rowInset)
+            .frame(height: SidebarMetrics.rowHeight)
+            .background(RowBackground(isSelected: isSelected, isHovered: isHovered, namespace: selectionNamespace))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .cursor(.pointingHand)
+        .help(file.abbreviatedPath)
+        .animation(Motion.hover, value: isHovered)
+        .onHover { isHovered = $0 }
+        .accessibilityLabel("\(file.name), local file")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .contextMenu {
+            OpenElsewhereButtons(noun: "Open", open: onOpenElsewhere)
+            Button("Reveal in Finder", action: onReveal)
+            Button("Copy Path", action: onCopyPath)
+            Divider()
+            Button("Remove from Recent", action: onRemove)
         }
     }
 }

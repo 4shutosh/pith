@@ -538,4 +538,63 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(scene.workspace.layout.activeTab.layout.paneIds.count, 2)
         XCTAssertEqual(scene.workspace.layout.tabs.count, 1)
     }
+
+    func testCommandWClosesTabAndDoesNothingOnLastTab() throws {
+        let scene = try makeScene()
+        scene.workspace.open(.screen(.allPages), .newTab)
+        XCTAssertEqual(scene.workspace.layout.tabs.count, 2)
+
+        final class TrackingWindow: NSWindow {
+            var closeRequested = false
+            override func performClose(_ sender: Any?) {
+                closeRequested = true
+                super.performClose(sender)
+            }
+        }
+
+        let keyRouter = KeyRouter()
+        var showSearch = false
+        var showSidebar = false
+        var sidebarCompact = false
+        var sidebarPeek = false
+        var themeMode = ThemeMode.dark
+        let window = TrackingWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        let host = NSHostingView(
+            rootView: ContentView(
+                controller: scene.primary,
+                shortcuts: scene.primary.shortcuts,
+                workspace: scene.workspace,
+                showSearch: Binding(get: { showSearch }, set: { showSearch = $0 }),
+                showSidebar: Binding(get: { showSidebar }, set: { showSidebar = $0 }),
+                sidebarCompact: Binding(get: { sidebarCompact }, set: { sidebarCompact = $0 }),
+                sidebarPeek: Binding(get: { sidebarPeek }, set: { sidebarPeek = $0 }),
+                themeMode: Binding(get: { themeMode }, set: { themeMode = $0 }),
+                keyRouter: keyRouter,
+                monitorSystemEvents: false
+            )
+        )
+        host.frame = NSRect(x: 0, y: 0, width: 1000, height: 700)
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        window.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        defer {
+            window.contentView = nil
+            window.orderOut(nil)
+        }
+
+        let commandW = KeyStroke(keyCode: 13, characters: "w", modifiers: .command)
+        XCTAssertTrue(keyRouter.dispatch(commandW))
+        XCTAssertEqual(scene.workspace.layout.tabs.count, 1)
+        XCTAssertFalse(window.closeRequested)
+
+        XCTAssertTrue(keyRouter.dispatch(commandW))
+        XCTAssertEqual(scene.workspace.layout.tabs.count, 1)
+        XCTAssertFalse(window.closeRequested)
+    }
 }

@@ -204,3 +204,35 @@ fn ffi_sync_key_validation_and_initial_status() -> Result<()> {
     assert!(graph.sync_conflicts()?.is_empty());
     Ok(())
 }
+
+#[test]
+fn ffi_views_a_markdown_file_with_a_table_and_finds_text_in_it() -> Result<()> {
+    let graph = PithGraph::open_in_memory()?;
+    let dir = std::env::temp_dir().join(format!("pith-ffi-view-{}", new_id()));
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join("table.md");
+    std::fs::write(
+        &path,
+        "---\nstatus: draft\n---\n## Data\n\n| a | b |\n|---|:-:|\n| 1 | 2 |\n",
+    )?;
+    let file = graph.read_markdown_file(path.to_string_lossy().into_owned())?;
+    std::fs::remove_dir_all(&dir)?;
+    assert_eq!(file.text, "## Data\n\n| a | b |\n|---|:-:|\n| 1 | 2 |");
+    assert_eq!(file.properties.len(), 1);
+    assert_eq!(file.properties[0].key, "status");
+    assert_eq!(file.properties[0].value, "draft");
+    assert_eq!(file.headings.len(), 1);
+    assert_eq!(file.headings[0].slug, "data");
+    assert_eq!(file.headings[0].offset, 0);
+    assert_eq!((file.paragraphs[1].start, file.paragraphs[1].end), (9, 38));
+    assert_eq!(
+        file.paragraphs[1].style.tables[0].rows,
+        vec![
+            vec!["a".to_string(), "b".to_string()],
+            vec!["1".to_string(), "2".to_string()]
+        ]
+    );
+    let matches = pith_ffi::find_in_markdown(file.text, "DATA".to_string());
+    assert_eq!(matches, vec![pith_ffi::FfiTextMatch { start: 3, len: 4 }]);
+    Ok(())
+}

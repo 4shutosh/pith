@@ -10,6 +10,7 @@ class EditorTextView: NSTextView {
     var onRestoreDeletedPage: ((String, String) -> Void)?
     var onOpenBlockRef: ((String) -> Void)?
     var onHoverPreview: ((HoverPreviewTarget) -> FfiLinkPreview?)?
+    var onOpenExternal: ((String) -> Void)?
 
     private var previewTimer: DispatchWorkItem?
     private var previewPopover: NSPopover?
@@ -58,9 +59,15 @@ class EditorTextView: NSTextView {
             onOpenBlockRef?(blockRefId)
             return true
         }
-        if let rawURL = attribute(.pithExternalURL, at: point) as? String, let url = URL(string: rawURL) {
-            NSWorkspace.shared.open(url)
-            return true
+        if let rawURL = attribute(.pithExternalURL, at: point) as? String {
+            if let onOpenExternal {
+                onOpenExternal(rawURL)
+                return true
+            }
+            if let url = URL(string: rawURL) {
+                NSWorkspace.shared.open(url)
+                return true
+            }
         }
         return false
     }
@@ -204,11 +211,15 @@ class EditorTextView: NSTextView {
         let onLink = attribute(.pithPageId, at: point) != nil
             || attribute(.pithBlockRefId, at: point) != nil
             || attribute(.pithExternalURL, at: point) != nil
-        if onLink && linksActive(at: point) {
+        if (onLink && linksActive(at: point)) || opensOnClick(at: point) {
             NSCursor.pointingHand.set()
         } else {
             NSCursor.iBeam.set()
         }
+    }
+
+    func opensOnClick(at point: NSPoint) -> Bool {
+        false
     }
 
     func attribute(_ key: NSAttributedString.Key, at point: NSPoint) -> Any? {

@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import PithMacCore
 import SwiftUI
 
@@ -10,7 +11,10 @@ final class Workspace: ObservableObject {
                 "layout",
                 "tabs=\(layout.tabs.count) active=\(layout.activeIndex) panes=\(layout.activeTab.layout.paneIds.count) maximized=\(layout.activeTab.isMaximized)"
             )
-            refreshNewlyVisible(since: oldValue)
+            if !isRestoring {
+                refreshNewlyVisible(since: oldValue)
+                saveSession()
+            }
         }
     }
     @Published private(set) var notice: String?
@@ -23,17 +27,34 @@ final class Workspace: ObservableObject {
 
     private var controllers: [UUID: OutlinerController]
     private var gates: [UUID: KeyScopeGate] = [:]
+    private var controllerObservations: [ObjectIdentifier: AnyCancellable] = [:]
+    private let sidebarStore: SidebarStore
+    private let sessionStore: WorkspaceSessionStore?
+    private let treePath: String?
     private var noticeTicket = 0
     private var isRouting = false
     private var isBroadcasting = false
+    private var isRestoring = false
+    private var saveScheduled = false
+    private var lastSavedSession: WorkspaceSession?
     private var routedClick: Int?
 
-    init(primary: OutlinerController) {
+    init(
+        primary: OutlinerController,
+        sidebarStore: SidebarStore? = nil,
+        sessionStore: WorkspaceSessionStore? = nil,
+        treePath: String? = nil
+    ) {
         let pane = UUID()
         self.primary = primary
         self.controllers = [pane: primary]
+        self.sidebarStore = sidebarStore ?? .shared
+        self.sessionStore = sessionStore
+        self.treePath = treePath
         self.layout = WorkspaceLayout(tab: UUID(), pane: pane)
-        connect(primary)
+        if !restoreSession() {
+            connect(primary)
+        }
     }
 
     var focusedController: OutlinerController {
@@ -66,6 +87,7 @@ final class Workspace: ObservableObject {
         case .settings: return "Settings"
         case .picker: return "New split"
         case .tasks: return "Tasks"
+        case let .file(path): return (path as NSString).lastPathComponent
         case nil: return controller.isJournalStream ? "Journals" : (controller.pageTitle ?? "New page")
         }
     }
@@ -180,6 +202,22 @@ final class Workspace: ObservableObject {
         }
     }
 
+    func openFile(_ path: String) {
+        let standardized = (path as NSString).standardizingPath
+        let showing = { (pane: UUID) in self.controller(for: pane).listScreen == .file(standardized) }
+        let panes = [layout.focusedPane] + layout.tabs.map(\.focusedPane) + layout.paneIds
+        if let pane = panes.first(where: showing) {
+            moveFocus { $0.focus(pane) }
+            controller(for: pane).file.refreshIfChanged()
+            return
+        }
+        open(.file(path: standardized, anchor: nil), .newTab)
+    }
+
+    func announce(_ message: String) {
+        show(message)
+    }
+
     @discardableResult
     func closeFocusedPane() -> Bool {
         guard !layout.isSinglePane else { return false }
@@ -280,6 +318,119 @@ final class Workspace: ObservableObject {
         }
     }
 
+    func saveSession() {
+        guard !isRestoring, let sessionStore, let treePath else { return }
+        saveScheduled = false
+        let snapshot = WorkspaceSession.capture(layout: layout) { pane in
+            let controller = self.controller(for: pane)
+            return SavedPaneTarget.from(
+                listScreen: controller.listScreen,
+                isJournalStream: controller.isJournalStream,
+                selectedPageId: controller.selectedPageId,
+                zoomedBlockId: controller.zoomedBlockId,
+                pendingPage: controller.pendingPage
+            )
+        }
+        guard snapshot != lastSavedSession else { return }
+        lastSavedSession = snapshot
+        sessionStore.save(snapshot, forTreePath: treePath)
+    }
+
+    private func scheduleSaveSession() {
+        guard !isRestoring, !saveScheduled, sessionStore != nil, treePath != nil else { return }
+        saveScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            self?.saveSession()
+        }
+    }
+
+    private func restoreSession() -> Bool {
+        guard let sessionStore, let treePath, let stored = sessionStore.load(forTreePath: treePath) else {
+            return false
+        }
+        guard let resolved = stored.resolved(validate: validate),
+              let restoredLayout = resolved.workspaceLayout else {
+            return false
+        }
+        let targets = resolved.paneTargets
+        let primaryPane = restoredLayout.focusedPane
+        var restoredControllers: [UUID: OutlinerController] = [:]
+        isRestoring = true
+        defer { isRestoring = false }
+
+        for paneId in restoredLayout.paneIds {
+            guard let target = targets[paneId] else { return false }
+            let controller: OutlinerController
+            if paneId == primaryPane {
+                controller = primary
+            } else {
+                guard let sibling = try? primary.makeSibling() else { return false }
+                controller = sibling
+            }
+            apply(target, to: controller)
+            controller.forgetHistory()
+            restoredControllers[paneId] = controller
+        }
+
+        controllers = restoredControllers
+        layout = restoredLayout
+        for controller in restoredControllers.values {
+            connect(controller)
+        }
+        lastSavedSession = resolved
+        if resolved != stored {
+            sessionStore.save(resolved, forTreePath: treePath)
+        }
+        return true
+    }
+
+    private func validate(_ target: SavedPaneTarget) -> SavedPaneTarget? {
+        switch target {
+        case .journals, .allPages, .shortcuts, .settings, .tasksOpen, .pendingJournal:
+            return target
+        case let .page(id, zoomed):
+            guard primary.library[id] != nil else { return nil }
+            if let zoomed {
+                if let row = try? primary.graph.blockRow(blockId: zoomed) {
+                    return .page(id: row.pageId, zoomedBlockId: zoomed)
+                }
+                return .page(id: id, zoomedBlockId: nil)
+            }
+            return .page(id: id, zoomedBlockId: nil)
+        case let .tasksTag(tagId):
+            return primary.library[tagId]?.tracked == true ? target : nil
+        case let .file(path):
+            let standardized = (path as NSString).standardizingPath
+            return FileManager.default.fileExists(atPath: standardized) ? .file(standardized) : nil
+        }
+    }
+
+    private func apply(_ target: SavedPaneTarget, to controller: OutlinerController) {
+        switch target {
+        case .journals:
+            break
+        case let .page(id, zoomed):
+            controller.selectPage(id)
+            if let zoomed {
+                controller.zoom(into: zoomed)
+            }
+        case let .pendingJournal(date):
+            controller.openJournal(date: date)
+        case .allPages:
+            controller.showAllPages()
+        case .shortcuts:
+            controller.showShortcuts()
+        case .settings:
+            controller.showSettings()
+        case .tasksOpen:
+            controller.showTasks(.open)
+        case let .tasksTag(tagId):
+            controller.showTasks(.tag(tagId))
+        case let .file(path):
+            controller.openFile(path: path)
+        }
+    }
+
     private var visibleControllers: [OutlinerController] {
         Self.visiblePanes(in: layout).compactMap { controllers[$0] }
     }
@@ -347,6 +498,35 @@ final class Workspace: ObservableObject {
         controller.onChangesApplied = { [weak self, weak controller] fromRemote in
             self?.broadcastChanges(from: controller, fromRemote: fromRemote)
         }
+        controller.onFileOpened = { [weak self] path in
+            guard let self, !self.isRestoring else { return }
+            self.sidebarStore.recordOpenedFile(path)
+        }
+        if sessionStore != nil, treePath != nil {
+            controllerObservations[ObjectIdentifier(controller)] = Publishers.CombineLatest(
+                Publishers.CombineLatest4(
+                    controller.$listScreen,
+                    controller.$isJournalStream,
+                    controller.$selectedPageId,
+                    controller.$zoomedBlockId
+                ),
+                controller.$pendingPage
+            )
+            .map { group, pending in
+                SavedPaneTarget.from(
+                    listScreen: group.0,
+                    isJournalStream: group.1,
+                    selectedPageId: group.2,
+                    zoomedBlockId: group.3,
+                    pendingPage: pending
+                )
+            }
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in
+                self?.scheduleSaveSession()
+            }
+        }
     }
 
     private func broadcastChanges(from source: OutlinerController?, fromRemote: Bool) {
@@ -387,7 +567,7 @@ final class Workspace: ObservableObject {
         controllers[pane] = controller
         moveFocus(placingCaret: placingCaret) { refusal = $0.split(toward: direction, adding: pane, in: paneArea) }
         if refusal != nil {
-            controllers[pane] = nil
+            release([pane])
             show(Self.noRoomNotice)
         }
     }
@@ -420,6 +600,7 @@ final class Workspace: ObservableObject {
             defer { isRouting = false }
             switch request {
             case let .page(id): controller.selectPage(id)
+            case .journals: controller.openTodayJournal()
             case let .journal(date): controller.openJournal(date: date)
             case let .pageTitled(title): controller.openPageByTitle(title)
             case let .block(id): controller.openBlock(id: id)
@@ -431,6 +612,8 @@ final class Workspace: ObservableObject {
             case .screen(.settings): controller.showSettings()
             case let .screen(.tasks(scope)): controller.showTasks(scope)
             case .screen(.picker): controller.showPicker()
+            case let .screen(.file(path)): controller.openFile(path: path)
+            case let .file(path, anchor): controller.openFile(path: path, anchor: anchor)
             case .tab, nil:
                 break
             }
@@ -444,7 +627,9 @@ final class Workspace: ObservableObject {
 
     private func release(_ panes: [UUID]) {
         for pane in panes {
-            controllers[pane] = nil
+            if let controller = controllers.removeValue(forKey: pane) {
+                controllerObservations.removeValue(forKey: ObjectIdentifier(controller))
+            }
             gates[pane] = nil
         }
     }

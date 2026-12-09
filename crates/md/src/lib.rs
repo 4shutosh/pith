@@ -38,6 +38,9 @@ pub enum Error {
     #[error("refusing to export into Logseq graph directory: {}", .0.display())]
     RefusedLogseqGraphDir(PathBuf),
 
+    #[error("this file is larger than {} MB, the most Pith shows", .limit / (1024 * 1024))]
+    FileTooLarge { limit: u64 },
+
     #[error("operation cancelled")]
     Cancelled,
 }
@@ -54,6 +57,7 @@ impl Error {
             Self::UnsupportedSchemaVersion { .. } => "unsupported_schema_version",
             Self::InvalidLogseqDb(_) => "invalid_logseq_db",
             Self::RefusedLogseqGraphDir(_) => "refused_logseq_graph_dir",
+            Self::FileTooLarge { .. } => "file_too_large",
             Self::Cancelled => "cancelled",
         }
     }
@@ -65,5 +69,7 @@ pub use logseq::{
     import_logseq_db_with_progress,
 };
 pub use markdown::{
-    MarkdownImportOptions, MarkdownImportReport, import_markdown, import_markdown_with_progress,
+    MarkdownFile, MarkdownImportOptions, MarkdownImportReport, MarkdownSource, import_markdown,
+    import_markdown_with_progress, load_markdown_source, load_markdown_source_within,
+    prepare_markdown, read_markdown_file, view_markdown, view_markdown_source,
 };

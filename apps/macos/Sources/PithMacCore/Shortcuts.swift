@@ -231,6 +231,11 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
     case importLogseqGraph
     case importMarkdown
     case exportMarkdown
+    case openMarkdownFile
+    case revealFileInFinder
+    case copyFilePath
+    case toggleFileOutline
+    case makeDefaultMarkdownViewer
     case convertToDocument
     case convertToOutline
     case insertTable
@@ -327,6 +332,11 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .importLogseqGraph: return "Import Logseq Graph…"
         case .importMarkdown: return "Import Markdown…"
         case .exportMarkdown: return "Export as Markdown…"
+        case .openMarkdownFile: return "Open Markdown File…"
+        case .revealFileInFinder: return "Reveal File in Finder"
+        case .copyFilePath: return "Copy File Path"
+        case .toggleFileOutline: return "Toggle Table of Contents"
+        case .makeDefaultMarkdownViewer: return "Make Pith the Default Markdown Viewer"
         case .convertToDocument: return "Convert to Document"
         case .insertTable: return "Insert Table"
         case .convertToOutline: return "Convert to Outline"
@@ -397,6 +407,11 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .importLogseqGraph: return "import logseq db sqlite graph migrate"
         case .importMarkdown: return "import markdown md obsidian folder files document"
         case .exportMarkdown: return "export markdown archive mirror files"
+        case .openMarkdownFile: return "open view read markdown md file document preview"
+        case .revealFileInFinder: return "reveal show finder file folder location path"
+        case .copyFilePath: return "copy file path location clipboard markdown"
+        case .toggleFileOutline: return "table of contents toc headings index outline sections sidebar"
+        case .makeDefaultMarkdownViewer: return "default app viewer markdown md files open with finder association"
         case .convertToDocument: return "document mode prose writing markdown freeform switch convert"
         case .insertTable: return "table grid markdown columns rows insert"
         case .convertToOutline: return "outline mode bullets blocks switch convert"
@@ -440,7 +455,8 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .newPage, .focusEditor, .findInPage, .expandAll, .collapseAll, .zoomIn, .zoomOut, .toggleFavorite,
              .renamePage, .deletePage, .toggleLinkedReferences, .toggleUnlinkedReferences, .copyPageLink,
              .toggleTrackedTag, .setDefaultTag, .addTagToSidebar, .editTaskTags, .markTaskWaiting, .cancelTask,
-             .importLogseqGraph, .importMarkdown, .exportMarkdown, .convertToDocument, .convertToOutline, .insertTable:
+             .importLogseqGraph, .importMarkdown, .exportMarkdown, .convertToDocument, .convertToOutline, .insertTable,
+             .openMarkdownFile, .revealFileInFinder, .copyFilePath, .toggleFileOutline, .makeDefaultMarkdownViewer:
             return .page
         case .cycleTask, .bold, .italic, .strikethrough, .highlight,
              .moveBlockUp, .moveBlockDown, .toggleBlockCollapse, .copyBlockMarkdown:
@@ -498,6 +514,8 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .importLogseqGraph: return nil
         case .importMarkdown: return nil
         case .exportMarkdown: return nil
+        case .openMarkdownFile: return KeyCombo(.character("o"), [.command])
+        case .revealFileInFinder, .copyFilePath, .toggleFileOutline, .makeDefaultMarkdownViewer: return nil
         case .convertToDocument: return nil
         case .insertTable: return nil
         case .convertToOutline: return nil

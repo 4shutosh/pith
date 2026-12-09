@@ -1166,9 +1166,9 @@ fn return_starts_a_paragraph_continues_lists_and_stays_inside_fences() {
 }
 
 #[test]
-fn headings_up_to_four_and_quotes_are_styled_on_whichever_line_they_start() {
+fn headings_up_to_six_and_quotes_are_styled_on_whichever_line_they_start() {
     let store = Store::open_in_memory().expect("open");
-    let text = "Intro\n## Two **b**\n> quote\n#### Four\n##### five\n```\n# not\n```";
+    let text = "Intro\n## Two **b**\n> quote\n#### Four\n##### Five\n###### Six\n####### seven\n```\n# not\n```";
     let style = store.style_document_paragraph(text, 0).expect("style");
     assert_eq!(
         style.lines,
@@ -1188,6 +1188,16 @@ fn headings_up_to_four_and_quotes_are_styled_on_whichever_line_they_start() {
                 len: 9,
                 kind: LineKind::Heading { level: 4 }
             },
+            DocumentLine {
+                start: 37,
+                len: 10,
+                kind: LineKind::Heading { level: 5 }
+            },
+            DocumentLine {
+                start: 48,
+                len: 10,
+                kind: LineKind::Heading { level: 6 }
+            },
         ]
     );
     let hidden: Vec<(u32, u32)> = style
@@ -1198,14 +1208,24 @@ fn headings_up_to_four_and_quotes_are_styled_on_whichever_line_they_start() {
         .collect();
     assert_eq!(
         hidden,
-        vec![(6, 3), (13, 2), (16, 2), (19, 2), (27, 5), (48, 3), (58, 3)]
+        vec![
+            (6, 3),
+            (13, 2),
+            (16, 2),
+            (19, 2),
+            (27, 5),
+            (37, 6),
+            (48, 7),
+            (73, 3),
+            (83, 3)
+        ]
     );
     assert_eq!(
         store
-            .style_document_paragraph("#### Four", 0)
+            .style_document_paragraph("###### Six", 0)
             .expect("style")
             .kind,
-        BlockKind::Heading { level: 4 }
+        BlockKind::Heading { level: 6 }
     );
 }
 
@@ -1287,7 +1307,8 @@ fn every_markdown_rule_treats_fences_the_same_way() {
                 level: 0,
                 indent: 0,
                 marker: 2,
-                ordered: false
+                ordered: false,
+                checked: None,
             }
         )]
     );
@@ -1440,6 +1461,7 @@ fn list_lines_report_their_level_indent_and_kind_up_to_three_levels() {
         indent,
         marker,
         ordered,
+        checked: None,
     };
     assert_eq!(
         style
@@ -1501,7 +1523,8 @@ fn outline_children_in_a_document_are_list_items_at_their_depth() {
                 level: 2,
                 indent: 4,
                 marker: 2,
-                ordered: false
+                ordered: false,
+                checked: None,
             }
         )]
     );

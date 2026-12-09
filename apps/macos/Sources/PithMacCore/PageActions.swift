@@ -63,6 +63,50 @@ public enum PageActionMenuBuilder {
     public static func sections(
         controller: OutlinerController
     ) -> [PageActionMenuSection] {
+        if controller.listScreen?.filePath != nil {
+            return [
+                PageActionMenuSection(
+                    id: 0,
+                    items: [
+                        PageActionMenuItem(
+                            action: .findInPage,
+                            title: "Find in File",
+                            icon: .search,
+                            isEnabled: controller.isAvailable(.findInPage)
+                        ),
+                    ]
+                ),
+                PageActionMenuSection(
+                    id: 1,
+                    items: [
+                        PageActionMenuItem(
+                            action: .revealFileInFinder,
+                            title: "Reveal in Finder",
+                            icon: .document,
+                            isEnabled: controller.isAvailable(.revealFileInFinder)
+                        ),
+                        PageActionMenuItem(
+                            action: .copyFilePath,
+                            title: AppAction.copyFilePath.title,
+                            icon: .copyLink,
+                            isEnabled: controller.isAvailable(.copyFilePath)
+                        ),
+                    ]
+                ),
+                PageActionMenuSection(
+                    id: 2,
+                    items: [
+                        PageActionMenuItem(
+                            action: .openMarkdownFile,
+                            title: AppAction.openMarkdownFile.title,
+                            icon: .export,
+                            isEnabled: controller.isAvailable(.openMarkdownFile)
+                        ),
+                    ]
+                ),
+            ]
+        }
+
         let page = controller.currentPage
         let isFavorite = page?.favorite ?? false
         let isDocument = page?.documentMode ?? false

@@ -68,7 +68,17 @@ const TASK_STATES: &[&str] = &[
     "CANCELLED",
 ];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkScope {
+    Graph,
+    File,
+}
+
 pub fn tokenize(content: &str) -> Vec<Span<'_>> {
+    tokenize_in(content, LinkScope::Graph)
+}
+
+pub fn tokenize_in(content: &str, scope: LinkScope) -> Vec<Span<'_>> {
     let bytes = content.as_bytes();
     let len = bytes.len();
     let mut out = Vec::new();
@@ -144,7 +154,7 @@ pub fn tokenize(content: &str) -> Vec<Span<'_>> {
             continue;
         }
 
-        if bytes[i] == b'#' && is_tag_boundary(content, i) {
+        if bytes[i] == b'#' && is_tag_boundary(content, i, scope) {
             let start = i + 1;
             let end = content[start..]
                 .char_indices()
@@ -324,7 +334,7 @@ pub enum LineMarker {
 impl LineMarker {
     pub fn of(line: &str) -> Option<(LineMarker, usize)> {
         let hashes = line.chars().take_while(|&c| c == '#').count();
-        if (1..=4).contains(&hashes) && line[hashes..].starts_with(' ') {
+        if (1..=6).contains(&hashes) && line[hashes..].starts_with(' ') {
             return Some((
                 LineMarker::Heading {
                     level: hashes as u8,
@@ -374,6 +384,56 @@ pub struct DiagramBlock {
     pub len: usize,
     pub language: String,
     pub source: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageBlock {
+    pub start: usize,
+    pub len: usize,
+    pub alt: String,
+    pub src: String,
+}
+
+pub fn image_blocks(content: &str) -> Vec<ImageBlock> {
+    let lines: Vec<&str> = content.split('\n').collect();
+    let mut images = Vec::new();
+    let mut fence: Option<Fence> = None;
+    let mut offset = 0;
+    for line in lines {
+        let len = line.chars().count();
+        let was_fenced = fence.is_some();
+        Fence::track(&mut fence, line);
+        if !was_fenced
+            && fence.is_none()
+            && let Some((alt, src)) = parse_standalone_image(line)
+        {
+            images.push(ImageBlock {
+                start: offset,
+                len,
+                alt,
+                src,
+            });
+        }
+        offset += len + 1;
+    }
+    images
+}
+
+fn parse_standalone_image(line: &str) -> Option<(String, String)> {
+    let trimmed = line.trim();
+    let rest = trimmed.strip_prefix("![")?;
+    let close_bracket = rest.find("](")?;
+    let alt = &rest[..close_bracket];
+    let after = &rest[close_bracket + 2..];
+    let target = after.strip_suffix(')')?;
+    if target.is_empty() || target.contains(')') {
+        return None;
+    }
+    let src = target.split_whitespace().next()?;
+    if src.is_empty() {
+        return None;
+    }
+    Some((alt.to_string(), src.to_string()))
 }
 
 pub const DIAGRAM_LANGUAGES: [&str; 1] = ["mermaid"];
@@ -701,6 +761,10 @@ pub enum InlineToken<'a> {
 }
 
 pub fn tokenize_inline(text: &str) -> Vec<InlineToken<'_>> {
+    tokenize_inline_in(text, LinkScope::Graph)
+}
+
+pub fn tokenize_inline_in(text: &str, scope: LinkScope) -> Vec<InlineToken<'_>> {
     let bytes = text.as_bytes();
     let len = bytes.len();
     let mut out = Vec::new();
@@ -764,7 +828,7 @@ pub fn tokenize_inline(text: &str) -> Vec<InlineToken<'_>> {
             continue;
         }
         if bytes[i] == b'['
-            && let Some((label, url, end)) = scan_markdown_link(text, i)
+            && let Some((label, url, end)) = scan_markdown_link(text, i, scope)
         {
             push_inline_text(&mut out, &text[text_start..i]);
             out.push(InlineToken::ExternalLink {
@@ -842,7 +906,7 @@ fn scan_single_italic(text: &str, start: usize) -> Option<(&str, usize)> {
     None
 }
 
-fn scan_markdown_link(text: &str, start: usize) -> Option<(&str, &str, usize)> {
+fn scan_markdown_link(text: &str, start: usize, scope: LinkScope) -> Option<(&str, &str, usize)> {
     let rest = &text[start + 1..];
     let close_bracket = rest.find(']')?;
     let label = &rest[..close_bracket];
@@ -855,16 +919,27 @@ fn scan_markdown_link(text: &str, start: usize) -> Option<(&str, &str, usize)> {
     }
     let close_paren = after_bracket[1..].find(')')?;
     let url = &after_bracket[1..1 + close_paren];
-    if url.is_empty()
-        || url.contains(char::is_whitespace)
-        || !(url.starts_with("https://")
-            || url.starts_with("http://")
-            || url.starts_with("mailto:"))
-    {
+    if url.is_empty() || url.contains(char::is_whitespace) || !is_link_target(url, scope) {
         return None;
     }
     let end = start + 1 + close_bracket + 2 + close_paren + 1;
     Some((label, url, end))
+}
+
+fn is_link_target(url: &str, scope: LinkScope) -> bool {
+    if url.starts_with("https://") || url.starts_with("http://") || url.starts_with("mailto:") {
+        return true;
+    }
+    scope == LinkScope::File
+        && (url.starts_with("file://")
+            || (url.starts_with('#') && url.len() > 1)
+            || (url.contains(['/', '.']) && !has_scheme(url)))
+}
+
+fn has_scheme(url: &str) -> bool {
+    url.split(['/', '#', '?'])
+        .next()
+        .is_some_and(|head| head.contains(':'))
 }
 
 fn scan_autolink(text: &str, start: usize) -> Option<usize> {
@@ -1598,10 +1673,13 @@ const TAG_OPENERS: &[char] = &[
     '(', '[', '{', ',', ';', ':', '"', '\'', '“', '‘', '«', '「', '（',
 ];
 
-fn is_tag_boundary(content: &str, hash_idx: usize) -> bool {
+fn is_tag_boundary(content: &str, hash_idx: usize, scope: LinkScope) -> bool {
     match content[..hash_idx].chars().next_back() {
         None => true,
-        Some(prev) => prev.is_whitespace() || TAG_OPENERS.contains(&prev),
+        Some(prev) => {
+            (prev.is_whitespace() || TAG_OPENERS.contains(&prev))
+                && !(scope == LinkScope::File && content[..hash_idx].ends_with("]("))
+        }
     }
 }
 

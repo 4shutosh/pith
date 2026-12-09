@@ -24,6 +24,8 @@ final class DocumentTextView: EditorTextView {
     }
 
     var onCompletionKey: ((KeyStroke) -> Bool)?
+    var onOpenDiagram: ((Int) -> Void)?
+    var onHierarchyChanged: (() -> Void)?
     var onStyleActiveParagraph: (() -> Void)?
     var onReturnInsertion: (() -> String?)?
     var onEscape: (() -> Void)?
@@ -294,14 +296,36 @@ final class DocumentTextView: EditorTextView {
             switch decoration {
             case .code:
                 let left = max(indent - DocumentLayout.codeInset, 0)
+                let spacingBefore = (storage.attribute(.paragraphStyle, at: effective.location, effectiveRange: nil) as? NSParagraphStyle)?.paragraphSpacingBefore ?? 0
+                let top = bounds.minY + spacingBefore
+                let height = max(bounds.height - spacingBefore, 0)
                 let panel = NSRect(
                     x: origin.x + left,
-                    y: origin.y + bounds.minY - DocumentLayout.codePanelPadding,
+                    y: origin.y + top - DocumentLayout.codeBlockVerticalPadding,
                     width: width - left,
-                    height: bounds.height + DocumentLayout.codePanelPadding * 2
+                    height: height + DocumentLayout.codeBlockVerticalPadding * 2
                 )
+                let rounded = NSBezierPath(roundedRect: panel, xRadius: DocumentLayout.codePanelRadius, yRadius: DocumentLayout.codePanelRadius)
                 Theme.nsCodeBg.setFill()
-                NSBezierPath(roundedRect: panel, xRadius: DocumentLayout.codePanelRadius, yRadius: DocumentLayout.codePanelRadius).fill()
+                rounded.fill()
+                Theme.nsDivider.setStroke()
+                rounded.lineWidth = 1
+                rounded.stroke()
+                if let language = storage.attribute(.pithCodeLanguage, at: effective.location, effectiveRange: nil) as? String,
+                   !language.isEmpty {
+                    let attrs: [NSAttributedString.Key: Any] = [
+                        .font: Typography.nsSans(TypeScale.label),
+                        .foregroundColor: Theme.nsTextTertiary,
+                    ]
+                    let labelSize = (language as NSString).size(withAttributes: attrs)
+                    let labelOrigin = NSPoint(
+                        x: panel.maxX - labelSize.width - DocumentLayout.codeInset,
+                        y: panel.minY + 6
+                    )
+                    if labelOrigin.x > panel.minX + DocumentLayout.codeInset {
+                        (language as NSString).draw(at: labelOrigin, withAttributes: attrs)
+                    }
+                }
             case .quote:
                 let bar = NSRect(
                     x: origin.x + max(indent - DocumentLayout.quoteInset, 0),
@@ -311,6 +335,14 @@ final class DocumentTextView: EditorTextView {
                 )
                 Theme.nsBullet.setFill()
                 NSBezierPath(roundedRect: bar, xRadius: DocumentLayout.quoteBarWidth / 2, yRadius: DocumentLayout.quoteBarWidth / 2).fill()
+            case .divider:
+                let y = origin.y + bounds.midY
+                Theme.nsDivider.setStroke()
+                let rule = NSBezierPath()
+                rule.lineWidth = 1
+                rule.move(to: NSPoint(x: origin.x + indent, y: y))
+                rule.line(to: NSPoint(x: origin.x + width, y: y))
+                rule.stroke()
             }
         }
         var drawn = Set<ObjectIdentifier>()
@@ -324,8 +356,8 @@ final class DocumentTextView: EditorTextView {
             line.size.width = width
             guard line.intersects(rect) else { return }
             switch replacement.content {
-            case let .table(table, naturalWidths):
-                TableLayout.draw(table, naturalWidths: naturalWidths, in: line)
+            case let .table(table, naturalWidths, rowHeights):
+                TableLayout.draw(table, naturalWidths: naturalWidths, rowHeights: rowHeights, in: line)
             case let .diagram(image):
                 let scale = min(1, width / max(image.size.width, 1))
                 let size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
@@ -347,6 +379,43 @@ final class DocumentTextView: EditorTextView {
                     options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
                     attributes: attributes
                 )
+            case let .image(image):
+                let scale = min(1, width / max(image.size.width, 1))
+                let size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
+                let frame = NSRect(x: line.minX, y: line.minY + DocumentLayout.codePanelPadding, width: size.width, height: size.height)
+                NSGraphicsContext.saveGraphicsState()
+                NSBezierPath(roundedRect: frame, xRadius: DocumentLayout.codePanelRadius, yRadius: DocumentLayout.codePanelRadius).addClip()
+                image.draw(
+                    in: frame,
+                    from: .zero,
+                    operation: .sourceOver,
+                    fraction: 1,
+                    respectFlipped: true,
+                    hints: nil
+                )
+                NSGraphicsContext.restoreGraphicsState()
+            case let .imageAlt(alt):
+                let card = NSRect(
+                    x: line.minX,
+                    y: line.minY + DocumentLayout.codePanelPadding,
+                    width: width,
+                    height: line.height - DocumentLayout.codePanelPadding * 2
+                )
+                Theme.nsCodeBg.setFill()
+                let path = NSBezierPath(roundedRect: card, xRadius: DocumentLayout.codePanelRadius, yRadius: DocumentLayout.codePanelRadius)
+                path.fill()
+                Theme.nsDivider.setStroke()
+                path.lineWidth = 1
+                path.stroke()
+                let attributes: [NSAttributedString.Key: Any] = [
+                    .font: Typography.nsSans(TypeScale.meta),
+                    .foregroundColor: Theme.nsTextTertiary,
+                ]
+                (alt as NSString).draw(
+                    with: card.insetBy(dx: DocumentLayout.codeInset, dy: 8),
+                    options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                    attributes: attributes
+                )
             }
         }
         storage.enumerateAttribute(.pithBullet, in: visibleChars) { value, range, _ in
@@ -364,6 +433,49 @@ final class DocumentTextView: EditorTextView {
                 context.fillPath()
             }
         }
+        storage.enumerateAttribute(.pithCheckbox, in: visibleChars) { value, range, _ in
+            guard let checked = value as? Bool, let context = NSGraphicsContext.current?.cgContext else { return }
+            let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            let glyphRect = layout.boundingRect(forGlyphRange: glyphs, in: container)
+            let boxSize: CGFloat = 13
+            let box = CGRect(
+                x: origin.x + glyphRect.midX - boxSize / 2,
+                y: origin.y + glyphRect.midY - boxSize / 2,
+                width: boxSize,
+                height: boxSize
+            )
+            let rounded = CGPath(roundedRect: box, cornerWidth: 3.5, cornerHeight: 3.5, transform: nil)
+            if checked {
+                context.addPath(rounded)
+                context.setFillColor(Theme.nsDone.cgColor)
+                context.fillPath()
+                let check = CGMutablePath()
+                check.move(to: CGPoint(x: box.minX + 3.2, y: box.midY + 0.3))
+                check.addLine(to: CGPoint(x: box.minX + 5.6, y: box.minY + 9.2))
+                check.addLine(to: CGPoint(x: box.maxX - 3.0, y: box.minY + 3.8))
+                context.addPath(check)
+                context.setStrokeColor(Theme.nsCanvas.cgColor)
+                context.setLineWidth(1.5)
+                context.setLineCap(.round)
+                context.setLineJoin(.round)
+                context.strokePath()
+            } else {
+                context.addPath(rounded)
+                context.setStrokeColor(Theme.nsBullet.cgColor)
+                context.setLineWidth(1.25)
+                context.strokePath()
+            }
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        onHierarchyChanged?()
+    }
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        onHierarchyChanged?()
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -372,7 +484,30 @@ final class DocumentTextView: EditorTextView {
         if event.modifierFlags.contains(.command) || linksActive(at: point), openLink(at: point) {
             return
         }
+        if let onOpenDiagram, let location = diagramLocation(at: point) {
+            onOpenDiagram(location)
+            return
+        }
         super.mouseDown(with: event)
+    }
+
+    override func opensOnClick(at point: NSPoint) -> Bool {
+        onOpenDiagram != nil && diagramLocation(at: point) != nil
+    }
+
+    func diagramLocation(at point: NSPoint) -> Int? {
+        guard let layout = layoutManager, let container = textContainer, let storage = textStorage,
+              storage.length > 0 else { return nil }
+        let containerPoint = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
+        let index = layout.characterIndexForGlyph(at: layout.glyphIndex(for: containerPoint, in: container))
+        var full = NSRange(location: 0, length: 0)
+        guard index < storage.length,
+              let replacement = storage.attribute(
+                  .pithReplacement, at: index, longestEffectiveRange: &full, in: NSRange(location: 0, length: storage.length)
+              ) as? BlockReplacement,
+              case .diagram = replacement.content else { return nil }
+        let line = lineFragment(ofLineAt: full.location)
+        return containerPoint.y >= line.minY && containerPoint.y <= line.maxY ? full.location : nil
     }
 
     override func linksActive(at point: NSPoint) -> Bool {

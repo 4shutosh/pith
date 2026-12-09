@@ -1,11 +1,12 @@
 use std::collections::HashSet;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use pith_core::document::{normalize_line_endings, split_markdown_blocks};
+use pith_core::document::{MarkdownView, normalize_line_endings, split_markdown_blocks};
 use pith_core::order;
 use pith_core::parser::{self, RefTarget, Span};
-use pith_core::{Id, Op, Origin, Store, TxMeta};
+use pith_core::{BlockProp, Id, Op, Origin, Store, TxMeta};
 use serde::Serialize;
 
 use crate::{Error, Result};
@@ -199,6 +200,60 @@ where
 
     let _ = on_progress(total, total);
     Ok(report)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarkdownFile {
+    pub properties: Vec<BlockProp>,
+    pub view: MarkdownView,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarkdownSource {
+    pub property_lines: String,
+    pub body: String,
+}
+
+pub const MARKDOWN_VIEW_LIMIT_BYTES: u64 = 20 * 1024 * 1024;
+
+pub fn load_markdown_source(path: &Path) -> Result<MarkdownSource> {
+    load_markdown_source_within(path, MARKDOWN_VIEW_LIMIT_BYTES)
+}
+
+pub fn load_markdown_source_within(path: &Path, limit: u64) -> Result<MarkdownSource> {
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(Error::FileTooLarge { limit });
+    }
+    Ok(prepare_markdown(&String::from_utf8_lossy(&bytes)))
+}
+
+pub fn prepare_markdown(raw: &str) -> MarkdownSource {
+    let stripped = raw.strip_prefix('\u{feff}').unwrap_or(raw);
+    let normalized = normalize_line_endings(stripped);
+    let (property_lines, body, _) = split_yaml_frontmatter(&normalized);
+    let (body, _) = normalize_wikilinks(body);
+    MarkdownSource {
+        property_lines: property_lines.join("\n"),
+        body,
+    }
+}
+
+pub fn view_markdown_source(store: &Store, source: &MarkdownSource) -> Result<MarkdownFile> {
+    let properties = store.render_markdown_properties(&source.property_lines)?;
+    let view = store.render_markdown(&source.body)?;
+    Ok(MarkdownFile { properties, view })
+}
+
+pub fn read_markdown_file(store: &Store, path: &Path) -> Result<MarkdownFile> {
+    view_markdown_source(store, &load_markdown_source(path)?)
+}
+
+pub fn view_markdown(store: &Store, raw: &str) -> Result<MarkdownFile> {
+    view_markdown_source(store, &prepare_markdown(raw))
 }
 
 fn source_key_for(file_path: &Path, root: &Path) -> String {

@@ -25,9 +25,20 @@ final class OpenElsewhereTests: XCTestCase {
         controller.selectPage(pageId)
         controller.openBlock(id: blockId)
         controller.zoomFromBullet(blockId)
+        controller.openTodayJournal()
         controller.openJournal(date: "2026-01-02")
+        controller.showAllPages()
+        controller.showTasks(.open)
+        controller.showShortcuts()
+        controller.showSettings()
 
-        XCTAssertEqual(seen, [.page(pageId), .block(blockId), .zoom(blockId), .journal("2026-01-02")])
+        XCTAssertEqual(
+            seen,
+            [
+                .page(pageId), .block(blockId), .zoom(blockId), .journals, .journal("2026-01-02"),
+                .screen(.allPages), .screen(.tasks(.open)), .screen(.shortcuts), .screen(.settings),
+            ]
+        )
         XCTAssertEqual(controller.listScreen, .allPages)
         XCTAssertNil(controller.zoomedBlockId)
         XCTAssertNil(controller.focusedBlockId)

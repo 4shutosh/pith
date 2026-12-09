@@ -7,7 +7,7 @@ use crate::error::{Error, Result};
 use crate::id::Id;
 use crate::ops::Op;
 use crate::order;
-use crate::parser::{self, ColumnAlign, Fence, LineMarker};
+use crate::parser::{self, ColumnAlign, Fence, LineMarker, LinkScope};
 use crate::store::Store;
 use crate::types::{
     ApplyResult, Block, BlockKind, BlockProp, Page, PageMatch, RenderedSpan, TxMeta,
@@ -43,6 +43,7 @@ pub enum LineKind {
         indent: u32,
         marker: u32,
         ordered: bool,
+        checked: Option<bool>,
     },
 }
 
@@ -77,6 +78,14 @@ pub struct DocumentDiagram {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentImage {
+    pub start: u32,
+    pub len: u32,
+    pub alt: String,
+    pub src: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParagraphLayout {
     pub runs: Vec<DocumentRun>,
     pub lines: Vec<DocumentLine>,
@@ -97,6 +106,7 @@ pub struct DocumentParagraph {
     pub lines: Vec<DocumentLine>,
     pub tables: Vec<DocumentTable>,
     pub diagrams: Vec<DocumentDiagram>,
+    pub images: Vec<DocumentImage>,
 }
 
 impl DocumentParagraph {
@@ -298,6 +308,7 @@ pub struct DocumentParagraphStyle {
     pub lines: Vec<DocumentLine>,
     pub tables: Vec<DocumentTable>,
     pub diagrams: Vec<DocumentDiagram>,
+    pub images: Vec<DocumentImage>,
 }
 
 pub fn format_block_segment(rendered: &str, depth: u32) -> (String, u32) {
@@ -701,7 +712,7 @@ fn layout_paragraph(
                 start: 0,
                 len: total_len,
                 style: RunStyle::Marker,
-                hidden_when_inactive: false,
+                hidden_when_inactive: true,
             }],
             lines: Vec::new(),
         };
@@ -745,6 +756,7 @@ fn layout_paragraph(
                 indent,
                 marker: 2,
                 ordered: false,
+                checked: None,
             },
         });
     }
@@ -760,9 +772,11 @@ fn layout_paragraph(
         .iter()
         .filter_map(|mark| match mark.kind {
             LineMarkKind::Line(_) => Some((mark.start, mark.marker_len, RunStyle::Marker, true)),
-            LineMarkKind::List { ordered: false, .. } => {
-                Some((mark.start + mark.marker_len - 2, 1, RunStyle::Bullet, false))
-            }
+            LineMarkKind::List {
+                ordered: false,
+                indent,
+                ..
+            } => Some((mark.start + indent, 1, RunStyle::Bullet, false)),
             LineMarkKind::List { ordered: true, .. } => None,
         })
         .collect();
@@ -806,11 +820,16 @@ fn layout_paragraph(
             let start = to_seg(mark.start);
             let kind = match mark.kind {
                 LineMarkKind::Line(kind) => kind,
-                LineMarkKind::List { indent, ordered } => LineKind::ListItem {
+                LineMarkKind::List {
+                    indent,
+                    ordered,
+                    checked,
+                } => LineKind::ListItem {
                     level: list_level(indent),
                     indent,
                     marker: mark.marker_len - indent,
                     ordered,
+                    checked,
                 },
             };
             DocumentLine {
@@ -832,7 +851,21 @@ struct LineMark {
 
 enum LineMarkKind {
     Line(LineKind),
-    List { indent: u32, ordered: bool },
+    List {
+        indent: u32,
+        ordered: bool,
+        checked: Option<bool>,
+    },
+}
+
+fn checkbox_state(after_bullet: &str) -> Option<bool> {
+    if after_bullet.starts_with("[ ] ") {
+        Some(false)
+    } else if after_bullet.starts_with("[x] ") || after_bullet.starts_with("[X] ") {
+        Some(true)
+    } else {
+        None
+    }
 }
 
 fn line_marks(content: &str) -> Vec<LineMark> {
@@ -848,26 +881,40 @@ fn line_marks(content: &str) -> Vec<LineMark> {
         } else {
             LineMarker::of(line)
         };
-        let kind = match marker {
-            Some((LineMarker::Heading { level }, _)) => {
-                Some(LineMarkKind::Line(LineKind::Heading { level }))
+        let (kind, extra_marker) = match marker {
+            Some((LineMarker::Heading { level }, _)) => (
+                Some(LineMarkKind::Line(LineKind::Heading { level })),
+                0usize,
+            ),
+            Some((LineMarker::Quote, _)) => (Some(LineMarkKind::Line(LineKind::Quote)), 0usize),
+            Some((LineMarker::Bullet, marker_len)) => {
+                let indent = line.len() as u32 - line.trim_start_matches(' ').len() as u32;
+                let checked = checkbox_state(&line[marker_len..]);
+                let extra = if checked.is_some() { 4 } else { 0 };
+                (
+                    Some(LineMarkKind::List {
+                        indent,
+                        ordered: false,
+                        checked,
+                    }),
+                    extra,
+                )
             }
-            Some((LineMarker::Quote, _)) => Some(LineMarkKind::Line(LineKind::Quote)),
-            Some((LineMarker::Bullet, _)) => Some(LineMarkKind::List {
-                indent: line.len() as u32 - line.trim_start_matches(' ').len() as u32,
-                ordered: false,
-            }),
-            Some((LineMarker::Numbered { .. }, _)) => Some(LineMarkKind::List {
-                indent: line.len() as u32 - line.trim_start_matches(' ').len() as u32,
-                ordered: true,
-            }),
-            None => None,
+            Some((LineMarker::Numbered { .. }, _)) => (
+                Some(LineMarkKind::List {
+                    indent: line.len() as u32 - line.trim_start_matches(' ').len() as u32,
+                    ordered: true,
+                    checked: None,
+                }),
+                0usize,
+            ),
+            None => (None, 0usize),
         };
         if let (Some(kind), Some((_, marker_len))) = (kind, marker) {
             marks.push(LineMark {
                 start: line_start,
                 len,
-                marker_len: marker_len as u32,
+                marker_len: (marker_len + extra_marker) as u32,
                 kind,
             });
         }
@@ -925,7 +972,7 @@ fn build_code_block_runs(segment: &str, prefix_len: u32) -> Vec<DocumentRun> {
                 } else {
                     RunStyle::Code
                 },
-                hidden_when_inactive: false,
+                hidden_when_inactive: is_fence_line,
             });
         }
         pos += len;
@@ -1302,6 +1349,95 @@ struct ProjectedBlock {
     end: u32,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarkdownParagraph {
+    pub start: u32,
+    pub end: u32,
+    pub style: DocumentParagraphStyle,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarkdownHeading {
+    pub level: u8,
+    pub title: String,
+    pub slug: String,
+    pub offset: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarkdownView {
+    pub text: String,
+    pub paragraphs: Vec<MarkdownParagraph>,
+    pub headings: Vec<MarkdownHeading>,
+}
+
+pub fn markdown_paragraphs(markdown: &str) -> Vec<String> {
+    split_markdown_blocks(markdown)
+        .into_iter()
+        .map(|block| block.trim_matches('\n').to_string())
+        .filter(|block| !block.trim().is_empty())
+        .collect()
+}
+
+struct ParagraphLookups {
+    scope: LinkScope,
+    titles: HashMap<Id, Option<derive::PageLookup>>,
+    pages: HashMap<String, Option<Id>>,
+}
+
+impl ParagraphLookups {
+    fn new(scope: LinkScope) -> Self {
+        Self {
+            scope,
+            titles: HashMap::new(),
+            pages: HashMap::new(),
+        }
+    }
+}
+
+#[derive(Default)]
+struct HeadingSlugs {
+    taken: HashSet<String>,
+    repeats: HashMap<String, u32>,
+}
+
+impl HeadingSlugs {
+    fn claim(&mut self, base: String) -> String {
+        let mut slug = base.clone();
+        while self.taken.contains(&slug) {
+            let repeat = self.repeats.entry(base.clone()).or_insert(0);
+            *repeat += 1;
+            slug = format!("{base}-{repeat}");
+        }
+        self.taken.insert(slug.clone());
+        slug
+    }
+}
+
+pub fn heading_slug(title: &str) -> String {
+    title
+        .trim()
+        .chars()
+        .filter_map(|ch| {
+            if ch.is_alphanumeric() || ch == '-' || ch == '_' {
+                Some(ch.to_lowercase().collect::<String>())
+            } else if ch == ' ' {
+                Some("-".to_string())
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+pub fn find_in_markdown(text: &str, query: &str) -> Vec<(u32, u32)> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    parser::find_case_insensitive_matches(text, trimmed)
+}
+
 impl Store {
     pub fn document_mode_ops(&self, page_id: Id, document_mode: bool) -> Result<Vec<Op>> {
         let page = self
@@ -1405,7 +1541,8 @@ impl Store {
                 item.rendered_content.clone(),
             );
             let layout = layout_paragraph(&source, &item.spans, &kind);
-            let (tables, diagrams) = self.rich_blocks(&source, &mut title_cache)?;
+            let (tables, diagrams, images) =
+                self.rich_blocks(&source, &mut title_cache, LinkScope::Graph)?;
             paragraphs.push(DocumentParagraph {
                 block_id: item.block.id,
                 depth: item.depth,
@@ -1420,6 +1557,7 @@ impl Store {
                 lines: layout.lines,
                 tables,
                 diagrams,
+                images,
             });
         }
         Ok(DocumentView {
@@ -1435,6 +1573,15 @@ impl Store {
         segment: &str,
         depth: u32,
     ) -> Result<DocumentParagraphStyle> {
+        self.style_paragraph(segment, depth, &mut ParagraphLookups::new(LinkScope::Graph))
+    }
+
+    fn style_paragraph(
+        &self,
+        segment: &str,
+        depth: u32,
+        lookups: &mut ParagraphLookups,
+    ) -> Result<DocumentParagraphStyle> {
         let prefix = if depth > 0 {
             format!("{}- ", "  ".repeat(depth as usize))
         } else {
@@ -1446,16 +1593,24 @@ impl Store {
             0
         };
         let content = unformat_block_segment(segment, depth);
-        let mut title_cache = HashMap::new();
-        let mut spans = derive::render_spans(self.conn(), &mut title_cache, &content)?;
+        let mut spans =
+            derive::render_spans_in(self.conn(), &mut lookups.titles, &content, lookups.scope)?;
         for span in &mut spans {
             match span {
                 RenderedSpan::PageLink { page_id, title, .. }
                 | RenderedSpan::Tag { page_id, title, .. }
                     if page_id.is_none() =>
                 {
-                    if let Some(page) = self.get_page_by_title(title)? {
-                        *page_id = Some(page.id);
+                    let known = match lookups.pages.get(title.as_str()) {
+                        Some(known) => *known,
+                        None => {
+                            let found = self.get_page_by_title(title)?.map(|page| page.id);
+                            lookups.pages.insert(title.clone(), found);
+                            found
+                        }
+                    };
+                    if known.is_some() {
+                        *page_id = known;
                     }
                 }
                 _ => {}
@@ -1465,7 +1620,8 @@ impl Store {
         let task_state = parser::parse_task_state(&content);
         let source = ParagraphSource::new(segment, depth, prefix_len, content);
         let layout = layout_paragraph(&source, &spans, &kind);
-        let (tables, diagrams) = self.rich_blocks(&source, &mut title_cache)?;
+        let (tables, diagrams, images) =
+            self.rich_blocks(&source, &mut lookups.titles, lookups.scope)?;
         Ok(DocumentParagraphStyle {
             kind,
             task_state,
@@ -1475,6 +1631,68 @@ impl Store {
             lines: layout.lines,
             tables,
             diagrams,
+            images,
+        })
+    }
+
+    pub fn render_markdown_properties(&self, property_lines: &str) -> Result<Vec<BlockProp>> {
+        let mut title_cache = HashMap::new();
+        Ok(derive::render_block_props_and_body(self.conn(), &mut title_cache, property_lines)?.0)
+    }
+
+    pub fn render_markdown(&self, markdown: &str) -> Result<MarkdownView> {
+        let mut text = String::with_capacity(markdown.len());
+        let mut paragraphs = Vec::new();
+        let mut headings = Vec::new();
+        let mut slugs = HeadingSlugs::default();
+        let mut lookups = ParagraphLookups::new(LinkScope::File);
+        let mut offset: u32 = 0;
+        for segment in markdown_paragraphs(markdown) {
+            if !paragraphs.is_empty() {
+                text.push_str("\n\n");
+                offset += 2;
+            }
+            let style = self.style_paragraph(&segment, 0, &mut lookups)?;
+            for line in &style.lines {
+                let LineKind::Heading { level } = line.kind else {
+                    continue;
+                };
+                let source: String = segment
+                    .chars()
+                    .skip((line.start + u32::from(level) + 1) as usize)
+                    .take((line.len as usize).saturating_sub(usize::from(level) + 1))
+                    .collect();
+                let spans = derive::render_spans_in(
+                    self.conn(),
+                    &mut lookups.titles,
+                    &source,
+                    lookups.scope,
+                )?;
+                let title = display::block_display(&spans, &BlockKind::Paragraph)
+                    .text()
+                    .trim()
+                    .to_string();
+                let slug = slugs.claim(heading_slug(&title));
+                headings.push(MarkdownHeading {
+                    level,
+                    title,
+                    slug,
+                    offset: offset + line.start,
+                });
+            }
+            let len = segment.chars().count() as u32;
+            paragraphs.push(MarkdownParagraph {
+                start: offset,
+                end: offset + len,
+                style,
+            });
+            text.push_str(&segment);
+            offset += len;
+        }
+        Ok(MarkdownView {
+            text,
+            paragraphs,
+            headings,
         })
     }
 
@@ -1758,10 +1976,12 @@ impl Store {
         &self,
         source: &ParagraphSource<'_>,
         title_cache: &mut HashMap<Id, Option<derive::PageLookup>>,
-    ) -> Result<(Vec<DocumentTable>, Vec<DocumentDiagram>)> {
+        scope: LinkScope,
+    ) -> Result<(Vec<DocumentTable>, Vec<DocumentDiagram>, Vec<DocumentImage>)> {
         let (tables, diagrams) = parser::rich_blocks(&source.content);
-        if tables.is_empty() && diagrams.is_empty() {
-            return Ok((Vec::new(), Vec::new()));
+        let images = parser::image_blocks(&source.content);
+        if tables.is_empty() && diagrams.is_empty() && images.is_empty() {
+            return Ok((Vec::new(), Vec::new(), Vec::new()));
         }
         let to_seg = |raw: usize| source.to_seg(raw as u32);
         let mut document_tables = Vec::with_capacity(tables.len());
@@ -1770,7 +1990,7 @@ impl Store {
             for row in &table.rows {
                 let mut cells = Vec::with_capacity(row.len());
                 for cell in row {
-                    let spans = derive::render_spans(self.conn(), title_cache, cell)?;
+                    let spans = derive::render_spans_in(self.conn(), title_cache, cell, scope)?;
                     cells.push(display::block_display(&spans, &BlockKind::Paragraph).text());
                 }
                 rows.push(cells);
@@ -1795,7 +2015,19 @@ impl Store {
                 }
             })
             .collect();
-        Ok((document_tables, document_diagrams))
+        let document_images = images
+            .into_iter()
+            .map(|image| {
+                let start = to_seg(image.start);
+                DocumentImage {
+                    start,
+                    len: to_seg(image.start + image.len) - start,
+                    alt: image.alt,
+                    src: image.src,
+                }
+            })
+            .collect();
+        Ok((document_tables, document_diagrams, document_images))
     }
 
     fn insert_paragraphs_before(

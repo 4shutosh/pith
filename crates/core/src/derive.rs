@@ -88,9 +88,18 @@ pub fn render_spans(
     cache: &mut HashMap<Id, Option<PageLookup>>,
     content: &str,
 ) -> Result<Vec<RenderedSpan>> {
+    render_spans_in(conn, cache, content, parser::LinkScope::Graph)
+}
+
+pub fn render_spans_in(
+    conn: &Connection,
+    cache: &mut HashMap<Id, Option<PageLookup>>,
+    content: &str,
+    scope: parser::LinkScope,
+) -> Result<Vec<RenderedSpan>> {
     let mut pending_task = parser::parse_task_state(content);
     let mut out = Vec::new();
-    for span in parser::tokenize(content) {
+    for span in parser::tokenize_in(content, scope) {
         let task = pending_task.take();
         match span {
             Span::Text(text) => {
@@ -107,7 +116,7 @@ pub fn render_spans(
                     None => text,
                 };
                 if !remainder.is_empty() {
-                    for inline in parser::tokenize_inline(remainder) {
+                    for inline in parser::tokenize_inline_in(remainder, scope) {
                         out.push(match inline {
                             parser::InlineToken::Text(t) => RenderedSpan::Text(t.to_string()),
                             parser::InlineToken::Bold { inner, raw } => RenderedSpan::Bold {
