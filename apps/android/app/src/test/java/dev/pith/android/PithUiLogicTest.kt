@@ -93,8 +93,13 @@ class PithUiLogicTest {
     @Test
     fun pithThemeTokensMatchWarmAndPurePalettes() {
         val warmDark = pithColorsFor(dark = true, surfaceStyle = SurfaceStyle.WARM, accent = AccentPalette.AMBER)
-        assertEquals(0xFF181715.toInt(), warmDark.surface.value.shr(32).toInt())
-        assertEquals(0xFFE0A463.toInt(), warmDark.accent.value.shr(32).toInt())
+        assertEquals(0xFF171614.toInt(), warmDark.surface.value.shr(32).toInt())
+        assertEquals(0xFF262420.toInt(), warmDark.dockBackground.value.shr(32).toInt())
+        assertEquals(0xFFE4A762.toInt(), warmDark.accent.value.shr(32).toInt())
+
+        val warmLight = pithColorsFor(dark = false, surfaceStyle = SurfaceStyle.WARM, accent = AccentPalette.AMBER)
+        assertEquals(0xFFFCFBF8.toInt(), warmLight.surface.value.shr(32).toInt())
+        assertEquals(0xFFFFFFFF.toInt(), warmLight.dockBackground.value.shr(32).toInt())
 
         val pureLight = pithColorsFor(dark = false, surfaceStyle = SurfaceStyle.PURE, accent = AccentPalette.SAGE)
         assertEquals(0xFFFFFFFF.toInt(), pureLight.surface.value.shr(32).toInt())

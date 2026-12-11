@@ -45,15 +45,15 @@ enum class AccentPalette(
 ) {
     AMBER(
         label = "Amber",
-        darkAccent = Color(0xFFE0A463),
-        darkContainer = Color(0xFF3D2C1B),
-        darkOnContainer = Color(0xFFF5D5B0),
-        lightAccent = Color(0xFF955312),
-        lightLink = Color(0xFF8E4E0F),
-        lightContainer = Color(0xFFF3E2CE),
-        lightOnContainer = Color(0xFF4A2706),
-        darkTag = Color(0xFF84B59F),
-        lightTag = Color(0xFF3C7A5E)
+        darkAccent = Color(0xFFE4A762),
+        darkContainer = Color(0xFF3B2B1A),
+        darkOnContainer = Color(0xFFF7D9B4),
+        lightAccent = Color(0xFFA6520F),
+        lightLink = Color(0xFF9C4B0C),
+        lightContainer = Color(0xFFF6E5D3),
+        lightOnContainer = Color(0xFF4E2504),
+        darkTag = Color(0xFF7FB89C),
+        lightTag = Color(0xFF2E7254)
     ),
     TERRACOTTA(
         label = "Vermilion",
@@ -164,51 +164,51 @@ fun pithColorsFor(
 
     when {
         dark && surfaceStyle == SurfaceStyle.WARM -> {
-            surface = Color(0xFF181715)
-            containerLow = Color(0xFF131210)
-            container = Color(0xFF201E1B)
-            containerHigh = Color(0xFF292622)
-            containerHighest = Color(0xFF33302B)
-            outlineVariant = Color(0xFF2B2824)
-            guide = Color(0xFF292723)
-            codeBg = Color(0xFF23211D)
-            dockBg = Color(0xEB1F1D1A)
+            surface = Color(0xFF171614)
+            containerLow = Color(0xFF100F0D)
+            container = Color(0xFF1F1D1A)
+            containerHigh = Color(0xFF262420)
+            containerHighest = Color(0xFF312E29)
+            outlineVariant = Color(0xFF292622)
+            guide = Color(0xFF282521)
+            codeBg = Color(0xFF22201C)
+            dockBg = Color(0xFF262420)
             dockBorder = Color(0x14FFF5E6)
         }
         dark -> {
-            surface = Color(0xFF0A0A0A)
+            surface = Color(0xFF0C0C0C)
             containerLow = Color(0xFF000000)
             container = Color(0xFF141414)
-            containerHigh = Color(0xFF1E1E1E)
-            containerHighest = Color(0xFF282828)
-            outlineVariant = Color(0xFF222222)
-            guide = Color(0xFF222222)
-            codeBg = Color(0xFF111111)
-            dockBg = Color(0xEB161616)
+            containerHigh = Color(0xFF1B1B1B)
+            containerHighest = Color(0xFF262626)
+            outlineVariant = Color(0xFF1F1F1F)
+            guide = Color(0xFF1E1E1E)
+            codeBg = Color(0xFF161616)
+            dockBg = Color(0xFF1B1B1B)
             dockBorder = Color(0x16FFFFFF)
         }
         surfaceStyle == SurfaceStyle.WARM -> {
-            surface = Color(0xFFFBFAF7)
-            containerLow = Color(0xFFF3F1EC)
-            container = Color(0xFFEFECE6)
-            containerHigh = Color(0xFFE8E4DC)
-            containerHighest = Color(0xFFDFDAD0)
-            outlineVariant = Color(0xFFE7E3DB)
-            guide = Color(0xFFE6E2DA)
-            codeBg = Color(0xFFF1EEE8)
-            dockBg = Color(0xEBF6F4EF)
-            dockBorder = Color(0x141B1916)
+            surface = Color(0xFFFCFBF8)
+            containerLow = Color(0xFFEFECE5)
+            container = Color(0xFFF4F1EA)
+            containerHigh = Color(0xFFEAE5DC)
+            containerHighest = Color(0xFFE1DBD0)
+            outlineVariant = Color(0xFFE4DFD6)
+            guide = Color(0xFFE6E1D8)
+            codeBg = Color(0xFFF2EFE8)
+            dockBg = Color(0xFFFFFFFF)
+            dockBorder = Color(0x14171512)
         }
         else -> {
             surface = Color(0xFFFFFFFF)
-            containerLow = Color(0xFFF5F5F5)
-            container = Color(0xFFF1F1F1)
-            containerHigh = Color(0xFFE8E8E8)
+            containerLow = Color(0xFFF2F2F2)
+            container = Color(0xFFF5F5F5)
+            containerHigh = Color(0xFFEAEAEA)
             containerHighest = Color(0xFFDFDFDF)
             outlineVariant = Color(0xFFE5E5E5)
-            guide = Color(0xFFE5E5E5)
-            codeBg = Color(0xFFF4F4F4)
-            dockBg = Color(0xEBF8F8F8)
+            guide = Color(0xFFE7E7E7)
+            codeBg = Color(0xFFF3F3F3)
+            dockBg = Color(0xFFFFFFFF)
             dockBorder = Color(0x14000000)
         }
     }
@@ -224,19 +224,19 @@ fun pithColorsFor(
         guide = guide,
         dockBackground = dockBg,
         dockBorder = dockBorder,
-        textStrong = if (dark) Color(0xFFF2EFE9) else Color(0xFF1B1916),
-        textPrimary = if (dark) Color(0xFFDDD9D0) else Color(0xFF2A2723),
-        textBody = if (dark) Color(0xFFC7C2B8) else Color(0xFF3B3731),
-        textSecondary = if (dark) Color(0xFFA6A096) else Color(0xFF57524A),
-        textTertiary = if (dark) Color(0xFF878177) else Color(0xFF706A61),
-        bullet = if (dark) Color(0xFF6B665D) else Color(0xFF8F897F),
+        textStrong = if (dark) Color(0xFFF4F0E8) else Color(0xFF171512),
+        textPrimary = if (dark) Color(0xFFE2DDD4) else Color(0xFF272420),
+        textBody = if (dark) Color(0xFFCEC9BF) else Color(0xFF38342E),
+        textSecondary = if (dark) Color(0xFFA8A298) else Color(0xFF5A544B),
+        textTertiary = if (dark) Color(0xFF8C867C) else Color(0xFF736C62),
+        bullet = if (dark) Color(0xFF666159) else Color(0xFF9B9489),
         accent = if (dark) accent.darkAccent else accent.lightAccent,
         accentContainer = if (dark) accent.darkContainer else accent.lightContainer,
         onAccentContainer = if (dark) accent.darkOnContainer else accent.lightOnContainer,
         link = if (dark) accent.darkAccent else accent.lightLink,
         tag = if (dark) accent.darkTag else accent.lightTag,
         codeBg = codeBg,
-        codeText = if (dark) Color(0xFFD6B89A) else Color(0xFF8A5528),
+        codeText = if (dark) Color(0xFFDAB996) else Color(0xFF8C4D1E),
         done = if (dark) Color(0xFF73AD8F) else Color(0xFF2E7352),
         danger = if (dark) Color(0xFFD96B6B) else Color(0xFFBF4540)
     )
