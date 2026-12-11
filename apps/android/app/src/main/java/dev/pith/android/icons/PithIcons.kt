@@ -23,10 +23,12 @@ import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.pith.android.theme.PithTheme
+import kotlin.math.cos
 
 enum class TaskMarkState {
     TODO,
@@ -177,21 +179,73 @@ fun SearchEditorialIcon(
 fun PenEditorialIcon(
     tint: Color,
     modifier: Modifier = Modifier,
-    size: Dp = 21.dp
+    size: Dp = 21.dp,
+    syncWeight: Float = 0f,
+    writePhase: Float = 0f,
+    isError: Boolean = false,
+    errorLineTint: Color = tint
 ) {
     Canvas(modifier = modifier.size(size)) {
         val u = this.size.width / 22f
-        val body = Path().apply {
-            moveTo(14.8f * u, 4.4f * u)
-            lineTo(17.6f * u, 7.2f * u)
-            lineTo(8.8f * u, 16f * u)
-            lineTo(4.9f * u, 17.1f * u)
-            lineTo(6f * u, 13.2f * u)
-            close()
+        val hover = ((1f - cos(writePhase)) * 0.5f) * syncWeight
+        val dx = 1.1f * u * hover
+        val dy = -1.4f * u * hover
+
+        translate(left = dx, top = dy) {
+            val body = Path().apply {
+                moveTo(14.8f * u, 3.8f * u)
+                lineTo(17.6f * u, 6.6f * u)
+                lineTo(8.8f * u, 15.4f * u)
+                lineTo(4.9f * u, 16.5f * u)
+                lineTo(6f * u, 12.6f * u)
+                close()
+            }
+            drawPath(body, color = tint.copy(alpha = 0.22f))
+            drawPath(body, color = tint, style = Stroke(width = 1.75f * u, join = StrokeJoin.Round))
+            drawLine(tint, Offset(12.9f * u, 5.7f * u), Offset(15.7f * u, 8.5f * u), strokeWidth = 1.6f * u)
         }
-        drawPath(body, color = tint.copy(alpha = 0.22f))
-        drawPath(body, color = tint, style = Stroke(width = 1.75f * u, join = StrokeJoin.Round))
-        drawLine(tint, Offset(12.9f * u, 6.3f * u), Offset(15.7f * u, 9.1f * u), strokeWidth = 1.6f * u)
+
+        val lineStartX = 11.2f * u
+        val lineEndX = 18.8f * u
+        val lineY = 18.6f * u
+        val lineLen = lineEndX - lineStartX
+
+        when {
+            isError -> {
+                drawLine(
+                    color = errorLineTint,
+                    start = Offset(lineStartX, lineY),
+                    end = Offset(lineEndX, lineY),
+                    strokeWidth = 1.7f * u,
+                    cap = StrokeCap.Round,
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.2f * u, 2.5f * u), 0f)
+                )
+            }
+            syncWeight > 0.001f -> {
+                val cycle = (writePhase / (2f * kotlin.math.PI.toFloat())).coerceIn(0f, 1f)
+                val segStart = if (cycle < 0.5f) 0f else (cycle - 0.5f) * 2f
+                val segEnd = if (cycle < 0.5f) cycle * 2f else 1f
+                val blendedStart = segStart * syncWeight
+                val blendedEnd = 1f - (1f - segEnd) * syncWeight
+                val lineAlpha = 1f - 0.62f * syncWeight * (1f - (blendedEnd - blendedStart).coerceIn(0f, 1f))
+                drawLine(
+                    color = tint.copy(alpha = lineAlpha),
+                    start = Offset(lineStartX + lineLen * blendedStart, lineY),
+                    end = Offset(lineStartX + lineLen * blendedEnd, lineY),
+                    strokeWidth = 1.7f * u,
+                    cap = StrokeCap.Round
+                )
+            }
+            else -> {
+                drawLine(
+                    color = tint,
+                    start = Offset(lineStartX, lineY),
+                    end = Offset(lineEndX, lineY),
+                    strokeWidth = 1.7f * u,
+                    cap = StrokeCap.Round
+                )
+            }
+        }
     }
 }
 

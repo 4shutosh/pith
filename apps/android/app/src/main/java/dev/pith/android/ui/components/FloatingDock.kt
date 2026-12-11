@@ -317,27 +317,35 @@ fun CircleMorphWriteFab(
         label = "fabSyncWeight"
     )
 
-    val phase = if (syncWeight > 0.001f) {
+    val phase: Float
+    val writePhase: Float
+    if (syncWeight > 0.001f) {
         val transition = rememberInfiniteTransition(label = "fabSyncDrift")
-        transition.animateFloat(
+        phase = transition.animateFloat(
             initialValue = 0f,
             targetValue = (2.0 * PI).toFloat(),
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 3000, easing = LinearEasing),
+                animation = tween(durationMillis = 3200, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart
             ),
             label = "fabSyncPhase"
         ).value
+        writePhase = transition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2.0 * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1500, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "fabWritePhase"
+        ).value
     } else {
-        0f
+        phase = 0f
+        writePhase = 0f
     }
 
     val baseCorner by animateDpAsState(
-        targetValue = when {
-            pressed -> 20.dp
-            isError -> 18.dp
-            else -> 34.dp
-        },
+        targetValue = if (pressed) 20.dp else 34.dp,
         animationSpec = spring(dampingRatio = 0.68f, stiffness = 400f),
         label = "fabBaseCorner"
     )
@@ -351,15 +359,16 @@ fun CircleMorphWriteFab(
         bottomStart = (baseCorner - driftB).coerceIn(16.dp, 46.dp)
     )
 
-    val breath = ((1f + sin(phase)) * 0.5f) * syncWeight
-    val targetBg = when {
-        isError -> colors.danger
-        else -> lerp(colors.accent, colors.onAccentContainer, 0.14f * breath)
-    }
+    val targetBg = if (isError) colors.surfaceContainerHighest else colors.accent
     val fabBackground by animateColorAsState(
         targetValue = targetBg,
         animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
         label = "fabBgColor"
+    )
+    val iconTint by animateColorAsState(
+        targetValue = if (isError) colors.textSecondary else colors.surface,
+        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+        label = "fabIconTint"
     )
 
     val baseScale by animateFloatAsState(
@@ -367,14 +376,13 @@ fun CircleMorphWriteFab(
         animationSpec = spring(dampingRatio = 0.6f, stiffness = 500f),
         label = "fabScale"
     )
-    val totalScale = baseScale * (1f + 0.025f * breath)
 
     Box(
         modifier = modifier
             .size(68.dp)
             .graphicsLayer {
-                scaleX = totalScale
-                scaleY = totalScale
+                scaleX = baseScale
+                scaleY = baseScale
             }
             .shadow(elevation = 12.dp, shape = shape, clip = false)
             .clip(shape)
@@ -386,6 +394,13 @@ fun CircleMorphWriteFab(
             ),
         contentAlignment = Alignment.Center
     ) {
-        PenEditorialIcon(tint = colors.surface, size = 24.dp)
+        PenEditorialIcon(
+            tint = iconTint,
+            size = 24.dp,
+            syncWeight = syncWeight,
+            writePhase = writePhase,
+            isError = isError,
+            errorLineTint = colors.danger.copy(alpha = 0.85f)
+        )
     }
 }
