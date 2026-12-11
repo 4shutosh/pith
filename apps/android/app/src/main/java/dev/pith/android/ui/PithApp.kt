@@ -3,6 +3,7 @@ package dev.pith.android.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -10,7 +11,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Velocity
@@ -192,6 +193,11 @@ fun PithApp(viewModel: PithViewModel) {
                     else -> "tab:${state.activeTab.name}"
                 }
 
+                val density = LocalDensity.current
+                val xNudgePx = with(density) { 20.dp.roundToPx() }
+                val yRisePx = with(density) { 14.dp.roundToPx() }
+                val dialOutEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+
                 AnimatedContent(
                     targetState = contentKey,
                     transitionSpec = {
@@ -199,20 +205,22 @@ fun PithApp(viewModel: PithViewModel) {
                         val isOverlayInitial = initialState == "search" || initialState.startsWith("page:")
                         when {
                             isOverlayTarget && !isOverlayInitial ->
-                                (fadeIn(tween(240, easing = FastOutSlowInEasing)) +
-                                    scaleIn(initialScale = 0.985f, animationSpec = tween(240, easing = FastOutSlowInEasing))) togetherWith
-                                    fadeOut(tween(150, easing = FastOutSlowInEasing))
+                                (slideInVertically(tween(260, easing = dialOutEasing)) { yRisePx } +
+                                    fadeIn(tween(220, delayMillis = 20, easing = FastOutSlowInEasing))) togetherWith
+                                    fadeOut(tween(140, easing = FastOutSlowInEasing))
                             !isOverlayTarget && isOverlayInitial ->
-                                fadeIn(tween(220, easing = FastOutSlowInEasing)) togetherWith
-                                    fadeOut(tween(150, easing = FastOutSlowInEasing))
+                                (slideInVertically(tween(240, easing = dialOutEasing)) { yRisePx / 2 } +
+                                    fadeIn(tween(200, easing = FastOutSlowInEasing))) togetherWith
+                                    fadeOut(tween(140, easing = FastOutSlowInEasing))
                             else -> {
                                 val oldIdx = MainTab.entries.indexOfFirst { "tab:${it.name}" == initialState }
                                 val newIdx = MainTab.entries.indexOfFirst { "tab:${it.name}" == targetState }
                                 val dir = if (newIdx >= oldIdx) 1 else -1
-                                (slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { dir * it } +
-                                    fadeIn(tween(220, easing = FastOutSlowInEasing))) togetherWith
-                                    (slideOutHorizontally(tween(280, easing = FastOutSlowInEasing)) { -dir * it } +
-                                        fadeOut(tween(220, easing = FastOutSlowInEasing)))
+                                (slideInHorizontally(tween(260, easing = dialOutEasing)) { dir * xNudgePx } +
+                                    slideInVertically(tween(260, easing = dialOutEasing)) { yRisePx } +
+                                    fadeIn(tween(230, delayMillis = 25, easing = FastOutSlowInEasing))) togetherWith
+                                    (slideOutHorizontally(tween(170, easing = FastOutSlowInEasing)) { -dir * xNudgePx } +
+                                        fadeOut(tween(140, easing = FastOutSlowInEasing)))
                             }
                         }
                     },
