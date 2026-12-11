@@ -27,12 +27,16 @@ class MainActivity : ComponentActivity() {
         setContent {
             val viewModel: PithViewModel = viewModel(factory = factory)
             LaunchedEffect(Unit) {
-                val url = intent.getStringExtra("sync_url")
-                val key = intent.getStringExtra("sync_key")
-                if (!url.isNullOrBlank() && !key.isNullOrBlank()) {
-                    val token = intent.getStringExtra("sync_token").orEmpty()
-                    val graphId = intent.getStringExtra("sync_graph_id")
-                    viewModel.configureSync(url, token, key, graphId)
+                if (intent.getBooleanExtra("sync_disconnect", false)) {
+                    viewModel.disconnectSync()
+                } else {
+                    val url = intent.getStringExtra("sync_url")
+                    val key = intent.getStringExtra("sync_key")
+                    if (!url.isNullOrBlank() && !key.isNullOrBlank()) {
+                        val token = intent.getStringExtra("sync_token").orEmpty()
+                        val graphId = intent.getStringExtra("sync_graph_id")
+                        viewModel.configureSync(url, token, key, graphId)
+                    }
                 }
             }
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()

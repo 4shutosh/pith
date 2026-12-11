@@ -702,6 +702,18 @@ class PithViewModel(
         }
     }
 
+    fun disconnectSync() {
+        autoSyncJob?.cancel()
+        keyStore.clearSyncCredentials()
+        _uiState.update {
+            it.copy(
+                isSyncConfigured = false,
+                syncState = SyncIndicatorState.IDLE,
+                syncSummary = "Local only"
+            )
+        }
+    }
+
     fun exitEditMode() {
         flushPendingSave()
         _completionSuggestions.value = emptyList()

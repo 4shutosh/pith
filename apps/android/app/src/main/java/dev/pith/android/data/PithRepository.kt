@@ -129,15 +129,32 @@ class PithRepository(
                 )
             )
 
-            val earlier = g.journalsBefore(todayIso, 10U)
+            val earlier = g.journalsBefore(todayIso, 20U)
+            val yesterday = today.minusDays(1)
+            val shortDateFmt = DateTimeFormatter.ofPattern("MMM d", java.util.Locale.getDefault())
             for (page in earlier) {
                 val rows = g.readPageWindow(page.id, 0UL, 200UL).rows.map { it.toUi() }
                 if (rows.isEmpty()) continue
+                val parsedDate = page.journalDay?.let { raw ->
+                    val s = raw.toString()
+                    when (s.length) {
+                        8 -> runCatching {
+                            LocalDate.of(s.substring(0, 4).toInt(), s.substring(4, 6).toInt(), s.substring(6, 8).toInt())
+                        }.getOrNull()
+                        else -> runCatching { LocalDate.parse(s) }.getOrNull()
+                    }
+                }
+                val title = when (parsedDate) {
+                    yesterday -> "Yesterday"
+                    null -> page.title
+                    else -> parsedDate.format(shortDateFmt)
+                }
+                val subtitle = parsedDate?.let { CalendarLayout.formatDaySubtitle(it) } ?: page.title
                 sections += JournalSectionUi(
                     pageId = page.id,
                     dateIso = page.journalDay?.toString() ?: page.id,
-                    title = page.title,
-                    subtitle = page.title,
+                    title = title,
+                    subtitle = subtitle,
                     isToday = false,
                     blocks = rows
                 )
