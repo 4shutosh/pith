@@ -234,7 +234,7 @@ fun PithApp(viewModel: PithViewModel) {
                 val contentKey = when {
                     state.isSettingsOpen -> "settings"
                     state.isSearchOpen -> "search"
-                    state.openPage != null -> "page:${state.openPage!!.id}:${state.openPage!!.zoomBlockId}"
+                    openPage != null -> "page:${openPage.id}:${openPage.zoomBlockId}"
                     else -> "tab:${state.activeTab.name}"
                 }
 

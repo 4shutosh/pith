@@ -246,23 +246,18 @@ class PithRepository(
             g.startJournal(iso, userMeta("start journal"))
             g.journalPage(iso)
         }
-        if (page != null) {
-            loadPage(page.id)!!
-        } else {
-            val fallbackTitle = runCatching { journalTitle(iso) }.getOrDefault(iso)
-            OpenPageUi(
-                id = iso,
-                title = fallbackTitle,
-                subtitle = CalendarLayout.formatDaySubtitle(date),
-                isJournal = true,
-                favorite = false,
-                documentMode = false,
-                properties = emptyList(),
-                blocks = emptyList(),
-                documentText = null,
-                linkedRefs = emptyList()
-            )
-        }
+        page?.let { loadPage(it.id) } ?: OpenPageUi(
+            id = iso,
+            title = runCatching { journalTitle(iso) }.getOrDefault(iso),
+            subtitle = CalendarLayout.formatDaySubtitle(date),
+            isJournal = true,
+            favorite = false,
+            documentMode = false,
+            properties = emptyList(),
+            blocks = emptyList(),
+            documentText = null,
+            linkedRefs = emptyList()
+        )
     }
 
     suspend fun loadDayPreview(date: LocalDate): List<String> = withContext(Dispatchers.IO) {
