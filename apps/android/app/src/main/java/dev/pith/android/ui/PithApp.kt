@@ -59,7 +59,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -81,13 +80,13 @@ import dev.pith.android.theme.InterFontFamily
 import dev.pith.android.theme.PithTheme
 import dev.pith.android.ui.components.EditorAccessoryBar
 import dev.pith.android.ui.components.FloatingDockCluster
-import dev.pith.android.ui.components.GraphSettingsBottomSheet
 import dev.pith.android.ui.components.PageActionsBottomSheet
 import dev.pith.android.ui.components.TaskStatusBottomSheet
 import dev.pith.android.ui.screens.JournalScreen
 import dev.pith.android.ui.screens.LibraryScreen
 import dev.pith.android.ui.screens.PageScreen
 import dev.pith.android.ui.screens.SearchScreen
+import dev.pith.android.ui.screens.SettingsScreen
 import dev.pith.android.ui.screens.TasksScreen
 import dev.pith.android.viewmodel.PithViewModel
 
@@ -116,7 +115,7 @@ fun PithApp(viewModel: PithViewModel) {
         viewModel.clearSnackbar()
     }
 
-    val canHandleBack = state.isSearchOpen || state.isEditingMode || state.openPage != null || state.activeTab != MainTab.JOURNAL
+    val canHandleBack = state.isSettingsOpen || state.isSearchOpen || state.isEditingMode || state.openPage != null || state.activeTab != MainTab.JOURNAL
     BackHandler(enabled = canHandleBack) {
         if (state.isEditingMode) {
             keyboardController?.hide()
@@ -134,7 +133,8 @@ fun PithApp(viewModel: PithViewModel) {
                 available: Offset,
                 source: NestedScrollSource
             ): Offset {
-                val eligible = !state.isEditingMode &&
+                val eligible = !state.isSettingsOpen &&
+                    !state.isEditingMode &&
                     state.openPage == null &&
                     !state.isSearchOpen
                 if (eligible && source == NestedScrollSource.UserInput && available.y > 0f) {
@@ -160,7 +160,7 @@ fun PithApp(viewModel: PithViewModel) {
         label = "pullSearchHeight"
     )
 
-    val showFloatingDock = !state.isSearchOpen && !state.isEditingMode && state.focusedBlockId == null && state.openPage == null
+    val showFloatingDock = !state.isSettingsOpen && !state.isSearchOpen && !state.isEditingMode && state.focusedBlockId == null && state.openPage == null
     val todaySection = state.journalSections.firstOrNull()
     var activeJournalDateIso by remember { mutableStateOf<String?>(null) }
     val activeJournalSection = state.journalSections.firstOrNull { it.dateIso == activeJournalDateIso } ?: todaySection
@@ -206,12 +206,17 @@ fun PithApp(viewModel: PithViewModel) {
                 journalSectionIndex = activeJournalIndex,
                 openTaskCount = state.openTaskCount,
                 pageCount = state.pageSummaries.size,
-                openPageTitle = if (state.isSearchOpen) "Search" else openPage?.takeIf { it.zoomBlockId != null }?.title,
-                isSubpage = state.isSearchOpen || openPage != null,
+                openPageTitle = when {
+                    state.isSettingsOpen -> "Settings"
+                    state.isSearchOpen -> "Search"
+                    else -> openPage?.takeIf { it.zoomBlockId != null }?.title
+                },
+                isSubpage = state.isSettingsOpen || state.isSearchOpen || openPage != null,
+                showMoreButton = !state.isSettingsOpen && !state.isSearchOpen,
                 onBack = { viewModel.navigateBack() },
                 onMoreClick = {
                     if (openPage != null) viewModel.openPageActionsSheet()
-                    else viewModel.openGraphSettingsSheet()
+                    else viewModel.openSettings()
                 }
             )
 
@@ -227,6 +232,7 @@ fun PithApp(viewModel: PithViewModel) {
                     .background(colors.surface)
             ) {
                 val contentKey = when {
+                    state.isSettingsOpen -> "settings"
                     state.isSearchOpen -> "search"
                     state.openPage != null -> "page:${state.openPage!!.id}:${state.openPage!!.zoomBlockId}"
                     else -> "tab:${state.activeTab.name}"
@@ -241,8 +247,8 @@ fun PithApp(viewModel: PithViewModel) {
                 AnimatedContent(
                     targetState = contentKey,
                     transitionSpec = {
-                        val isOverlayTarget = targetState == "search" || targetState.startsWith("page:")
-                        val isOverlayInitial = initialState == "search" || initialState.startsWith("page:")
+                        val isOverlayTarget = targetState == "settings" || targetState == "search" || targetState.startsWith("page:")
+                        val isOverlayInitial = initialState == "settings" || initialState == "search" || initialState.startsWith("page:")
                         when {
                             isOverlayTarget || isOverlayInitial ->
                                 fadeIn(tween(160, delayMillis = 60, easing = dialOutEasing)) togetherWith
@@ -261,12 +267,31 @@ fun PithApp(viewModel: PithViewModel) {
                     label = "mainContent"
                 ) { targetKey ->
                     val targetTab = MainTab.entries.firstOrNull { "tab:${it.name}" == targetKey } ?: state.activeTab
+                    val isTargetSettings = targetKey == "settings"
                     val isTargetSearch = targetKey == "search"
                     val isTargetPage = targetKey.startsWith("page:")
                     val targetOpenPage = state.openPage
 
                     Box(modifier = Modifier.fillMaxSize()) {
-                        if (isTargetSearch) {
+                        if (isTargetSettings) {
+                            SettingsScreen(
+                                syncState = state.syncState,
+                                syncSummary = state.syncSummary,
+                                isSyncConfigured = state.isSyncConfigured,
+                                syncServerUrl = state.syncServerUrl,
+                                syncGraphId = state.syncGraphId,
+                                pageCount = state.pageSummaries.size,
+                                journalCount = state.writtenJournalDays.size,
+                                openTaskCount = state.openTaskCount,
+                                preferences = state.preferences,
+                                onSyncNow = { viewModel.triggerSyncNow() },
+                                onConfigureSync = { url, token, key, graphId ->
+                                    viewModel.configureSync(url, token, key, graphId)
+                                },
+                                onDisconnectSync = { viewModel.disconnectSync() },
+                                onUpdatePreferences = { viewModel.updatePreferences(it) }
+                            )
+                        } else if (isTargetSearch) {
                             SearchScreen(
                                 query = state.searchQuery,
                                 autoFocusToken = state.searchAutoFocusToken,
@@ -450,20 +475,6 @@ fun PithApp(viewModel: PithViewModel) {
             onDismiss = { viewModel.dismissPageActionsSheet() }
         )
     }
-
-    if (state.showGraphSettingsSheet) {
-        GraphSettingsBottomSheet(
-            syncStatusSummary = state.syncSummary,
-            isSyncConfigured = state.isSyncConfigured,
-            preferences = state.preferences,
-            onSyncNow = { viewModel.triggerSyncNow() },
-            onConfigureSync = { url, token, key, graphId ->
-                viewModel.configureSync(url, token, key, graphId)
-            },
-            onUpdatePreferences = { viewModel.updatePreferences(it) },
-            onDismiss = { viewModel.dismissGraphSettingsSheet() }
-        )
-    }
 }
 
 private data class HeaderTitleState(
@@ -482,6 +493,7 @@ private fun PithInlineHeader(
     pageCount: Int,
     openPageTitle: String?,
     isSubpage: Boolean,
+    showMoreButton: Boolean,
     onBack: () -> Unit,
     onMoreClick: () -> Unit
 ) {
@@ -521,15 +533,17 @@ private fun PithInlineHeader(
                 }
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onMoreClick),
-                    contentAlignment = Alignment.Center
-                ) {
-                    MoreDotsIcon(tint = colors.textSecondary)
+            if (showMoreButton) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onMoreClick),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        MoreDotsIcon(tint = colors.textSecondary)
+                    }
                 }
             }
         }
@@ -603,27 +617,5 @@ private fun PithInlineHeader(
                 MoreDotsIcon(tint = colors.textSecondary)
             }
         }
-    }
-}
-
-@Composable
-private fun DonePillButton(onClick: () -> Unit) {
-    val colors = PithTheme.colors
-    Box(
-        modifier = Modifier
-            .height(34.dp)
-            .clip(CircleShape)
-            .background(colors.accentContainer)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = "Done",
-            fontFamily = InterFontFamily,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = colors.onAccentContainer
-        )
     }
 }

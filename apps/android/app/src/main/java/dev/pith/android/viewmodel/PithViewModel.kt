@@ -58,10 +58,12 @@ data class PithUiState(
     val focusedBlockId: String? = null,
     val taskSheetTarget: TaskSheetTarget? = null,
     val showPageActionsSheet: Boolean = false,
-    val showGraphSettingsSheet: Boolean = false,
+    val isSettingsOpen: Boolean = false,
     val syncState: SyncIndicatorState = SyncIndicatorState.IDLE,
     val syncSummary: String = "Local only",
     val isSyncConfigured: Boolean = false,
+    val syncServerUrl: String? = null,
+    val syncGraphId: String? = null,
     val isOnline: Boolean = true,
     val preferences: AppPreferences = AppPreferences(),
     val snackbarMessage: String? = null
@@ -128,7 +130,8 @@ class PithViewModel(
         val written = repository.loadWrittenJournalDays()
         val (tags, tasks) = repository.loadTasksAndTags()
         val preview = repository.loadDayPreview(_uiState.value.selectedCalendarDate)
-        val syncConfigured = repository.hasSyncCredentials()
+        val creds = repository.loadSyncCredentials()
+        val syncConfigured = creds != null
         val syncStatus = runCatching { repository.syncStatus() }.getOrNull()
         val online = networkMonitor.isOnline.value
 
@@ -141,6 +144,8 @@ class PithViewModel(
                 trackedTags = tags,
                 tasks = tasks,
                 isSyncConfigured = syncConfigured,
+                syncServerUrl = creds?.serverUrl,
+                syncGraphId = creds?.graphId ?: syncStatus?.graphId,
                 isOnline = online,
                 syncState = SyncIndicatorState.IDLE,
                 syncSummary = formatSyncSummary(syncConfigured, online, syncStatus?.pendingCount?.toLong() ?: 0L)
@@ -372,6 +377,10 @@ class PithViewModel(
 
     fun navigateBack(): Boolean {
         val state = _uiState.value
+        if (state.isSettingsOpen) {
+            closeSettings()
+            return true
+        }
         if (state.isSearchOpen) {
             closeSearch()
             return true
@@ -636,12 +645,19 @@ class PithViewModel(
         }
     }
 
-    fun openGraphSettingsSheet() {
-        _uiState.update { it.copy(showGraphSettingsSheet = true) }
+    fun openSettings() {
+        flushPendingSave()
+        _uiState.update {
+            it.copy(
+                isSettingsOpen = true,
+                isEditingMode = false,
+                focusedBlockId = null
+            )
+        }
     }
 
-    fun dismissGraphSettingsSheet() {
-        _uiState.update { it.copy(showGraphSettingsSheet = false) }
+    fun closeSettings() {
+        _uiState.update { it.copy(isSettingsOpen = false) }
     }
 
     fun updatePreferences(preferences: AppPreferences) {
@@ -678,7 +694,7 @@ class PithViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(syncState = SyncIndicatorState.SYNCING) }
             val result = repository.configureAndSync(serverUrl, token, graphKey, graphId)
-            val configured = repository.hasSyncCredentials()
+            val creds = repository.loadSyncCredentials()
             if (result.isSuccess) {
                 loadInitial()
             } else {
@@ -686,7 +702,9 @@ class PithViewModel(
             }
             _uiState.update { state ->
                 state.copy(
-                    isSyncConfigured = configured,
+                    isSyncConfigured = creds != null,
+                    syncServerUrl = creds?.serverUrl,
+                    syncGraphId = creds?.graphId,
                     syncState = when {
                         result.isSuccess -> SyncIndicatorState.IDLE
                         !networkMonitor.isOnline.value -> SyncIndicatorState.IDLE
@@ -708,6 +726,8 @@ class PithViewModel(
         _uiState.update {
             it.copy(
                 isSyncConfigured = false,
+                syncServerUrl = null,
+                syncGraphId = null,
                 syncState = SyncIndicatorState.IDLE,
                 syncSummary = "Local only"
             )

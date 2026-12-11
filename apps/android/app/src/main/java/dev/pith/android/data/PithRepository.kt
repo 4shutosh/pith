@@ -73,6 +73,10 @@ class PithRepository(
         keyStore.loadSyncCredentials() != null
     }
 
+    suspend fun loadSyncCredentials(): SyncCredentials? = withContext(Dispatchers.IO) {
+        keyStore.loadSyncCredentials()
+    }
+
     suspend fun resetCursor() = withContext(Dispatchers.IO) {
         lastCursor = graph().changeCursor()
     }
