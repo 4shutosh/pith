@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -197,6 +198,8 @@ fun PithApp(viewModel: PithViewModel) {
                 val xNudgePx = with(density) { 36.dp.roundToPx() }
                 val yRisePx = with(density) { 14.dp.roundToPx() }
                 val dialOutEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+                val exitMs = 90
+                val enterMs = 200
 
                 AnimatedContent(
                     targetState = contentKey,
@@ -205,22 +208,22 @@ fun PithApp(viewModel: PithViewModel) {
                         val isOverlayInitial = initialState == "search" || initialState.startsWith("page:")
                         when {
                             isOverlayTarget && !isOverlayInitial ->
-                                (slideInVertically(tween(250, easing = dialOutEasing)) { yRisePx } +
-                                    fadeIn(tween(160, easing = FastOutSlowInEasing), initialAlpha = 0.35f)) togetherWith
-                                    fadeOut(tween(120, easing = FastOutSlowInEasing))
+                                (slideInVertically(tween(enterMs, delayMillis = exitMs, easing = dialOutEasing)) { yRisePx } +
+                                    fadeIn(tween(150, delayMillis = exitMs, easing = dialOutEasing))) togetherWith
+                                    fadeOut(tween(exitMs, easing = FastOutLinearInEasing))
                             !isOverlayTarget && isOverlayInitial ->
-                                (slideInVertically(tween(230, easing = dialOutEasing)) { yRisePx / 2 } +
-                                    fadeIn(tween(160, easing = FastOutSlowInEasing), initialAlpha = 0.35f)) togetherWith
-                                    fadeOut(tween(120, easing = FastOutSlowInEasing))
+                                (slideInVertically(tween(enterMs, delayMillis = exitMs, easing = dialOutEasing)) { yRisePx / 2 } +
+                                    fadeIn(tween(150, delayMillis = exitMs, easing = dialOutEasing))) togetherWith
+                                    fadeOut(tween(exitMs, easing = FastOutLinearInEasing))
                             else -> {
                                 val oldIdx = MainTab.entries.indexOfFirst { "tab:${it.name}" == initialState }
                                 val newIdx = MainTab.entries.indexOfFirst { "tab:${it.name}" == targetState }
                                 val dir = if (newIdx >= oldIdx) 1 else -1
-                                (slideInHorizontally(tween(250, easing = dialOutEasing)) { dir * xNudgePx } +
-                                    slideInVertically(tween(250, easing = dialOutEasing)) { yRisePx } +
-                                    fadeIn(tween(160, easing = FastOutSlowInEasing), initialAlpha = 0.35f)) togetherWith
-                                    (slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { -dir * xNudgePx } +
-                                        fadeOut(tween(120, easing = FastOutSlowInEasing)))
+                                (slideInHorizontally(tween(enterMs, delayMillis = exitMs, easing = dialOutEasing)) { dir * xNudgePx } +
+                                    slideInVertically(tween(enterMs, delayMillis = exitMs, easing = dialOutEasing)) { yRisePx } +
+                                    fadeIn(tween(150, delayMillis = exitMs, easing = dialOutEasing))) togetherWith
+                                    (slideOutHorizontally(tween(exitMs, easing = FastOutLinearInEasing)) { -dir * xNudgePx } +
+                                        fadeOut(tween(exitMs, easing = FastOutLinearInEasing)))
                             }
                         }
                     },
