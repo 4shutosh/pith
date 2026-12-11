@@ -546,7 +546,6 @@ private fun PithInlineHeader(
         title = title,
         journalSectionIndex = journalSectionIndex
     )
-    val scrollShiftPx = with(LocalDensity.current) { 10.dp.roundToPx() }
     val scrollEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
     Row(
@@ -559,17 +558,13 @@ private fun PithInlineHeader(
         Column(modifier = Modifier.weight(1f)) {
             AnimatedContent(
                 targetState = headerState,
-                modifier = Modifier.clipToBounds(),
                 transitionSpec = {
                     val isJournalDateScroll = initialState.tab == MainTab.JOURNAL &&
                         targetState.tab == MainTab.JOURNAL &&
                         initialState.title != targetState.title
                     if (isJournalDateScroll) {
-                        val dir = if (targetState.journalSectionIndex >= initialState.journalSectionIndex) 1 else -1
-                        (slideInVertically(tween(170, easing = scrollEasing)) { dir * scrollShiftPx } +
-                            fadeIn(tween(150, easing = scrollEasing))) togetherWith
-                            (slideOutVertically(tween(120, easing = FastOutLinearInEasing)) { -dir * scrollShiftPx } +
-                                fadeOut(tween(100, easing = FastOutLinearInEasing)))
+                        fadeIn(tween(150, easing = scrollEasing)) togetherWith
+                            fadeOut(tween(110, easing = FastOutLinearInEasing))
                     } else {
                         EnterTransition.None togetherWith ExitTransition.None
                     }
