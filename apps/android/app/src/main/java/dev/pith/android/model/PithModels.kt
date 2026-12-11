@@ -29,7 +29,6 @@ enum class TaskStatusFilter(val label: String) {
 enum class SyncIndicatorState {
     IDLE,
     SYNCING,
-    OFFLINE,
     ERROR
 }
 

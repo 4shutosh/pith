@@ -34,7 +34,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -69,7 +68,6 @@ import dev.pith.android.icons.BackChevronIcon
 import dev.pith.android.icons.MoreDotsIcon
 import dev.pith.android.icons.SearchEditorialIcon
 import dev.pith.android.model.MainTab
-import dev.pith.android.model.SyncIndicatorState
 import dev.pith.android.theme.InterFontFamily
 import dev.pith.android.theme.PithTheme
 import dev.pith.android.ui.components.EditorAccessoryBar
@@ -166,16 +164,6 @@ fun PithApp(viewModel: PithViewModel) {
                 .fillMaxSize()
                 .statusBarsPadding()
         ) {
-            if (state.syncState == SyncIndicatorState.SYNCING) {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(2.dp),
-                    color = colors.accent,
-                    trackColor = Color.Transparent
-                )
-            }
-
             if (pullIndicatorHeight > 2.dp) {
                 Row(
                     modifier = Modifier
@@ -243,7 +231,6 @@ fun PithApp(viewModel: PithViewModel) {
                             pageCount = state.pageSummaries.size,
                             openPageTitle = if (isTargetSearch) "Search" else openPage?.takeIf { it.zoomBlockId != null }?.title,
                             isSubpage = isTargetSearch || isTargetPage,
-                            isOffline = state.syncState == SyncIndicatorState.OFFLINE,
                             onBack = { viewModel.navigateBack() },
                             onMoreClick = {
                                 if (openPage != null) viewModel.openPageActionsSheet()
@@ -361,6 +348,7 @@ fun PithApp(viewModel: PithViewModel) {
             FloatingDockCluster(
                 activeTab = state.activeTab,
                 hasInProgressTasks = state.hasInProgressTasks,
+                syncState = state.syncState,
                 onSelectTab = { viewModel.selectTab(it) },
                 onWriteClick = { viewModel.onWriteFabClick() }
             )
@@ -459,7 +447,6 @@ private fun PithInlineHeader(
     pageCount: Int,
     openPageTitle: String?,
     isSubpage: Boolean,
-    isOffline: Boolean,
     onBack: () -> Unit,
     onMoreClick: () -> Unit
 ) {
@@ -557,16 +544,6 @@ private fun PithInlineHeader(
                 contentAlignment = Alignment.Center
             ) {
                 MoreDotsIcon(tint = colors.textSecondary)
-                if (isOffline) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .offset(x = (-8).dp, y = 8.dp)
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(colors.accent)
-                    )
-                }
             }
         }
     }

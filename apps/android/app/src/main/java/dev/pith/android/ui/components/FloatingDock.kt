@@ -1,10 +1,16 @@
 package dev.pith.android.ui.components
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -57,11 +63,15 @@ import dev.pith.android.icons.LibraryEditorialIcon
 import dev.pith.android.icons.PenEditorialIcon
 import dev.pith.android.icons.TasksEditorialIcon
 import dev.pith.android.model.MainTab
+import dev.pith.android.model.SyncIndicatorState
 import dev.pith.android.theme.InterFontFamily
 import dev.pith.android.theme.PithTheme
 import kotlinx.coroutines.launch
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 private val CollapsedSlotWidth = 66.dp
 private val ExpandedSlotWidth = 136.dp
@@ -72,6 +82,7 @@ private val DockHeight = 68.dp
 fun FloatingDockCluster(
     activeTab: MainTab,
     hasInProgressTasks: Boolean,
+    syncState: SyncIndicatorState,
     onSelectTab: (MainTab) -> Unit,
     onWriteClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -280,12 +291,16 @@ fun FloatingDockCluster(
 
         Spacer(modifier = Modifier.width(10.dp))
 
-        CircleMorphWriteFab(onClick = onWriteClick)
+        CircleMorphWriteFab(
+            syncState = syncState,
+            onClick = onWriteClick
+        )
     }
 }
 
 @Composable
 fun CircleMorphWriteFab(
+    syncState: SyncIndicatorState,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -293,28 +308,77 @@ fun CircleMorphWriteFab(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
 
-    val cornerRadius by animateDpAsState(
-        targetValue = if (pressed) 20.dp else 34.dp,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = 420f),
-        label = "fabCornerMorph"
+    val isSyncing = syncState == SyncIndicatorState.SYNCING
+    val isError = syncState == SyncIndicatorState.ERROR
+
+    val syncWeight by animateFloatAsState(
+        targetValue = if (isSyncing) 1f else 0f,
+        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+        label = "fabSyncWeight"
     )
-    val scale by animateFloatAsState(
+
+    val phase = if (syncWeight > 0.001f) {
+        val transition = rememberInfiniteTransition(label = "fabSyncDrift")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2.0 * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 3000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "fabSyncPhase"
+        ).value
+    } else {
+        0f
+    }
+
+    val baseCorner by animateDpAsState(
+        targetValue = when {
+            pressed -> 20.dp
+            isError -> 18.dp
+            else -> 34.dp
+        },
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = 400f),
+        label = "fabBaseCorner"
+    )
+
+    val driftA = (sin(phase) * 9f * syncWeight).dp
+    val driftB = (cos(phase) * 8f * syncWeight).dp
+    val shape = RoundedCornerShape(
+        topStart = (baseCorner + driftA).coerceIn(16.dp, 46.dp),
+        topEnd = (baseCorner - driftA).coerceIn(16.dp, 46.dp),
+        bottomEnd = (baseCorner + driftB).coerceIn(16.dp, 46.dp),
+        bottomStart = (baseCorner - driftB).coerceIn(16.dp, 46.dp)
+    )
+
+    val breath = ((1f + sin(phase)) * 0.5f) * syncWeight
+    val targetBg = when {
+        isError -> colors.danger
+        else -> lerp(colors.accent, colors.onAccentContainer, 0.14f * breath)
+    }
+    val fabBackground by animateColorAsState(
+        targetValue = targetBg,
+        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+        label = "fabBgColor"
+    )
+
+    val baseScale by animateFloatAsState(
         targetValue = if (pressed) 0.90f else 1f,
         animationSpec = spring(dampingRatio = 0.6f, stiffness = 500f),
         label = "fabScale"
     )
+    val totalScale = baseScale * (1f + 0.025f * breath)
 
-    val shape = RoundedCornerShape(cornerRadius)
     Box(
         modifier = modifier
             .size(68.dp)
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                scaleX = totalScale
+                scaleY = totalScale
             }
             .shadow(elevation = 12.dp, shape = shape, clip = false)
             .clip(shape)
-            .background(colors.accent)
+            .background(fabBackground)
             .clickable(
                 interactionSource = interaction,
                 indication = null,

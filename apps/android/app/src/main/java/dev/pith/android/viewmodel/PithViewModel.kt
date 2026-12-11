@@ -110,8 +110,7 @@ class PithViewModel(
                 _uiState.update { state ->
                     val nextSyncState = when {
                         !state.isSyncConfigured -> SyncIndicatorState.IDLE
-                        !online -> SyncIndicatorState.OFFLINE
-                        state.syncState == SyncIndicatorState.OFFLINE -> SyncIndicatorState.IDLE
+                        !online -> SyncIndicatorState.IDLE
                         else -> state.syncState
                     }
                     state.copy(isOnline = online, syncState = nextSyncState)
@@ -143,7 +142,7 @@ class PithViewModel(
                 tasks = tasks,
                 isSyncConfigured = syncConfigured,
                 isOnline = online,
-                syncState = if (syncConfigured && !online) SyncIndicatorState.OFFLINE else SyncIndicatorState.IDLE,
+                syncState = SyncIndicatorState.IDLE,
                 syncSummary = formatSyncSummary(syncConfigured, online, syncStatus?.pendingCount?.toLong() ?: 0L)
             )
         }
@@ -253,8 +252,13 @@ class PithViewModel(
                 state.copy(
                     syncState = when {
                         result.isSuccess -> SyncIndicatorState.IDLE
-                        !networkMonitor.isOnline.value -> SyncIndicatorState.OFFLINE
-                        else -> SyncIndicatorState.OFFLINE
+                        !networkMonitor.isOnline.value -> SyncIndicatorState.IDLE
+                        else -> SyncIndicatorState.ERROR
+                    },
+                    syncSummary = if (result.isFailure && networkMonitor.isOnline.value) {
+                        "Sync failed"
+                    } else {
+                        state.syncSummary
                     }
                 )
             }
@@ -647,19 +651,26 @@ class PithViewModel(
 
     fun triggerSyncNow() {
         if (!networkMonitor.isOnline.value) {
-            showSnackbar("Offline — changes saved locally")
             return
         }
         viewModelScope.launch {
             _uiState.update { it.copy(syncState = SyncIndicatorState.SYNCING) }
             val result = repository.runSyncCycle()
             applyIncrementalChanges()
-            _uiState.update {
-                it.copy(
-                    syncState = if (result.isSuccess) SyncIndicatorState.IDLE else SyncIndicatorState.OFFLINE
+            _uiState.update { state ->
+                state.copy(
+                    syncState = when {
+                        result.isSuccess -> SyncIndicatorState.IDLE
+                        !networkMonitor.isOnline.value -> SyncIndicatorState.IDLE
+                        else -> SyncIndicatorState.ERROR
+                    },
+                    syncSummary = if (result.isFailure && networkMonitor.isOnline.value) {
+                        "Sync failed"
+                    } else {
+                        state.syncSummary
+                    }
                 )
             }
-            showSnackbar(result.getOrElse { "Offline — changes saved locally" })
         }
     }
 
@@ -673,13 +684,21 @@ class PithViewModel(
             } else {
                 applyIncrementalChanges()
             }
-            _uiState.update {
-                it.copy(
+            _uiState.update { state ->
+                state.copy(
                     isSyncConfigured = configured,
-                    syncState = if (result.isSuccess) SyncIndicatorState.IDLE else SyncIndicatorState.OFFLINE
+                    syncState = when {
+                        result.isSuccess -> SyncIndicatorState.IDLE
+                        !networkMonitor.isOnline.value -> SyncIndicatorState.IDLE
+                        else -> SyncIndicatorState.ERROR
+                    },
+                    syncSummary = if (result.isFailure && networkMonitor.isOnline.value) {
+                        result.exceptionOrNull()?.message ?: "Sync failed"
+                    } else {
+                        state.syncSummary
+                    }
                 )
             }
-            showSnackbar(result.getOrElse { it.message ?: "Could not connect sync" })
         }
     }
 
