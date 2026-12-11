@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Foundation
 import PithCore
 
@@ -132,6 +133,7 @@ public final class MarkdownFileModel: ObservableObject {
     @Published public var zoomedDiagram: String?
     @Published public var isOutlineOpen = false
     @Published public var activeHeadingIndex: Int = 0
+    public let interactionBegan = PassthroughSubject<Void, Never>()
 
     public var onLoaded: (() -> Void)?
 

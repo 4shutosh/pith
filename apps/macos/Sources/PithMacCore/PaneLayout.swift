@@ -556,6 +556,47 @@ public struct WorkspaceLayout: Equatable {
         return nil
     }
 
+    @discardableResult
+    public mutating func detachPane(_ pane: UUID) -> Bool {
+        guard let tabIndex = tabs.firstIndex(where: { $0.layout.contains(pane) }),
+              let remaining = tabs[tabIndex].layout.closing(pane) else {
+            return false
+        }
+        tabs[tabIndex].layout = remaining
+        if tabs[tabIndex].focusedPane == pane, let fallback = remaining.paneIds.first {
+            tabs[tabIndex].focusedPane = fallback
+        }
+        if remaining.paneIds.count == 1 {
+            tabs[tabIndex].isMaximized = false
+        }
+        let detached = WorkspaceTab(id: UUID(), pane: pane)
+        let insertAt = tabIndex + 1
+        tabs.insert(detached, at: insertAt)
+        activeIndex = insertAt
+        return true
+    }
+
+    @discardableResult
+    public mutating func unsplitTab(at index: Int) -> Bool {
+        guard tabs.indices.contains(index) else { return false }
+        let panes = tabs[index].layout.paneIds
+        guard panes.count > 1 else { return false }
+        let focused = tabs[index].focusedPane
+        let wasActive = index == activeIndex
+        let activeTabId = activeTab.id
+        let replacement = panes.map { pane in
+            WorkspaceTab(id: pane == focused ? tabs[index].id : UUID(), pane: pane)
+        }
+        tabs.replaceSubrange(index...index, with: replacement)
+        if wasActive {
+            let offset = panes.firstIndex(of: focused) ?? 0
+            activeIndex = index + offset
+        } else {
+            activeIndex = tabs.firstIndex { $0.id == activeTabId } ?? 0
+        }
+        return true
+    }
+
     public mutating func focus(_ pane: UUID) {
         guard let index = tabs.firstIndex(where: { $0.layout.contains(pane) }) else { return }
         activeIndex = index

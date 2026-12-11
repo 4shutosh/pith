@@ -597,4 +597,200 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(scene.workspace.layout.tabs.count, 1)
         XCTAssertFalse(window.closeRequested)
     }
+
+    func testTabTitleFollowsJournalDateFormatSetting() throws {
+        let scene = try makeScene()
+        scene.primary.openJournal(date: "2026-04-01")
+
+        XCTAssertEqual(Workspace.title(for: scene.primary, dateFormat: .iso), "2026-04-01")
+        XCTAssertEqual(Workspace.title(for: scene.primary, dateFormat: .medium), "Apr 1, 2026")
+        XCTAssertEqual(Workspace.title(for: scene.primary, dateFormat: .weekday), "Wed, Apr 1, 2026")
+        XCTAssertEqual(Workspace.title(for: scene.primary, dateFormat: .dayFirst), "1 Apr 2026")
+
+        scene.primary.selectPage(scene.pageId)
+        XCTAssertEqual(Workspace.title(for: scene.primary, dateFormat: .medium), "Alpha")
+    }
+
+    func testMovePaneToTabAndUnsplitTabActionsManageSplitPanes() throws {
+        let scene = try makeScene()
+        XCTAssertFalse(scene.workspace.isAvailable(.movePaneToTab))
+        XCTAssertFalse(scene.workspace.isAvailable(.unsplitTab))
+
+        let firstPane = scene.workspace.layout.focusedPane
+        scene.workspace.perform(.splitRight)
+        let secondPane = scene.workspace.layout.focusedPane
+        XCTAssertTrue(scene.workspace.isAvailable(.movePaneToTab))
+        XCTAssertTrue(scene.workspace.isAvailable(.unsplitTab))
+
+        scene.workspace.perform(.movePaneToTab)
+        XCTAssertEqual(scene.workspace.layout.tabs.count, 2)
+        XCTAssertEqual(scene.workspace.layout.tabs[0].layout.paneIds, [firstPane])
+        XCTAssertEqual(scene.workspace.layout.tabs[1].layout.paneIds, [secondPane])
+        XCTAssertEqual(scene.workspace.layout.focusedPane, secondPane)
+        XCTAssertFalse(scene.workspace.isAvailable(.movePaneToTab))
+
+        scene.workspace.perform(.splitRight)
+        scene.workspace.perform(.splitDown)
+        XCTAssertEqual(scene.workspace.layout.activeTab.layout.paneIds.count, 3)
+
+        scene.workspace.perform(.unsplitTab)
+        XCTAssertEqual(scene.workspace.layout.tabs.count, 4)
+        XCTAssertTrue(scene.workspace.layout.tabs.allSatisfy { $0.layout.paneIds.count == 1 })
+    }
+
+    func testSwitchingBetweenTwoReadOnlyFileTabsUpdatesFocusedDestination() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pith-ro-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let fileA = dir.appendingPathComponent("alpha.md").path
+        let fileB = dir.appendingPathComponent("beta.md").path
+        try "# Alpha\n\nBody A\n".write(toFile: fileA, atomically: true, encoding: .utf8)
+        try "# Beta\n\nBody B\n".write(toFile: fileB, atomically: true, encoding: .utf8)
+
+        let standardizedA = (fileA as NSString).standardizingPath
+        let standardizedB = (fileB as NSString).standardizingPath
+        let scene = try makeScene()
+
+        scene.workspace.openFile(fileA)
+        let tabA = scene.workspace.layout.activeIndex
+        XCTAssertEqual(scene.workspace.focusedController.sidebarDestination, .file(standardizedA))
+
+        scene.workspace.openFile(fileB)
+        let tabB = scene.workspace.layout.activeIndex
+        XCTAssertNotEqual(tabA, tabB)
+        XCTAssertEqual(scene.workspace.focusedController.sidebarDestination, .file(standardizedB))
+
+        scene.workspace.selectTab(at: tabA)
+        XCTAssertEqual(scene.workspace.focusedController.sidebarDestination, .file(standardizedA))
+
+        scene.workspace.selectTab(at: tabB)
+        XCTAssertEqual(scene.workspace.focusedController.sidebarDestination, .file(standardizedB))
+    }
+
+    func testMultipleWindowsClaimIndependentWorkspacesAndBroadcastLocalWrites() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pith-win-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let dbPath = dir.appendingPathComponent("graph.sqlite").path
+        let suite = "pith.test.multiwindow.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let bootstrap = AppBootstrap(
+            treeStore: TreeStore(defaults: defaults, defaultPath: dbPath),
+            envOverridePath: dbPath,
+            isSnapshot: true,
+            sessionStore: WorkspaceSessionStore(defaults: defaults)
+        )
+        let window1 = UUID()
+        let window2 = UUID()
+
+        guard let ws1 = bootstrap.claimWorkspace(for: window1),
+              let ws2 = bootstrap.claimWorkspace(for: window2) else {
+            return XCTFail("expected two workspaces")
+        }
+        XCTAssertFalse(ws1 === ws2)
+        XCTAssertTrue(bootstrap.claimWorkspace(for: window2) === ws2)
+
+        let pageId = newId()
+        let blockId = newId()
+        _ = try ws1.primary.graph.applyOps(
+            ops: [
+                .createPage(id: pageId, title: "Shared", journalDay: nil, documentMode: false),
+                .insertBlock(id: blockId, pageId: pageId, parentId: nil, orderKey: try orderKeyBetween(lower: nil, upper: nil), content: "Before"),
+            ],
+            meta: seed
+        )
+        ws1.primary.applyChanges()
+        ws1.primary.selectPage(pageId)
+        ws2.primary.selectPage(pageId)
+        XCTAssertEqual(ws1.primary.rows.map(\.rawContent), ["Before"])
+        XCTAssertEqual(ws2.primary.rows.map(\.rawContent), ["Before"])
+
+        ws2.primary.focusBlock(blockId)
+        ws2.primary.updateDraft(blockId: blockId, text: "After", isComposing: false, caret: 5)
+        ws2.primary.flushDraft()
+
+        XCTAssertEqual(ws1.primary.rows.map(\.rawContent), ["After"])
+
+        let chrome2 = WindowChromeState()
+        bootstrap.activate(workspace: ws2, chrome: chrome2)
+        XCTAssertTrue(bootstrap.activeWorkspace === ws2)
+        XCTAssertTrue(bootstrap.activeChrome === chrome2)
+
+        bootstrap.releaseWindow(window2)
+        XCTAssertTrue(bootstrap.activeWorkspace === ws1)
+        bootstrap.releaseWindow(window1)
+    }
+
+    func testInteractingWithInactiveReadOnlyPaneFocusesItInSplit() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pith-split-ro-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let fileA = dir.appendingPathComponent("alpha.md").path
+        let fileB = dir.appendingPathComponent("beta.md").path
+        try "# Alpha\n\nBody A\n".write(toFile: fileA, atomically: true, encoding: .utf8)
+        try "# Beta\n\nBody B\n".write(toFile: fileB, atomically: true, encoding: .utf8)
+
+        let scene = try makeScene()
+        scene.primary.openFile(path: fileA)
+        let leftPane = scene.workspace.layout.focusedPane
+        scene.workspace.open(.file(path: fileB, anchor: nil), .split(.right))
+        let rightPane = scene.workspace.layout.focusedPane
+        XCTAssertNotEqual(leftPane, rightPane)
+        XCTAssertEqual(scene.workspace.layout.focusedPane, rightPane)
+
+        var showSearch = false
+        var showSidebar = true
+        var sidebarCompact = false
+        var sidebarPeek = false
+        var themeMode = ThemeMode.dark
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1100, height: 700),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        let host = NSHostingView(
+            rootView: ContentView(
+                controller: scene.primary,
+                shortcuts: scene.primary.shortcuts,
+                workspace: scene.workspace,
+                showSearch: Binding(get: { showSearch }, set: { showSearch = $0 }),
+                showSidebar: Binding(get: { showSidebar }, set: { showSidebar = $0 }),
+                sidebarCompact: Binding(get: { sidebarCompact }, set: { sidebarCompact = $0 }),
+                sidebarPeek: Binding(get: { sidebarPeek }, set: { sidebarPeek = $0 }),
+                themeMode: Binding(get: { themeMode }, set: { themeMode = $0 }),
+                monitorSystemEvents: false
+            )
+        )
+        host.frame = NSRect(x: 0, y: 0, width: 1100, height: 700)
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        window.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        defer {
+            window.contentView = nil
+            window.orderOut(nil)
+        }
+
+        scene.primary.file.interactionBegan.send()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(scene.workspace.layout.focusedPane, leftPane)
+        XCTAssertEqual(
+            scene.workspace.focusedController.sidebarDestination,
+            .file((fileA as NSString).standardizingPath)
+        )
+
+        scene.workspace.controller(for: rightPane).file.interactionBegan.send()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(scene.workspace.layout.focusedPane, rightPane)
+        XCTAssertEqual(
+            scene.workspace.focusedController.sidebarDestination,
+            .file((fileB as NSString).standardizingPath)
+        )
+    }
 }

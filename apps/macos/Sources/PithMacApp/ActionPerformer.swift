@@ -128,6 +128,7 @@ struct ActionPerformer {
     let sidebarPeek: Binding<Bool>
     let themeMode: Binding<ThemeMode>
     let showSearch: Binding<Bool>
+    var onNewWindow: (() -> Void)? = nil
     var onDismissPalette: (() -> Void)? = nil
 
     func perform(_ action: AppAction) {
@@ -214,6 +215,9 @@ struct ActionPerformer {
             guard controller.isAvailable(.copyPageLink), let page = controller.currentPage else { return }
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString("[[\(page.title)]]", forType: .string)
+        case .toggleTableOfContents:
+            guard controller.isAvailable(.toggleTableOfContents) else { return }
+            AppSettings.shared.showTableOfContents.toggle()
         case .newTree:
             TreeFilePanels.pickNewTree { name, path in
                 bootstrap?.createTree(name: name, path: path)
@@ -222,6 +226,8 @@ struct ActionPerformer {
             TreeFilePanels.pickExistingTree { path in
                 bootstrap?.openExistingTree(path: path)
             }
+        case .newWindow:
+            onNewWindow?()
         case .closePane:
             _ = workspace?.closeFocusedPane()
         default:

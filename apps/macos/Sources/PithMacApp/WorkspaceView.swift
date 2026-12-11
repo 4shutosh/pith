@@ -12,7 +12,7 @@ enum PaneMetrics {
     static let stripInset: CGFloat = 8
     static let chromeButton: CGFloat = 28
     static let cornerButton: CGFloat = 24
-    static let cornerHoverWidth: CGFloat = 96
+    static let cornerHoverWidth: CGFloat = 124
     static let cornerHoverHeight: CGFloat = 44
     static let unfocusedVeil: Double = 0.38
     static let surfaceGap: CGFloat = 8
@@ -129,6 +129,7 @@ struct WorkspaceView: View {
                         isSplit: isSplit,
                         isMaximized: isSplit && tab.isMaximized,
                         onFocus: { if surface.isShown { workspace.focus(surface.id) } },
+                        onDetach: { workspace.detachPane(surface.id) },
                         onToggleMaximize: { workspace.toggleMaximize(surface.id) },
                         onClose: { workspace.closePane(surface.id) },
                         content: screen(controller, surface.rect.width)
@@ -215,6 +216,7 @@ private struct PaneHost: View {
     let isSplit: Bool
     let isMaximized: Bool
     let onFocus: () -> Void
+    let onDetach: () -> Void
     let onToggleMaximize: () -> Void
     let onClose: () -> Void
     let content: PaneScreen
@@ -235,6 +237,7 @@ private struct PaneHost: View {
                 if isSplit {
                     PaneCornerActions(
                         isMaximized: isMaximized,
+                        onDetach: onDetach,
                         onToggleMaximize: onToggleMaximize,
                         onClose: onClose
                     )
@@ -249,6 +252,7 @@ private struct PaneHost: View {
             .onReceive(controller.$statusMenu) { if isShown, $0 != nil { onFocus() } }
             .onReceive(controller.$tagPickerBlockId) { if isShown, $0 != nil { onFocus() } }
             .onReceive(controller.document.editingBegan) { if isShown { onFocus() } }
+            .onReceive(controller.file.interactionBegan) { if isShown { onFocus() } }
             .accessibilityElement(children: .contain)
             .accessibilityLabel(isShown ? "Pane: \(Workspace.title(for: controller))" : "")
     }
@@ -256,12 +260,19 @@ private struct PaneHost: View {
 
 private struct PaneCornerActions: View {
     let isMaximized: Bool
+    let onDetach: () -> Void
     let onToggleMaximize: () -> Void
     let onClose: () -> Void
     @State private var isHovered = false
 
     var body: some View {
         HStack(spacing: 4) {
+            PaneCornerButton(
+                label: "Move pane to new tab",
+                action: onDetach
+            ) {
+                DetachPaneIcon()
+            }
             PaneCornerButton(
                 label: isMaximized ? "Restore split" : "Maximize pane",
                 action: onToggleMaximize
@@ -506,6 +517,10 @@ struct WorkspaceTabStrip: View {
                     lockedTabWidth = nil
                     workspace.closeOtherTabs(keeping: index)
                 },
+                onUnsplit: tab.layout.paneIds.count > 1 ? {
+                    lockedTabWidth = nil
+                    workspace.unsplitTab(at: index)
+                } : nil,
                 onDrag: { dragged(tab.id, to: $0) },
                 onDrop: { dropped(tab.id) },
                 splitMenu: splitMenu(selecting: index)
@@ -617,6 +632,8 @@ struct WorkspaceTabStrip: View {
                 splitMenu(selecting: nil)
                 if isSplit {
                     Divider()
+                    Button(AppAction.movePaneToTab.title) { workspace.perform(.movePaneToTab) }
+                    Button(AppAction.unsplitTab.title) { workspace.perform(.unsplitTab) }
                     Button(activeTab.isMaximized ? "Restore Split" : AppAction.maximizePane.title) {
                         workspace.perform(.maximizePane)
                     }
@@ -655,6 +672,7 @@ private extension PaneDirection {
 
 private struct WorkspaceTabItem<SplitMenu: View>: View {
     @ObservedObject var controller: OutlinerController
+    @ObservedObject private var settings = AppSettings.shared
     let tab: WorkspaceTab
     let width: CGFloat
     let isActive: Bool
@@ -665,6 +683,7 @@ private struct WorkspaceTabItem<SplitMenu: View>: View {
     let onSelect: () -> Void
     let onClose: () -> Void
     let onCloseOthers: () -> Void
+    let onUnsplit: (() -> Void)?
     let onDrag: (CGPoint) -> Void
     let onDrop: () -> Void
     let splitMenu: SplitMenu
@@ -683,7 +702,7 @@ private struct WorkspaceTabItem<SplitMenu: View>: View {
     }
 
     var body: some View {
-        let title = Workspace.title(for: controller)
+        let title = Workspace.title(for: controller, dateFormat: settings.dateFormat)
         let showClose = canClose && (isHovered || isActive)
         let inlineClose = canClose && width >= TabStripLayout.closeSlotThreshold
         HStack(spacing: 4) {
@@ -743,6 +762,10 @@ private struct WorkspaceTabItem<SplitMenu: View>: View {
         .help(hint.map { "\(title) (\($0))" } ?? title)
         .contextMenu {
             splitMenu
+            if let onUnsplit {
+                Divider()
+                Button("Unsplit into Tabs", action: onUnsplit)
+            }
             if canClose {
                 Divider()
                 Button("Close Tab", action: onClose)

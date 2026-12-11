@@ -442,6 +442,7 @@ private struct LinkedReferenceBlockRow: View, Equatable {
 struct UnlinkedReferences: View {
     let controller: OutlinerController
     @ObservedObject var model: UnlinkedReferencesModel
+    @ObservedObject private var settings = AppSettings.shared
     let pageId: String
     let topPadding: CGFloat
     @State private var isExpanded = false
@@ -471,8 +472,11 @@ struct UnlinkedReferences: View {
             if isExpanded {
                 LazyVStack(alignment: .leading, spacing: 16) {
                     ForEach(BacklinkGroups.groupUnlinked(refs), id: \.pageId) { group in
+                        let title = controller.library[group.pageId]?.journalDay != nil
+                            ? settings.dateFormat.format(group.pageTitle)
+                            : group.pageTitle
                         VStack(alignment: .leading, spacing: 2) {
-                            SourcePageLabel(title: group.pageTitle) {
+                            SourcePageLabel(title: title) {
                                 controller.openPage(id: group.pageId)
                             }
                             .equatable()

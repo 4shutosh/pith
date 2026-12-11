@@ -22,6 +22,7 @@ public final class DocumentSession: ObservableObject {
     @Published public private(set) var focusRequestSeq: UInt64 = 0
     @Published public private(set) var insertTableSeq: UInt64 = 0
     @Published public private(set) var blurRequestSeq: UInt64 = 0
+    @Published public private(set) var scrollRequest: AnchorRequest?
     public private(set) var isEditing = false
     public let editingBegan = PassthroughSubject<Void, Never>()
     public private(set) var draftText = ""
@@ -91,6 +92,8 @@ public final class DocumentSession: ObservableObject {
                 if self.adopt(doc) {
                     self.host?.notice(Self.conflictNotice)
                 }
+            } catch FfiError.Core(code: "not_found", _), FfiError.Core(code: "deleted_entity", _) {
+                return
             } catch {
                 self.host?.report(error)
             }
@@ -138,7 +141,9 @@ public final class DocumentSession: ObservableObject {
         do {
             let caret = try save(pageId: pageId, host: host, adoptingProjection: adoptingProjection, exactEdit: exactEdit)
             return (true, caret)
-        } catch FfiError.Core(code: "version_mismatch", _) {
+        } catch FfiError.Core(code: "version_mismatch", _),
+                FfiError.Core(code: "not_found", _),
+                FfiError.Core(code: "deleted_entity", _) {
             do {
                 let overlapped = adopt(try graph.readDocument(pageId: pageId))
                 let caret = try save(pageId: pageId, host: host, adoptingProjection: adoptingProjection)
@@ -146,6 +151,8 @@ public final class DocumentSession: ObservableObject {
                     host.notice(Self.conflictNotice)
                 }
                 return (true, caret)
+            } catch FfiError.Core(code: "not_found", _), FfiError.Core(code: "deleted_entity", _) {
+                return (false, nil)
             } catch {
                 host.report(error)
                 return (false, nil)
@@ -206,6 +213,11 @@ public final class DocumentSession: ObservableObject {
 
     func requestInsertTable() {
         insertTableSeq &+= 1
+    }
+
+    public func scroll(to offset: UInt32) {
+        let nextSeq = (scrollRequest?.seq ?? 0) &+ 1
+        scrollRequest = AnchorRequest(offset: offset, seq: nextSeq)
     }
 
     @discardableResult

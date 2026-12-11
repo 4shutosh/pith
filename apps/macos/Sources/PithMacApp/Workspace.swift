@@ -22,6 +22,7 @@ final class Workspace: ObservableObject {
     let primary: OutlinerController
     var paneArea: CGSize = .zero
     var paneFrame: CGRect = .zero
+    var onLocalWrite: (() -> Void)?
 
     private static let noRoomNotice = "No room to split here. Widen the window or close a pane."
 
@@ -80,7 +81,10 @@ final class Workspace: ObservableObject {
         return tab.layout.paneIds.lazy.map { self.controller(for: $0) }.first { $0.listScreen != .picker } ?? focused
     }
 
-    static func title(for controller: OutlinerController) -> String {
+    static func title(
+        for controller: OutlinerController,
+        dateFormat: JournalDateFormat? = nil
+    ) -> String {
         switch controller.listScreen {
         case .allPages: return "All pages"
         case .shortcuts: return "Keyboard shortcuts"
@@ -88,7 +92,11 @@ final class Workspace: ObservableObject {
         case .picker: return "New split"
         case .tasks: return "Tasks"
         case let .file(path): return (path as NSString).lastPathComponent
-        case nil: return controller.isJournalStream ? "Journals" : (controller.pageTitle ?? "New page")
+        case nil:
+            if controller.isJournalStream { return "Journals" }
+            guard let raw = controller.pageTitle else { return "New page" }
+            let format = dateFormat ?? AppSettings.shared.dateFormat
+            return controller.isShowingJournal ? format.format(raw) : raw
         }
     }
 
@@ -99,7 +107,7 @@ final class Workspace: ObservableObject {
             return true
         case .previousTab, .nextTab:
             return layout.tabs.count > 1
-        case .maximizePane:
+        case .maximizePane, .movePaneToTab, .unsplitTab:
             return tab.layout.paneIds.count > 1
         default:
             guard let direction = action.paneDirection, !tab.isMaximized else { return false }
@@ -115,6 +123,8 @@ final class Workspace: ObservableObject {
         case .splitDown: split(toward: .down)
         case .closePane: closeFocusedPane()
         case .maximizePane: layout.toggleMaximized()
+        case .movePaneToTab: detachPane(layout.focusedPane)
+        case .unsplitTab: unsplitTab(at: layout.activeIndex)
         default:
             if let direction = action.paneDirection {
                 moveFocus { $0.focus(toward: direction) }
@@ -247,6 +257,24 @@ final class Workspace: ObservableObject {
             moveFocus(placingCaret: false) { $0.focus(pane) }
         }
         layout.toggleMaximized()
+    }
+
+    @discardableResult
+    func detachPane(_ pane: UUID) -> Bool {
+        var detached = false
+        moveFocus(placingCaret: false) { detached = $0.detachPane(pane) }
+        return detached
+    }
+
+    @discardableResult
+    func unsplitTab(at index: Int) -> Bool {
+        var unsplit = false
+        moveFocus(placingCaret: false) { unsplit = $0.unsplitTab(at: index) }
+        return unsplit
+    }
+
+    func receiveExternalChanges() {
+        catchUp(visibleControllers)
     }
 
     func closeTab(at index: Int) {
@@ -535,6 +563,9 @@ final class Workspace: ObservableObject {
         defer { isBroadcasting = false }
         for controller in visibleControllers where controller !== source {
             controller.applyChanges(fromRemote: fromRemote)
+        }
+        if !fromRemote {
+            onLocalWrite?()
         }
     }
 

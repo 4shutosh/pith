@@ -754,6 +754,23 @@ struct OutlineBulletsIcon: View {
     }
 }
 
+struct TocIcon: View {
+    var body: some View {
+        Canvas { context, _ in
+            let style = StrokeStyle(lineWidth: 1.25, lineCap: .round)
+            var path = Path()
+            path.move(to: CGPoint(x: 2.25, y: 3.5))
+            path.addLine(to: CGPoint(x: 11.75, y: 3.5))
+            path.move(to: CGPoint(x: 4.5, y: 7.0))
+            path.addLine(to: CGPoint(x: 11.75, y: 7.0))
+            path.move(to: CGPoint(x: 4.5, y: 10.5))
+            path.addLine(to: CGPoint(x: 9.75, y: 10.5))
+            context.stroke(path, with: .foreground, style: style)
+        }
+        .frame(width: 14, height: 14)
+    }
+}
+
 struct TreeIcon: View {
     var body: some View {
         Canvas { context, size in
@@ -837,6 +854,42 @@ struct PaneExpandIcon: View {
                 path.move(to: CGPoint(x: lo, y: hi))
                 path.addLine(to: CGPoint(x: lo + reach, y: hi - reach))
             }
+            context.stroke(path, with: .foreground, style: style)
+        }
+        .frame(width: 14, height: 14)
+    }
+}
+
+struct DetachPaneIcon: View {
+    var body: some View {
+        Canvas { context, _ in
+            let style = StrokeStyle(lineWidth: 1.25, lineCap: .round, lineJoin: .round)
+            var path = Path()
+            path.move(to: CGPoint(x: 6.5, y: 2.5))
+            path.addLine(to: CGPoint(x: 3.5, y: 2.5))
+            path.addCurve(
+                to: CGPoint(x: 2.5, y: 3.5),
+                control1: CGPoint(x: 2.9, y: 2.5),
+                control2: CGPoint(x: 2.5, y: 2.9)
+            )
+            path.addLine(to: CGPoint(x: 2.5, y: 10.5))
+            path.addCurve(
+                to: CGPoint(x: 3.5, y: 11.5),
+                control1: CGPoint(x: 2.5, y: 11.1),
+                control2: CGPoint(x: 2.9, y: 11.5)
+            )
+            path.addLine(to: CGPoint(x: 10.5, y: 11.5))
+            path.addCurve(
+                to: CGPoint(x: 11.5, y: 10.5),
+                control1: CGPoint(x: 11.1, y: 11.5),
+                control2: CGPoint(x: 11.5, y: 11.1)
+            )
+            path.addLine(to: CGPoint(x: 11.5, y: 7.5))
+            path.move(to: CGPoint(x: 8.5, y: 2.5))
+            path.addLine(to: CGPoint(x: 11.5, y: 2.5))
+            path.addLine(to: CGPoint(x: 11.5, y: 5.5))
+            path.move(to: CGPoint(x: 11.5, y: 2.5))
+            path.addLine(to: CGPoint(x: 6.75, y: 7.25))
             context.stroke(path, with: .foreground, style: style)
         }
         .frame(width: 14, height: 14)

@@ -121,12 +121,19 @@ public final class AppSettings: ObservableObject {
         }
     }
 
+    @Published public var showTableOfContents: Bool {
+        didSet {
+            defaults.set(showTableOfContents, forKey: showTableOfContentsKey)
+        }
+    }
+
     private let defaults: UserDefaults
     private let taskMarkStyleKey = "pith.taskMarkStyle"
     private let accentKey = "pith.accent"
     private let surfaceKey = "pith.surface"
     private let dateFormatKey = "pith.dateFormat"
     private let linkBracketsKey = "pith.showLinkBrackets"
+    private let showTableOfContentsKey = "pith.showTableOfContents"
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -134,11 +141,13 @@ public final class AppSettings: ObservableObject {
         let storedSurface = defaults.string(forKey: surfaceKey).flatMap(SurfaceStyle.init(rawValue:)) ?? .warm
         let storedDate = defaults.string(forKey: dateFormatKey).flatMap(JournalDateFormat.init(rawValue:)) ?? .iso
         let storedBrackets = defaults.object(forKey: linkBracketsKey) as? Bool ?? true
+        let storedToc = defaults.object(forKey: showTableOfContentsKey) as? Bool ?? true
         self.accent = storedAccent
         self.surface = storedSurface
         self.dateFormat = storedDate
         self.showLinkBrackets = storedBrackets
         self.taskMarkStyle = defaults.string(forKey: taskMarkStyleKey).flatMap(TaskMarkStyle.init(rawValue:)) ?? .arc
+        self.showTableOfContents = storedToc
         Theme.currentAccent = storedAccent
         Theme.currentSurface = storedSurface
     }
@@ -153,6 +162,7 @@ public final class AppSettings: ObservableObject {
         dateFormat = .iso
         showLinkBrackets = true
         taskMarkStyle = .arc
+        showTableOfContents = true
     }
 }
 

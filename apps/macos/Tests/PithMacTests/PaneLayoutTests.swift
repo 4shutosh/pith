@@ -444,4 +444,61 @@ final class PaneLayoutTests: XCTestCase {
         assertRect(frames[b], 880, 0, 280, 400)
         assertRect(frames[c], 1160, 0, 840, 400)
     }
+
+    func testDetachPaneMovesPaneIntoAdjacentTabAndClearsMaximizeWhenSinglePaneRemains() {
+        let size = CGSize(width: 1200, height: 700)
+        var workspace = WorkspaceLayout(tab: tab1, pane: a)
+        XCTAssertFalse(workspace.detachPane(a))
+
+        XCTAssertNil(workspace.split(toward: .right, adding: b, in: size))
+        XCTAssertNil(workspace.split(toward: .down, adding: c, in: size))
+        XCTAssertEqual(workspace.activeTab.layout.paneIds, [a, b, c])
+
+        XCTAssertTrue(workspace.detachPane(b))
+        XCTAssertEqual(workspace.tabs.count, 2)
+        XCTAssertEqual(workspace.activeIndex, 1)
+        XCTAssertEqual(workspace.focusedPane, b)
+        XCTAssertEqual(workspace.tabs[0].layout.paneIds, [a, c])
+        XCTAssertEqual(workspace.tabs[1].layout.paneIds, [b])
+
+        workspace.selectTab(at: 0)
+        workspace.toggleMaximized()
+        XCTAssertTrue(workspace.tabs[0].isMaximized)
+        XCTAssertTrue(workspace.detachPane(c))
+        XCTAssertEqual(workspace.tabs.count, 3)
+        XCTAssertEqual(workspace.activeIndex, 1)
+        XCTAssertEqual(workspace.focusedPane, c)
+        XCTAssertEqual(workspace.tabs[0].layout.paneIds, [a])
+        XCTAssertFalse(workspace.tabs[0].isMaximized)
+        XCTAssertEqual(workspace.tabs[1].layout.paneIds, [c])
+        XCTAssertEqual(workspace.tabs[2].layout.paneIds, [b])
+    }
+
+    func testUnsplitTabExpandsPanesIntoIndividualTabsPreservingFocusAndActiveTab() {
+        let size = CGSize(width: 1200, height: 700)
+        var workspace = WorkspaceLayout(tab: tab1, pane: a)
+        XCTAssertFalse(workspace.unsplitTab(at: 0))
+
+        XCTAssertNil(workspace.split(toward: .right, adding: b, in: size))
+        XCTAssertNil(workspace.split(toward: .down, adding: c, in: size))
+        workspace.focus(b)
+        workspace.addTab(id: tab2, pane: d)
+
+        XCTAssertTrue(workspace.unsplitTab(at: 0))
+        XCTAssertEqual(workspace.tabs.count, 4)
+        XCTAssertEqual(workspace.tabs.map { $0.layout.paneIds }, [[a], [b], [c], [d]])
+        XCTAssertEqual(workspace.activeTab.id, tab2)
+        XCTAssertEqual(workspace.activeIndex, 3)
+        XCTAssertEqual(workspace.tabs[1].id, tab1)
+
+        var activeSplit = WorkspaceLayout(tab: tab1, pane: a)
+        XCTAssertNil(activeSplit.split(toward: .right, adding: b, in: size))
+        XCTAssertNil(activeSplit.split(toward: .down, adding: c, in: size))
+        activeSplit.focus(b)
+        XCTAssertTrue(activeSplit.unsplitTab(at: 0))
+        XCTAssertEqual(activeSplit.tabs.map { $0.layout.paneIds }, [[a], [b], [c]])
+        XCTAssertEqual(activeSplit.activeIndex, 1)
+        XCTAssertEqual(activeSplit.focusedPane, b)
+        XCTAssertEqual(activeSplit.activeTab.id, tab1)
+    }
 }

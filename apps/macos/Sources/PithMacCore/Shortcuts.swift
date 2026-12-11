@@ -224,6 +224,7 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
     case deletePage
     case toggleLinkedReferences
     case toggleUnlinkedReferences
+    case toggleTableOfContents
     case copyPageLink
     case toggleTrackedTag
     case setDefaultTag
@@ -263,6 +264,7 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
     case openSettings
     case newTree
     case openTree
+    case newWindow
     case newTab
     case previousTab
     case nextTab
@@ -270,6 +272,8 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
     case splitDown
     case closePane
     case maximizePane
+    case movePaneToTab
+    case unsplitTab
     case focusPaneLeft
     case focusPaneRight
     case focusPaneUp
@@ -290,6 +294,7 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
     public var isPaneAction: Bool {
         switch self {
         case .newTab, .previousTab, .nextTab, .splitRight, .splitDown, .closePane, .maximizePane,
+             .movePaneToTab, .unsplitTab,
              .focusPaneLeft, .focusPaneRight, .focusPaneUp, .focusPaneDown:
             return true
         default:
@@ -328,6 +333,7 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .deletePage: return "Delete Page…"
         case .toggleLinkedReferences: return "Toggle Linked References"
         case .toggleUnlinkedReferences: return "Toggle Unlinked References"
+        case .toggleTableOfContents: return "Toggle Table of Contents"
         case .copyPageLink: return "Copy Page Link"
         case .importLogseqGraph: return "Import Logseq Graph…"
         case .importMarkdown: return "Import Markdown…"
@@ -358,6 +364,7 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .openSettings: return "Settings"
         case .newTree: return "New Tree…"
         case .openTree: return "Open Tree…"
+        case .newWindow: return "New Window"
         case .newTab: return "New Tab"
         case .previousTab: return "Previous Tab"
         case .nextTab: return "Next Tab"
@@ -365,6 +372,8 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .splitDown: return "Split Down"
         case .closePane: return "Close Pane"
         case .maximizePane: return "Maximize Pane"
+        case .movePaneToTab: return "Move Pane to New Tab"
+        case .unsplitTab: return "Unsplit Tab into Tabs"
         case .focusPaneLeft: return "Focus Pane on the Left"
         case .focusPaneRight: return "Focus Pane on the Right"
         case .focusPaneUp: return "Focus Pane Above"
@@ -403,6 +412,7 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .deletePage: return "remove trash"
         case .toggleLinkedReferences: return "backlinks linked references show hide"
         case .toggleUnlinkedReferences: return "mentions unlinked references show hide"
+        case .toggleTableOfContents: return "toc table of contents outline headings minimap show hide"
         case .copyPageLink: return "copy link wikilink clipboard"
         case .importLogseqGraph: return "import logseq db sqlite graph migrate"
         case .importMarkdown: return "import markdown md obsidian folder files document"
@@ -433,6 +443,7 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .openSettings: return "settings preferences theme accent color date format trees database"
         case .newTree: return "tree database db graph workspace create new switch"
         case .openTree: return "tree database db graph workspace open choose switch file"
+        case .newWindow: return "window new separate multi dual screen"
         case .newTab: return "tab open add workspace page search"
         case .previousTab: return "tab switch left before"
         case .nextTab: return "tab switch right after"
@@ -440,6 +451,8 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .splitDown: return "split pane stack horizontal row below view"
         case .closePane: return "close pane tab split window remove"
         case .maximizePane: return "maximize zoom pane fill restore fullscreen split"
+        case .movePaneToTab: return "detach pop out extract pane tab unsplit"
+        case .unsplitTab: return "unsplit separate break apart panes tabs"
         case .focusPaneLeft: return "pane focus move switch left split"
         case .focusPaneRight: return "pane focus move switch right split"
         case .focusPaneUp: return "pane focus move switch up above split"
@@ -453,7 +466,7 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
              .goBack, .goForward, .previousDay, .nextDay:
             return .navigation
         case .newPage, .focusEditor, .findInPage, .expandAll, .collapseAll, .zoomIn, .zoomOut, .toggleFavorite,
-             .renamePage, .deletePage, .toggleLinkedReferences, .toggleUnlinkedReferences, .copyPageLink,
+             .renamePage, .deletePage, .toggleLinkedReferences, .toggleUnlinkedReferences, .toggleTableOfContents, .copyPageLink,
              .toggleTrackedTag, .setDefaultTag, .addTagToSidebar, .editTaskTags, .markTaskWaiting, .cancelTask,
              .importLogseqGraph, .importMarkdown, .exportMarkdown, .convertToDocument, .convertToOutline, .insertTable,
              .openMarkdownFile, .revealFileInFinder, .copyFilePath, .toggleFileOutline, .makeDefaultMarkdownViewer:
@@ -463,8 +476,9 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
             return .editing
         case .moveSelectionUp, .moveSelectionDown, .cycleSelectedTasks, .expandSelection:
             return .selection
-        case .toggleSidebar, .toggleTheme, .openSettings, .newTree, .openTree,
+        case .toggleSidebar, .toggleTheme, .openSettings, .newTree, .openTree, .newWindow,
              .newTab, .previousTab, .nextTab, .splitRight, .splitDown, .closePane, .maximizePane,
+             .movePaneToTab, .unsplitTab,
              .focusPaneLeft, .focusPaneRight, .focusPaneUp, .focusPaneDown:
             return .window
         }
@@ -510,6 +524,7 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .deletePage: return nil
         case .toggleLinkedReferences: return nil
         case .toggleUnlinkedReferences: return nil
+        case .toggleTableOfContents: return nil
         case .copyPageLink: return nil
         case .importLogseqGraph: return nil
         case .importMarkdown: return nil
@@ -542,6 +557,8 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .splitDown: return KeyCombo(.character("d"), [.command, .shift])
         case .closePane: return KeyCombo(.character("w"), [.command])
         case .maximizePane: return KeyCombo(.returnKey, [.command, .shift])
+        case .movePaneToTab, .unsplitTab: return nil
+        case .newWindow: return KeyCombo(.character("n"), [.command, .shift])
         case .focusPaneLeft: return KeyCombo(.left, [.command, .option])
         case .focusPaneRight: return KeyCombo(.right, [.command, .option])
         case .focusPaneUp: return KeyCombo(.up, [.command, .option])

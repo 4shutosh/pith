@@ -15,7 +15,27 @@ struct OutlinerView: View {
     let contentWidth: CGFloat
     @State private var renameDraft = ""
     @State private var rowRegistry = OutlinerRowRegistry()
+    @State private var isTocPinnedOpen = false
+    @State private var activeTocIndex = 0
+    @State private var tocScrollRequest: (blockId: String, seq: UInt64)?
     @FocusState private var titleFieldFocused: Bool
+
+    private var paneWidth: CGFloat {
+        contentWidth + contentLeading * 2
+    }
+
+    private var tocHeadings: [TocHeading] {
+        guard settings.showTableOfContents,
+              controller.zoomedBlockId == nil,
+              !controller.isJournalStream else {
+            return []
+        }
+        if controller.isDocumentPage {
+            guard let view = controller.document.view else { return [] }
+            return PageTableOfContents.fromDocument(view: view)
+        }
+        return PageTableOfContents.fromOutline(rows: controller.rows)
+    }
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
@@ -65,7 +85,37 @@ struct OutlinerView: View {
                             proxy.scrollTo(request.blockId, anchor: .center)
                         }
                     }
+                    .onChange(of: tocScrollRequest?.seq) { _ in
+                        guard let request = tocScrollRequest else { return }
+                        if !rowRegistry.reveal(request.blockId) {
+                            proxy.scrollTo(request.blockId, anchor: .top)
+                        }
+                    }
                 }
+            }
+
+            let headings = tocHeadings
+            if MarkdownOutline.showsMinimap(paneWidth: paneWidth, headingCount: headings.count) {
+                OutlineMinimap(
+                    items: headings.map { OutlineMinimapItem(id: $0.id, level: $0.level, title: $0.title) },
+                    activeIndex: min(activeTocIndex, max(headings.count - 1, 0)),
+                    isPinnedOpen: $isTocPinnedOpen,
+                    onSelect: { index in
+                        guard headings.indices.contains(index) else { return }
+                        activeTocIndex = index
+                        isTocPinnedOpen = false
+                        let heading = headings[index]
+                        if let offset = heading.documentOffset {
+                            controller.document.scroll(to: offset)
+                        } else {
+                            let nextSeq = (tocScrollRequest?.seq ?? 0) &+ 1
+                            tocScrollRequest = (heading.blockId, nextSeq)
+                        }
+                    }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .padding(.leading, 14)
+                .zIndex(4)
             }
 
             if find.isOpen {
@@ -77,6 +127,16 @@ struct OutlinerView: View {
             }
         }
         .animation(Motion.fast, value: find.isOpen)
+        .onChange(of: controller.focusedBlockId) { focusedId in
+            let headings = tocHeadings
+            if let focusedId, let idx = headings.firstIndex(where: { $0.blockId == focusedId }) {
+                activeTocIndex = idx
+            }
+        }
+        .onChange(of: controller.selectedPageId) { _ in
+            activeTocIndex = 0
+            isTocPinnedOpen = false
+        }
         .keyScope(.screen) { handleKey($0) }
         .environment(\.openURL, OpenURLAction { url in
             if let action = BlockLinkURL.parse(url) {

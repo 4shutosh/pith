@@ -6,10 +6,12 @@ import SwiftUI
 
 final class DocumentTextView: EditorTextView {
     var onEditingChange: ((Bool) -> Void)?
+    var onInteract: (() -> Void)?
 
     override func becomeFirstResponder() -> Bool {
         let accepted = super.becomeFirstResponder()
         if accepted {
+            onInteract?()
             onEditingChange?(true)
         }
         return accepted
@@ -479,6 +481,7 @@ final class DocumentTextView: EditorTextView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        onInteract?()
         dismissHoverPreview()
         let point = convert(event.locationInWindow, from: nil)
         if event.modifierFlags.contains(.command) || linksActive(at: point), openLink(at: point) {
@@ -630,6 +633,15 @@ struct DocumentEditorView: NSViewRepresentable {
                 view.window?.makeFirstResponder(nil)
             }
         }
+
+        if let request = controller.document.scrollRequest,
+           context.coordinator.lastScrollSeq != request.seq {
+            context.coordinator.lastScrollSeq = request.seq
+            let location = TextOffsets.utf16(fromScalar: Int(request.offset), in: view.string)
+            let range = NSRange(location: min(location, (view.string as NSString).length), length: 0)
+            view.scrollRangeToVisible(range)
+            view.setSelectedRange(range)
+        }
     }
 
     struct FindSignature: Equatable {
@@ -649,6 +661,7 @@ struct DocumentEditorView: NSViewRepresentable {
         var lastFocusSeq: UInt64 = 0
         var lastBlurSeq: UInt64 = 0
         var lastInsertTableSeq: UInt64 = 0
+        var lastScrollSeq: UInt64 = 0
         var lastColorScheme: ColorScheme?
         var lastFind: FindSignature?
         private var isApplyingProgrammatically = false
@@ -702,8 +715,21 @@ struct DocumentEditorView: NSViewRepresentable {
             }
             view.onListIndent = { [weak self, weak view] outdent in
                 guard let self, let view,
-                      let paragraph = self.paragraphs.slot(containing: view.selectedRange().location)?.range else { return false }
-                return view.indentListLines(in: paragraph, outdent: outdent)
+                      let slot = self.paragraphs.slot(containing: view.selectedRange().location) else { return false }
+                if slot.depth > 0 {
+                    let selection = view.selectedRange()
+                    let caretInSlot = max(0, selection.location - slot.range.location)
+                    if self.controller.indentDocumentBlock(slot.blockId, outdent: outdent),
+                       let updated = self.paragraphs.slot(for: slot.blockId) {
+                        let target = min(updated.range.location + caretInSlot, NSMaxRange(updated.range))
+                        view.setSelectedRange(NSRange(location: target, length: 0))
+                    }
+                    return true
+                }
+                if view.indentListLines(in: slot.range, outdent: outdent) {
+                    return true
+                }
+                return outdent
             }
             view.onGapInsertion = { [weak self] range in
                 self?.paragraphs.isBetweenParagraphs(range) ?? false

@@ -7,6 +7,7 @@ public enum PageActionIcon: Equatable {
     case tag
     case linkedRefs
     case unlinkedRefs
+    case tableOfContents
     case collapseAll
     case search
     case rename
@@ -61,7 +62,8 @@ public struct PageActionMenuSection: Equatable, Identifiable {
 public enum PageActionMenuBuilder {
     @MainActor
     public static func sections(
-        controller: OutlinerController
+        controller: OutlinerController,
+        showTableOfContents: Bool = true
     ) -> [PageActionMenuSection] {
         if controller.listScreen?.filePath != nil {
             return [
@@ -125,6 +127,7 @@ public enum PageActionMenuBuilder {
 
         let canToggleLinked = controller.isAvailable(.toggleLinkedReferences)
         let canToggleUnlinked = controller.isAvailable(.toggleUnlinkedReferences)
+        let canToggleToc = controller.isAvailable(.toggleTableOfContents)
         let showLinked = page?.showLinkedRefs ?? true
         let showUnlinked = page?.showUnlinkedRefs ?? true
 
@@ -172,6 +175,14 @@ public enum PageActionMenuBuilder {
                     isEnabled: canToggleUnlinked,
                     isChecked: showUnlinked && canToggleUnlinked,
                     badgeCount: unlinkedCount > 0 && canToggleUnlinked ? unlinkedCount : nil,
+                    keepsMenuOpen: true
+                ),
+                PageActionMenuItem(
+                    action: .toggleTableOfContents,
+                    title: "Show Table of Contents",
+                    icon: .tableOfContents,
+                    isEnabled: canToggleToc,
+                    isChecked: showTableOfContents && canToggleToc,
                     keepsMenuOpen: true
                 ),
                 PageActionMenuItem(

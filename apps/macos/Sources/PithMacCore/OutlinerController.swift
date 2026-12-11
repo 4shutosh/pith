@@ -458,6 +458,9 @@ public final class OutlinerController: ObservableObject {
                 try reloadJournals()
                 forgetDeletedPages(changes.pages)
             }
+            if try leaveDeletedViewIfNeeded() {
+                return
+            }
             try resolvePendingJournal()
             try loadVisible()
             try refreshPageExtras(unlinked: true)
@@ -1237,12 +1240,13 @@ public final class OutlinerController: ObservableObject {
         case .deletePage: return editablePage
         case .toggleLinkedReferences: return listScreen == nil && !isJournalStream && currentPage != nil
         case .toggleUnlinkedReferences: return editablePage
+        case .toggleTableOfContents: return listScreen == nil && !isJournalStream && currentPage != nil
         case .copyPageLink: return onPage && !isJournalStream && currentPage != nil
         case .previousDay, .nextDay: return isShowingJournal
         case .goBack: return canGoBack || zoomedBlockId != nil
         case .goForward: return canGoForward
         case .openPalette, .goToToday, .openJournals, .openAllPages, .openTasks, .searchShortcuts, .openShortcuts,
-             .openSettings, .toggleSidebar, .toggleTheme, .newTree, .openTree:
+             .openSettings, .toggleSidebar, .toggleTheme, .newTree, .openTree, .newWindow:
             return true
         case .toggleTrackedTag: return tagActionPage != nil
         case .setDefaultTag: return tagActionPage.map { !$0.defaultTag } ?? false
@@ -1262,6 +1266,7 @@ public final class OutlinerController: ObservableObject {
         case .moveSelectionUp, .moveSelectionDown, .cycleSelectedTasks, .expandSelection:
             return hasBlockSelection
         case .newTab, .previousTab, .nextTab, .splitRight, .splitDown, .closePane, .maximizePane,
+             .movePaneToTab, .unsplitTab,
              .focusPaneLeft, .focusPaneRight, .focusPaneUp, .focusPaneDown:
             return paneActionAvailable?(action) ?? false
         }
@@ -1317,9 +1322,11 @@ public final class OutlinerController: ObservableObject {
         case .expandSelection: expandSelection()
         case .openPalette, .searchShortcuts, .toggleSidebar, .toggleTheme, .cycleTask, .bold, .italic, .strikethrough,
              .highlight, .moveBlockUp, .moveBlockDown, .toggleBlockCollapse, .copyBlockMarkdown, .copyPageLink,
-             .importLogseqGraph, .importMarkdown, .exportMarkdown, .newTree, .openTree,
+             .toggleTableOfContents,
+             .importLogseqGraph, .importMarkdown, .exportMarkdown, .newTree, .openTree, .newWindow,
              .openMarkdownFile, .makeDefaultMarkdownViewer, .revealFileInFinder, .copyFilePath,
              .newTab, .previousTab, .nextTab, .splitRight, .splitDown, .closePane, .maximizePane,
+             .movePaneToTab, .unsplitTab,
              .focusPaneLeft, .focusPaneRight, .focusPaneUp, .focusPaneDown:
             break
         }
@@ -2241,6 +2248,8 @@ public final class OutlinerController: ObservableObject {
                     rebase(on: saved)
                 }
             }
+        } catch FfiError.Core(code: "not_found", _), FfiError.Core(code: "deleted_entity", _) {
+            applyChanges()
         } catch {
             report(error)
         }
@@ -2322,6 +2331,27 @@ public final class OutlinerController: ObservableObject {
         command {
             try graph.outdentBlock(blockId: blockId, baseVersion: draftBaseVersion, meta: meta("outdent block"))
         }
+    }
+
+    @discardableResult
+    public func indentDocumentBlock(_ blockId: String, outdent: Bool) -> Bool {
+        document.flush()
+        guard let pageId = selectedPageId,
+              let paragraph = document.view?.paragraphs.first(where: { $0.blockId == blockId }) else {
+            return false
+        }
+        var changed = false
+        run {
+            let outcome: FfiEditOutcome? = outdent
+                ? try graph.outdentBlock(blockId: blockId, baseVersion: paragraph.version, meta: meta("outdent block"))
+                : try graph.indentBlock(blockId: blockId, baseVersion: paragraph.version, meta: meta("indent block"))
+            if outcome != nil {
+                changed = true
+                _ = try document.open(pageId: pageId)
+                applyChanges()
+            }
+        }
+        return changed
     }
 
     public func moveFocusUp(column: Int) {

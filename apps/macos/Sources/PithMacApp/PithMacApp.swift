@@ -6,7 +6,7 @@ import PithMacCore
 import SwiftUI
 
 struct ContentView: View {
-    @ObservedObject var controller: OutlinerController
+    let controller: OutlinerController
     @ObservedObject var shortcuts: ShortcutStore
     @ObservedObject var settings: AppSettings = .shared
     let bootstrap: AppBootstrap?
@@ -16,15 +16,10 @@ struct ContentView: View {
     @Binding var sidebarCompact: Bool
     @Binding var sidebarPeek: Bool
     @Binding var themeMode: ThemeMode
-    @State private var isPeeking = false
-    @State private var trafficLightCenterY: CGFloat = EditorLayout.chromeHeight / 2
-    @State private var titleBarControlsLeading: CGFloat = 78
-    @State private var peekZones: Set<SidebarPeek.Zone> = []
+    var onNewWindow: (() -> Void)? = nil
+    var onBecomeKey: (() -> Void)? = nil
     @StateObject private var keyRouter: KeyRouter
     private let monitorSystemEvents: Bool
-    @State private var focusBeforePalette: String?
-    @State private var showPageActions = false
-    private let timer = Timer.publish(every: 1.0, on: .main, in: .default).autoconnect()
 
     init(
         controller: OutlinerController,
@@ -36,6 +31,8 @@ struct ContentView: View {
         sidebarCompact: Binding<Bool>,
         sidebarPeek: Binding<Bool>,
         themeMode: Binding<ThemeMode>,
+        onNewWindow: (() -> Void)? = nil,
+        onBecomeKey: (() -> Void)? = nil,
         keyRouter: KeyRouter? = nil,
         monitorSystemEvents: Bool = true
     ) {
@@ -48,9 +45,54 @@ struct ContentView: View {
         self._sidebarCompact = sidebarCompact
         self._sidebarPeek = sidebarPeek
         self._themeMode = themeMode
+        self.onNewWindow = onNewWindow
+        self.onBecomeKey = onBecomeKey
         self._keyRouter = StateObject(wrappedValue: keyRouter ?? KeyRouter())
         self.monitorSystemEvents = monitorSystemEvents
     }
+
+    var body: some View {
+        ActiveWorkspaceView(
+            controller: workspace.focusedController,
+            shortcuts: shortcuts,
+            settings: settings,
+            bootstrap: bootstrap,
+            workspace: workspace,
+            showSearch: $showSearch,
+            showSidebar: $showSidebar,
+            sidebarCompact: $sidebarCompact,
+            sidebarPeek: $sidebarPeek,
+            themeMode: $themeMode,
+            onNewWindow: onNewWindow,
+            onBecomeKey: onBecomeKey,
+            keyRouter: keyRouter,
+            monitorSystemEvents: monitorSystemEvents
+        )
+    }
+}
+
+private struct ActiveWorkspaceView: View {
+    @ObservedObject var controller: OutlinerController
+    @ObservedObject var shortcuts: ShortcutStore
+    @ObservedObject var settings: AppSettings
+    let bootstrap: AppBootstrap?
+    @ObservedObject var workspace: Workspace
+    @Binding var showSearch: Bool
+    @Binding var showSidebar: Bool
+    @Binding var sidebarCompact: Bool
+    @Binding var sidebarPeek: Bool
+    @Binding var themeMode: ThemeMode
+    let onNewWindow: (() -> Void)?
+    let onBecomeKey: (() -> Void)?
+    let keyRouter: KeyRouter
+    let monitorSystemEvents: Bool
+    @State private var isPeeking = false
+    @State private var trafficLightCenterY: CGFloat = EditorLayout.chromeHeight / 2
+    @State private var titleBarControlsLeading: CGFloat = 78
+    @State private var peekZones: Set<SidebarPeek.Zone> = []
+    @State private var focusBeforePalette: String?
+    @State private var showPageActions = false
+    private let timer = Timer.publish(every: 1.0, on: .main, in: .default).autoconnect()
 
     private static let sidebarWidth = EditorLayout.sidebarWidth
     private static let minimumTopBarHeight: CGFloat = EditorLayout.chromeHeight
@@ -86,6 +128,9 @@ struct ContentView: View {
                 controlsLeadingX: $titleBarControlsLeading,
                 onWindow: { window in
                     keyRouter.targetWindow = window
+                    if window.isKeyWindow {
+                        onBecomeKey?()
+                    }
                 }
             )
         )
@@ -278,7 +323,7 @@ struct ContentView: View {
                         unlinked: controller.unlinked,
                         shortcuts: shortcuts,
                         isSplit: workspace.layout.activeTab.layout.paneIds.count > 1,
-                        pageTitle: Workspace.title(for: controller),
+                        pageTitle: Workspace.title(for: controller, dateFormat: settings.dateFormat),
                         onPerform: { action in performer.perform(action) },
                         onDismiss: {
                             withAnimation(Motion.fast) { showPageActions = false }
@@ -353,6 +398,10 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             pollExternalChanges()
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { notification in
+            guard let window = notification.object as? NSWindow, window === keyRouter.targetWindow else { return }
+            onBecomeKey?()
+        }
         .confirmationDialog(
             "Delete page “\(controller.pendingPageDelete?.title ?? "")”?",
             isPresented: Binding(
@@ -414,6 +463,7 @@ struct ContentView: View {
             sidebarPeek: $sidebarPeek,
             themeMode: $themeMode,
             showSearch: $showSearch,
+            onNewWindow: onNewWindow,
             onDismissPalette: { dismissPalette(restoreFocus: true) }
         )
     }
@@ -502,10 +552,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 @MainActor
+final class WindowChromeState: ObservableObject {
+    @Published var showSearch = false
+    @Published var sidebarCompact = false
+    @Published var sidebarPeek = false
+}
+
+@MainActor
 final class AppBootstrap: ObservableObject {
     @Published var controller: OutlinerController?
     @Published private(set) var workspace: Workspace?
     private var workspaceChanges: AnyCancellable?
+    private var primaryWindowId: UUID?
+    private var secondaryWorkspaces: [UUID: Workspace] = [:]
+    private weak var keyWorkspace: Workspace?
+    private weak var keyChrome: WindowChromeState?
+    private let fallbackChrome = WindowChromeState()
     @Published var controllerId: UUID = UUID()
     @Published var startupError: String?
     @Published var switchError: String?
@@ -665,16 +727,99 @@ final class AppBootstrap: ObservableObject {
         controller?.flushDraft()
         controller?.sync.stop()
         let nextWorkspace = Workspace(primary: next, sessionStore: sessionStore, treePath: path)
-        workspaceChanges = nextWorkspace.$layout
+        nextWorkspace.onLocalWrite = { [weak self, weak nextWorkspace] in
+            guard let self, let source = nextWorkspace else { return }
+            self.broadcastToOtherWindows(from: source)
+        }
+        observeActiveWorkspace(nextWorkspace)
+        for secondary in secondaryWorkspaces.values {
+            secondary.flushDrafts()
+        }
+        secondaryWorkspaces.removeAll()
+        primaryWindowId = nil
+        workspace = nextWorkspace
+        keyWorkspace = nextWorkspace
+        controller = next
+        controllerId = UUID()
+    }
+
+    private func observeActiveWorkspace(_ ws: Workspace?) {
+        workspaceChanges = ws?.$layout
             .map { MenuShape(focusedPane: $0.focusedPane, tabs: $0.tabs.count, panes: $0.activeTab.layout.paneIds.count, isMaximized: $0.activeTab.isMaximized) }
             .removeDuplicates()
             .dropFirst()
             .sink { [weak self] _ in
                 self?.objectWillChange.send()
             }
-        workspace = nextWorkspace
-        controller = next
-        controllerId = UUID()
+    }
+
+    var activeWorkspace: Workspace? {
+        keyWorkspace ?? workspace
+    }
+
+    var activeChrome: WindowChromeState {
+        keyChrome ?? fallbackChrome
+    }
+
+    func claimWorkspace(for windowId: UUID) -> Workspace? {
+        if primaryWindowId == nil || primaryWindowId == windowId {
+            primaryWindowId = windowId
+            return workspace
+        }
+        if let existing = secondaryWorkspaces[windowId] {
+            return existing
+        }
+        guard let primary = controller, let sibling = try? primary.makeSibling() else {
+            return workspace
+        }
+        let created = Workspace(primary: sibling)
+        created.onLocalWrite = { [weak self, weak created] in
+            guard let self, let source = created else { return }
+            self.broadcastToOtherWindows(from: source)
+        }
+        secondaryWorkspaces[windowId] = created
+        return created
+    }
+
+    func releaseWindow(_ windowId: UUID) {
+        if primaryWindowId == windowId {
+            workspace?.saveSession()
+            workspace?.flushDrafts()
+            primaryWindowId = nil
+            return
+        }
+        if let removed = secondaryWorkspaces.removeValue(forKey: windowId) {
+            removed.flushDrafts()
+            if keyWorkspace === removed {
+                keyWorkspace = workspace
+                keyChrome = nil
+                observeActiveWorkspace(workspace)
+                objectWillChange.send()
+            }
+        }
+    }
+
+    func activate(workspace active: Workspace, chrome: WindowChromeState? = nil) {
+        let workspaceChanged = keyWorkspace !== active
+        let chromeChanged = chrome != nil && keyChrome !== chrome
+        guard workspaceChanged || chromeChanged else { return }
+        keyWorkspace = active
+        if let chrome {
+            keyChrome = chrome
+        }
+        if workspaceChanged {
+            observeActiveWorkspace(active)
+        }
+        objectWillChange.send()
+    }
+
+    private func broadcastToOtherWindows(from source: Workspace) {
+        if let main = workspace, main !== source {
+            main.receiveExternalChanges()
+        }
+        for other in secondaryWorkspaces.values where other !== source {
+            other.receiveExternalChanges()
+        }
     }
 }
 
@@ -744,76 +889,115 @@ struct StartupErrorView: View {
     }
 }
 
+private struct WindowSceneView: View {
+    @ObservedObject var bootstrap: AppBootstrap
+    @ObservedObject var shortcuts: ShortcutStore
+    let appDelegate: AppDelegate
+    @Binding var themeMode: ThemeMode
+    let onNewWindow: () -> Void
+    @State private var windowId = UUID()
+    @StateObject private var chrome = WindowChromeState()
+    @AppStorage("pith.showSidebar", store: AppDefaults.store) private var showSidebar = true
+    @State private var windowWorkspace: Workspace?
+
+    var body: some View {
+        let activeWorkspace = windowWorkspace ?? bootstrap.workspace
+        Group {
+            if let ws = activeWorkspace {
+                ContentView(
+                    controller: ws.focusedController,
+                    shortcuts: shortcuts,
+                    bootstrap: bootstrap,
+                    workspace: ws,
+                    showSearch: $chrome.showSearch,
+                    showSidebar: $showSidebar,
+                    sidebarCompact: $chrome.sidebarCompact,
+                    sidebarPeek: $chrome.sidebarPeek,
+                    themeMode: $themeMode,
+                    onNewWindow: onNewWindow,
+                    onBecomeKey: { bootstrap.activate(workspace: ws, chrome: chrome) }
+                )
+                .id(bootstrap.controllerId)
+            } else {
+                StartupErrorView(
+                    dbPath: bootstrap.dbPath,
+                    message: bootstrap.startupError ?? "Unknown error",
+                    trees: bootstrap.treeStore.trees,
+                    onRetry: { bootstrap.openGraph() },
+                    onSwitchTree: { bootstrap.switchTree($0) },
+                    onOpenTree: {
+                        TreeFilePanels.pickExistingTree { path in
+                            bootstrap.openExistingTree(path: path)
+                        }
+                    }
+                )
+            }
+        }
+        .frame(minWidth: EditorLayout.minimumWindowWidth, minHeight: EditorLayout.minimumWindowHeight)
+        .preferredColorScheme(themeMode.colorScheme)
+        .onAppear {
+            windowWorkspace = bootstrap.claimWorkspace(for: windowId)
+            if let ws = windowWorkspace {
+                bootstrap.activate(workspace: ws, chrome: chrome)
+            }
+            appDelegate.reopenMainWindow = onNewWindow
+            appDelegate.openFiles = { [weak bootstrap] paths in
+                guard let workspace = bootstrap?.activeWorkspace else { return false }
+                paths.forEach(workspace.openFile)
+                return true
+            }
+            NSApp.appearance = themeMode.appearance
+        }
+        .onDisappear {
+            bootstrap.releaseWindow(windowId)
+            windowWorkspace = nil
+        }
+        .onChange(of: bootstrap.controllerId) { _ in
+            windowWorkspace = bootstrap.claimWorkspace(for: windowId)
+            if let ws = windowWorkspace {
+                bootstrap.activate(workspace: ws, chrome: chrome)
+            }
+        }
+        .onChange(of: themeMode) { NSApp.appearance = $0.appearance }
+        .onChange(of: bootstrap.workspace == nil) { _ in appDelegate.deliverPendingFiles() }
+    }
+}
+
 @main
 struct PithMacApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @Environment(\.openWindow) private var openWindow
     @StateObject private var bootstrap = AppBootstrap()
     @ObservedObject private var shortcuts = ShortcutStore.shared
-    @State private var showSearch = false
     @AppStorage("pith.showSidebar", store: AppDefaults.store) private var showSidebar = true
-    @State private var sidebarCompact = false
-    @State private var sidebarPeek = false
     @AppStorage("pith.theme", store: AppDefaults.store) private var themeMode: ThemeMode = .system
 
     var body: some Scene {
-        Window("Pith", id: "main") {
-            Group {
-                if let controller = bootstrap.workspace?.focusedController ?? bootstrap.controller {
-                    ContentView(
-                        controller: controller,
-                        shortcuts: shortcuts,
-                        bootstrap: bootstrap,
-                        workspace: bootstrap.workspace,
-                        showSearch: $showSearch,
-                        showSidebar: $showSidebar,
-                        sidebarCompact: $sidebarCompact,
-                        sidebarPeek: $sidebarPeek,
-                        themeMode: $themeMode
-                    )
-                    .id(bootstrap.controllerId)
-                } else {
-                    StartupErrorView(
-                        dbPath: bootstrap.dbPath,
-                        message: bootstrap.startupError ?? "Unknown error",
-                        trees: bootstrap.treeStore.trees,
-                        onRetry: { bootstrap.openGraph() },
-                        onSwitchTree: { bootstrap.switchTree($0) },
-                        onOpenTree: {
-                            TreeFilePanels.pickExistingTree { path in
-                                bootstrap.openExistingTree(path: path)
-                            }
-                        }
-                    )
-                }
-            }
-                .frame(minWidth: EditorLayout.minimumWindowWidth, minHeight: EditorLayout.minimumWindowHeight)
-                .preferredColorScheme(themeMode.colorScheme)
-                .onAppear {
-                    appDelegate.reopenMainWindow = { openWindow(id: "main") }
-                    appDelegate.openFiles = { paths in
-                        guard let workspace = bootstrap.workspace else { return false }
-                        paths.forEach(workspace.openFile)
-                        return true
-                    }
-                    NSApp.appearance = themeMode.appearance
-                }
-                .onChange(of: themeMode) { NSApp.appearance = $0.appearance }
-                .onChange(of: bootstrap.workspace == nil) { _ in appDelegate.deliverPendingFiles() }
+        WindowGroup("Pith", id: "main") {
+            WindowSceneView(
+                bootstrap: bootstrap,
+                shortcuts: shortcuts,
+                appDelegate: appDelegate,
+                themeMode: $themeMode,
+                onNewWindow: { openWindow(id: "main") }
+            )
         }
         .windowStyle(.hiddenTitleBar)
         .commands {
-            if let controller = bootstrap.workspace?.focusedController ?? bootstrap.controller {
+            if let ws = bootstrap.activeWorkspace {
+                let chrome = bootstrap.activeChrome
                 AppCommands(
-                    controller: controller,
+                    controller: ws.focusedController,
+                    workspace: ws,
                     bootstrap: bootstrap,
                     treeStore: bootstrap.treeStore,
                     shortcuts: shortcuts,
-                    showSearch: $showSearch,
+                    showSearch: Binding(get: { chrome.showSearch }, set: { chrome.showSearch = $0 }),
                     showSidebar: $showSidebar,
-                    sidebarCompact: $sidebarCompact,
-                    sidebarPeek: $sidebarPeek,
-                    themeMode: $themeMode
+                    sidebarCompact: Binding(get: { chrome.sidebarCompact }, set: { chrome.sidebarCompact = $0 }),
+                    sidebarPeek: Binding(get: { chrome.sidebarPeek }, set: { chrome.sidebarPeek = $0 }),
+                    themeMode: $themeMode,
+                    onNewWindow: { openWindow(id: "main") }
                 )
             }
         }
@@ -822,6 +1006,7 @@ struct PithMacApp: App {
 
 struct AppCommands: Commands {
     let controller: OutlinerController
+    let workspace: Workspace
     @ObservedObject var bootstrap: AppBootstrap
     @ObservedObject var treeStore: TreeStore
     @ObservedObject var shortcuts: ShortcutStore
@@ -830,17 +1015,19 @@ struct AppCommands: Commands {
     @Binding var sidebarCompact: Bool
     @Binding var sidebarPeek: Bool
     @Binding var themeMode: ThemeMode
+    let onNewWindow: () -> Void
 
     private var performer: ActionPerformer {
         ActionPerformer(
             controller: controller,
             bootstrap: bootstrap,
-            workspace: bootstrap.workspace,
+            workspace: workspace,
             showSidebar: $showSidebar,
             sidebarCompact: $sidebarCompact,
             sidebarPeek: $sidebarPeek,
             themeMode: $themeMode,
-            showSearch: $showSearch
+            showSearch: $showSearch,
+            onNewWindow: onNewWindow
         )
     }
 
