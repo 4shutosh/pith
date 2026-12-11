@@ -59,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -468,7 +469,6 @@ fun PithApp(viewModel: PithViewModel) {
 private data class HeaderTitleState(
     val tab: MainTab,
     val title: String,
-    val subtitle: String,
     val journalSectionIndex: Int
 )
 
@@ -544,10 +544,9 @@ private fun PithInlineHeader(
     val headerState = HeaderTitleState(
         tab = activeTab,
         title = title,
-        subtitle = subtitle,
         journalSectionIndex = journalSectionIndex
     )
-    val scrollShiftPx = with(LocalDensity.current) { 8.dp.roundToPx() }
+    val scrollShiftPx = with(LocalDensity.current) { 10.dp.roundToPx() }
     val scrollEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
     Row(
@@ -557,26 +556,26 @@ private fun PithInlineHeader(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        AnimatedContent(
-            targetState = headerState,
-            modifier = Modifier.weight(1f),
-            transitionSpec = {
-                val isJournalDateScroll = initialState.tab == MainTab.JOURNAL &&
-                    targetState.tab == MainTab.JOURNAL &&
-                    initialState.title != targetState.title
-                if (isJournalDateScroll) {
-                    val dir = if (targetState.journalSectionIndex >= initialState.journalSectionIndex) 1 else -1
-                    (slideInVertically(tween(180, easing = scrollEasing)) { dir * scrollShiftPx } +
-                        fadeIn(tween(160, easing = scrollEasing))) togetherWith
-                        (slideOutVertically(tween(140, easing = FastOutLinearInEasing)) { -dir * scrollShiftPx } +
-                            fadeOut(tween(120, easing = FastOutLinearInEasing)))
-                } else {
-                    EnterTransition.None togetherWith ExitTransition.None
-                }
-            },
-            label = "headerTitle"
-        ) { target ->
-            Column {
+        Column(modifier = Modifier.weight(1f)) {
+            AnimatedContent(
+                targetState = headerState,
+                modifier = Modifier.clipToBounds(),
+                transitionSpec = {
+                    val isJournalDateScroll = initialState.tab == MainTab.JOURNAL &&
+                        targetState.tab == MainTab.JOURNAL &&
+                        initialState.title != targetState.title
+                    if (isJournalDateScroll) {
+                        val dir = if (targetState.journalSectionIndex >= initialState.journalSectionIndex) 1 else -1
+                        (slideInVertically(tween(170, easing = scrollEasing)) { dir * scrollShiftPx } +
+                            fadeIn(tween(150, easing = scrollEasing))) togetherWith
+                            (slideOutVertically(tween(120, easing = FastOutLinearInEasing)) { -dir * scrollShiftPx } +
+                                fadeOut(tween(100, easing = FastOutLinearInEasing)))
+                    } else {
+                        EnterTransition.None togetherWith ExitTransition.None
+                    }
+                },
+                label = "headerTitle"
+            ) { target ->
                 Text(
                     text = target.title,
                     fontFamily = InterFontFamily,
@@ -586,15 +585,15 @@ private fun PithInlineHeader(
                     lineHeight = 32.sp,
                     color = colors.textStrong
                 )
-                if (target.subtitle.isNotEmpty()) {
-                    Text(
-                        text = target.subtitle,
-                        fontFamily = InterFontFamily,
-                        fontSize = 13.sp,
-                        color = colors.textTertiary,
-                        modifier = Modifier.padding(top = 2.dp)
-                    )
-                }
+            }
+            if (subtitle.isNotEmpty()) {
+                Text(
+                    text = subtitle,
+                    fontFamily = InterFontFamily,
+                    fontSize = 13.sp,
+                    color = colors.textTertiary,
+                    modifier = Modifier.padding(top = 2.dp)
+                )
             }
         }
 
