@@ -152,9 +152,9 @@ fun FloatingDockCluster(
             modifier = Modifier
                 .width(totalWidthDp)
                 .height(DockHeight)
-                .shadow(elevation = 12.dp, shape = CircleShape, clip = false)
+                .shadow(elevation = 14.dp, shape = CircleShape, clip = false)
                 .clip(CircleShape)
-                .background(colors.surfaceContainer)
+                .background(colors.surfaceContainerHigh)
                 .pointerInput(collapsedPx, expandedPx) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)

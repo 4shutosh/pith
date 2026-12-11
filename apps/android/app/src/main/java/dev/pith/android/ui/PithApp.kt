@@ -3,6 +3,8 @@ package dev.pith.android.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -35,8 +37,11 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Snackbar
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,6 +49,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
@@ -154,11 +160,15 @@ fun PithApp(viewModel: PithViewModel) {
     )
 
     val showFloatingDock = !state.isSearchOpen && !state.isEditingMode && state.focusedBlockId == null && state.openPage == null
+    val todaySection = state.journalSections.firstOrNull()
+    var activeJournalDateIso by remember { mutableStateOf<String?>(null) }
+    val activeJournalSection = state.journalSections.firstOrNull { it.dateIso == activeJournalDateIso } ?: todaySection
+    val activeJournalIndex = state.journalSections.indexOfFirst { it.dateIso == activeJournalSection?.dateIso }.coerceAtLeast(0)
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(colors.surface)
+            .background(colors.surfaceContainerLow)
             .nestedScroll(pullToSearchConnection)
     ) {
         Column(
@@ -187,7 +197,34 @@ fun PithApp(viewModel: PithViewModel) {
                 }
             }
 
-            Box(modifier = Modifier.weight(1f)) {
+            val openPage = state.openPage
+            PithInlineHeader(
+                activeTab = state.activeTab,
+                journalTitle = activeJournalSection?.title ?: "Today",
+                journalSubtitle = activeJournalSection?.subtitle ?: "",
+                journalSectionIndex = activeJournalIndex,
+                openTaskCount = state.openTaskCount,
+                pageCount = state.pageSummaries.size,
+                openPageTitle = if (state.isSearchOpen) "Search" else openPage?.takeIf { it.zoomBlockId != null }?.title,
+                isSubpage = state.isSearchOpen || openPage != null,
+                onBack = { viewModel.navigateBack() },
+                onMoreClick = {
+                    if (openPage != null) viewModel.openPageActionsSheet()
+                    else viewModel.openGraphSettingsSheet()
+                }
+            )
+
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = colors.outlineVariant
+            )
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .background(colors.surface)
+            ) {
                 val contentKey = when {
                     state.isSearchOpen -> "search"
                     state.openPage != null -> "page:${state.openPage!!.id}:${state.openPage!!.zoomBlockId}"
@@ -195,11 +232,10 @@ fun PithApp(viewModel: PithViewModel) {
                 }
 
                 val density = LocalDensity.current
-                val xNudgePx = with(density) { 36.dp.roundToPx() }
-                val yRisePx = with(density) { 14.dp.roundToPx() }
+                val xNudgePx = with(density) { 26.dp.roundToPx() }
                 val dialOutEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
-                val exitMs = 90
-                val enterMs = 200
+                val exitMs = 85
+                val enterMs = 190
 
                 AnimatedContent(
                     targetState = contentKey,
@@ -207,21 +243,15 @@ fun PithApp(viewModel: PithViewModel) {
                         val isOverlayTarget = targetState == "search" || targetState.startsWith("page:")
                         val isOverlayInitial = initialState == "search" || initialState.startsWith("page:")
                         when {
-                            isOverlayTarget && !isOverlayInitial ->
-                                (slideInVertically(tween(enterMs, delayMillis = exitMs, easing = dialOutEasing)) { yRisePx } +
-                                    fadeIn(tween(150, delayMillis = exitMs, easing = dialOutEasing))) togetherWith
-                                    fadeOut(tween(exitMs, easing = FastOutLinearInEasing))
-                            !isOverlayTarget && isOverlayInitial ->
-                                (slideInVertically(tween(enterMs, delayMillis = exitMs, easing = dialOutEasing)) { yRisePx / 2 } +
-                                    fadeIn(tween(150, delayMillis = exitMs, easing = dialOutEasing))) togetherWith
-                                    fadeOut(tween(exitMs, easing = FastOutLinearInEasing))
+                            isOverlayTarget || isOverlayInitial ->
+                                fadeIn(tween(160, delayMillis = 60, easing = dialOutEasing)) togetherWith
+                                    fadeOut(tween(80, easing = FastOutLinearInEasing))
                             else -> {
                                 val oldIdx = MainTab.entries.indexOfFirst { "tab:${it.name}" == initialState }
                                 val newIdx = MainTab.entries.indexOfFirst { "tab:${it.name}" == targetState }
                                 val dir = if (newIdx >= oldIdx) 1 else -1
                                 (slideInHorizontally(tween(enterMs, delayMillis = exitMs, easing = dialOutEasing)) { dir * xNudgePx } +
-                                    slideInVertically(tween(enterMs, delayMillis = exitMs, easing = dialOutEasing)) { yRisePx } +
-                                    fadeIn(tween(150, delayMillis = exitMs, easing = dialOutEasing))) togetherWith
+                                    fadeIn(tween(145, delayMillis = exitMs, easing = dialOutEasing))) togetherWith
                                     (slideOutHorizontally(tween(exitMs, easing = FastOutLinearInEasing)) { -dir * xNudgePx } +
                                         fadeOut(tween(exitMs, easing = FastOutLinearInEasing)))
                             }
@@ -232,37 +262,41 @@ fun PithApp(viewModel: PithViewModel) {
                     val targetTab = MainTab.entries.firstOrNull { "tab:${it.name}" == targetKey } ?: state.activeTab
                     val isTargetSearch = targetKey == "search"
                     val isTargetPage = targetKey.startsWith("page:")
-                    val openPage = state.openPage
+                    val targetOpenPage = state.openPage
 
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        PithInlineHeader(
-                            activeTab = targetTab,
-                            todaySubtitle = state.journalSections.firstOrNull()?.subtitle ?: "",
-                            openTaskCount = state.openTaskCount,
-                            pageCount = state.pageSummaries.size,
-                            openPageTitle = if (isTargetSearch) "Search" else openPage?.takeIf { it.zoomBlockId != null }?.title,
-                            isSubpage = isTargetSearch || isTargetPage,
-                            onBack = { viewModel.navigateBack() },
-                            onMoreClick = {
-                                if (openPage != null) viewModel.openPageActionsSheet()
-                                else viewModel.openGraphSettingsSheet()
-                            }
-                        )
-
-                        Box(modifier = Modifier.weight(1f)) {
-                            if (isTargetSearch) {
-                                SearchScreen(
-                                    query = state.searchQuery,
-                                    autoFocusToken = state.searchAutoFocusToken,
-                                    results = state.searchResults,
-                                    recentPages = state.pageSummaries,
-                                    onQueryChange = { viewModel.updateSearchQuery(it) },
-                                    onOpenPage = { viewModel.openPageById(it) },
-                                    onCreatePage = { viewModel.openPageByTitle(it) }
-                                )
-                            } else if (isTargetPage && openPage != null) {
-                                PageScreen(
-                                    page = openPage,
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        if (isTargetSearch) {
+                            SearchScreen(
+                                query = state.searchQuery,
+                                autoFocusToken = state.searchAutoFocusToken,
+                                results = state.searchResults,
+                                recentPages = state.pageSummaries,
+                                onQueryChange = { viewModel.updateSearchQuery(it) },
+                                onOpenPage = { viewModel.openPageById(it) },
+                                onCreatePage = { viewModel.openPageByTitle(it) }
+                            )
+                        } else if (isTargetPage && targetOpenPage != null) {
+                            PageScreen(
+                                page = targetOpenPage,
+                                focusedBlockId = state.focusedBlockId,
+                                isEditingMode = state.isEditingMode,
+                                onTapReadMode = { viewModel.onTapBlockInReadMode() },
+                                onDoubleTapBlock = { viewModel.focusBlockForEdit(it) },
+                                onFocusBlock = { viewModel.focusBlockForEdit(it) },
+                                onTextChange = { block, text, caret -> viewModel.onBlockTextChanged(block, text, caret) },
+                                onSplitBlock = { block, caret -> viewModel.splitFocusedBlock(block, caret) },
+                                onToggleCollapse = { viewModel.toggleCollapse(it) },
+                                onZoomBlock = { viewModel.zoomIntoBlock(it) },
+                                onTaskMarkClick = { viewModel.openTaskStatusSheet(it) },
+                                onLinkClick = { viewModel.openPageByTitle(it) },
+                                onTagClick = { viewModel.openTagTasks(it) },
+                                onOpenPageId = { viewModel.openPageById(it) },
+                                onAppendBlock = { viewModel.onWriteFabClick() }
+                            )
+                        } else {
+                            when (targetTab) {
+                                MainTab.JOURNAL -> JournalScreen(
+                                    sections = state.journalSections,
                                     focusedBlockId = state.focusedBlockId,
                                     isEditingMode = state.isEditingMode,
                                     onTapReadMode = { viewModel.onTapBlockInReadMode() },
@@ -275,51 +309,32 @@ fun PithApp(viewModel: PithViewModel) {
                                     onTaskMarkClick = { viewModel.openTaskStatusSheet(it) },
                                     onLinkClick = { viewModel.openPageByTitle(it) },
                                     onTagClick = { viewModel.openTagTasks(it) },
-                                    onOpenPageId = { viewModel.openPageById(it) },
-                                    onAppendBlock = { viewModel.onWriteFabClick() }
+                                    onAppendToday = { viewModel.onWriteFabClick() },
+                                    onVisibleSectionChanged = { section -> activeJournalDateIso = section.dateIso }
                                 )
-                            } else {
-                                when (targetTab) {
-                                    MainTab.JOURNAL -> JournalScreen(
-                                        sections = state.journalSections,
-                                        focusedBlockId = state.focusedBlockId,
-                                        isEditingMode = state.isEditingMode,
-                                        onTapReadMode = { viewModel.onTapBlockInReadMode() },
-                                        onDoubleTapBlock = { viewModel.focusBlockForEdit(it) },
-                                        onFocusBlock = { viewModel.focusBlockForEdit(it) },
-                                        onTextChange = { block, text, caret -> viewModel.onBlockTextChanged(block, text, caret) },
-                                        onSplitBlock = { block, caret -> viewModel.splitFocusedBlock(block, caret) },
-                                        onToggleCollapse = { viewModel.toggleCollapse(it) },
-                                        onZoomBlock = { viewModel.zoomIntoBlock(it) },
-                                        onTaskMarkClick = { viewModel.openTaskStatusSheet(it) },
-                                        onLinkClick = { viewModel.openPageByTitle(it) },
-                                        onTagClick = { viewModel.openTagTasks(it) },
-                                        onAppendToday = { viewModel.onWriteFabClick() }
-                                    )
-                                    MainTab.TASKS -> TasksScreen(
-                                        trackedTags = state.trackedTags,
-                                        tasks = state.tasks,
-                                        selectedTag = state.selectedTaskTag,
-                                        statusFilter = state.taskStatusFilter,
-                                        onSelectTag = { viewModel.selectTaskTag(it) },
-                                        onSelectStatus = { viewModel.selectTaskStatus(it) },
-                                        onTaskMarkClick = { viewModel.openTaskStatusSheetFromTaskItem(it) },
-                                        onOpenPage = { viewModel.openPageById(it) }
-                                    )
-                                    MainTab.LIBRARY -> LibraryScreen(
-                                        subTab = state.libraryTab,
-                                        onSelectSubTab = { viewModel.selectLibraryTab(it) },
-                                        writtenDays = state.writtenJournalDays,
-                                        selectedDate = state.selectedCalendarDate,
-                                        selectedDayPreview = state.selectedDayPreview,
-                                        pages = state.pageSummaries,
-                                        trackedTags = state.trackedTags,
-                                        onSelectDate = { viewModel.selectCalendarDate(it) },
-                                        onOpenJournalDate = { viewModel.openJournalDate(it) },
-                                        onOpenPage = { viewModel.openPageById(it) },
-                                        onOpenTag = { viewModel.openTagTasks(it) }
-                                    )
-                                }
+                                MainTab.TASKS -> TasksScreen(
+                                    trackedTags = state.trackedTags,
+                                    tasks = state.tasks,
+                                    selectedTag = state.selectedTaskTag,
+                                    statusFilter = state.taskStatusFilter,
+                                    onSelectTag = { viewModel.selectTaskTag(it) },
+                                    onSelectStatus = { viewModel.selectTaskStatus(it) },
+                                    onTaskMarkClick = { viewModel.openTaskStatusSheetFromTaskItem(it) },
+                                    onOpenPage = { viewModel.openPageById(it) }
+                                )
+                                MainTab.LIBRARY -> LibraryScreen(
+                                    subTab = state.libraryTab,
+                                    onSelectSubTab = { viewModel.selectLibraryTab(it) },
+                                    writtenDays = state.writtenJournalDays,
+                                    selectedDate = state.selectedCalendarDate,
+                                    selectedDayPreview = state.selectedDayPreview,
+                                    pages = state.pageSummaries,
+                                    trackedTags = state.trackedTags,
+                                    onSelectDate = { viewModel.selectCalendarDate(it) },
+                                    onOpenJournalDate = { viewModel.openJournalDate(it) },
+                                    onOpenPage = { viewModel.openPageById(it) },
+                                    onOpenTag = { viewModel.openTagTasks(it) }
+                                )
                             }
                         }
                     }
@@ -450,10 +465,19 @@ fun PithApp(viewModel: PithViewModel) {
     }
 }
 
+private data class HeaderTitleState(
+    val tab: MainTab,
+    val title: String,
+    val subtitle: String,
+    val journalSectionIndex: Int
+)
+
 @Composable
 private fun PithInlineHeader(
     activeTab: MainTab,
-    todaySubtitle: String,
+    journalTitle: String,
+    journalSubtitle: String,
+    journalSectionIndex: Int,
     openTaskCount: Int,
     pageCount: Int,
     openPageTitle: String?,
@@ -513,36 +537,64 @@ private fun PithInlineHeader(
     }
 
     val (title, subtitle) = when (activeTab) {
-        MainTab.JOURNAL -> "Today" to todaySubtitle
+        MainTab.JOURNAL -> journalTitle to journalSubtitle
         MainTab.TASKS -> "Tasks" to "$openTaskCount open"
         MainTab.LIBRARY -> "Library" to "$pageCount pages"
     }
+    val headerState = HeaderTitleState(
+        tab = activeTab,
+        title = title,
+        subtitle = subtitle,
+        journalSectionIndex = journalSectionIndex
+    )
+    val scrollShiftPx = with(LocalDensity.current) { 8.dp.roundToPx() }
+    val scrollEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 10.dp),
+            .padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                fontFamily = InterFontFamily,
-                fontSize = 28.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = (-0.5).sp,
-                lineHeight = 32.sp,
-                color = colors.textStrong
-            )
-            if (subtitle.isNotEmpty()) {
+        AnimatedContent(
+            targetState = headerState,
+            modifier = Modifier.weight(1f),
+            transitionSpec = {
+                val isJournalDateScroll = initialState.tab == MainTab.JOURNAL &&
+                    targetState.tab == MainTab.JOURNAL &&
+                    initialState.title != targetState.title
+                if (isJournalDateScroll) {
+                    val dir = if (targetState.journalSectionIndex >= initialState.journalSectionIndex) 1 else -1
+                    (slideInVertically(tween(180, easing = scrollEasing)) { dir * scrollShiftPx } +
+                        fadeIn(tween(160, easing = scrollEasing))) togetherWith
+                        (slideOutVertically(tween(140, easing = FastOutLinearInEasing)) { -dir * scrollShiftPx } +
+                            fadeOut(tween(120, easing = FastOutLinearInEasing)))
+                } else {
+                    EnterTransition.None togetherWith ExitTransition.None
+                }
+            },
+            label = "headerTitle"
+        ) { target ->
+            Column {
                 Text(
-                    text = subtitle,
+                    text = target.title,
                     fontFamily = InterFontFamily,
-                    fontSize = 13.sp,
-                    color = colors.textTertiary,
-                    modifier = Modifier.padding(top = 2.dp)
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.5).sp,
+                    lineHeight = 32.sp,
+                    color = colors.textStrong
                 )
+                if (target.subtitle.isNotEmpty()) {
+                    Text(
+                        text = target.subtitle,
+                        fontFamily = InterFontFamily,
+                        fontSize = 13.sp,
+                        color = colors.textTertiary,
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
+                }
             }
         }
 

@@ -11,9 +11,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -40,13 +45,48 @@ fun JournalScreen(
     onLinkClick: (String) -> Unit,
     onTagClick: (String) -> Unit,
     onAppendToday: () -> Unit,
+    onVisibleSectionChanged: (JournalSectionUi) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val colors = PithTheme.colors
+    val listState = rememberLazyListState()
+
+    val sectionStartIndices = remember(sections) {
+        val starts = IntArray(sections.size)
+        var idx = 0
+        sections.forEachIndexed { sectionIndex, section ->
+            starts[sectionIndex] = idx
+            if (sectionIndex > 0) idx += 1
+            if (section.isToday && section.blocks.isEmpty()) idx += 1
+            idx += section.blocks.size
+            if (section.isToday) idx += 1
+        }
+        starts
+    }
+
+    val visibleSectionIndex by remember(sectionStartIndices) {
+        derivedStateOf {
+            val firstIdx = listState.firstVisibleItemIndex
+            var current = 0
+            for (i in sectionStartIndices.indices) {
+                if (firstIdx >= sectionStartIndices[i]) {
+                    current = i
+                } else {
+                    break
+                }
+            }
+            current
+        }
+    }
+
+    LaunchedEffect(visibleSectionIndex, sections) {
+        sections.getOrNull(visibleSectionIndex)?.let(onVisibleSectionChanged)
+    }
 
     LazyColumn(
+        state = listState,
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 136.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 136.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         sections.forEachIndexed { sectionIndex, section ->
