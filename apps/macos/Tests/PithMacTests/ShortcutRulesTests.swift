@@ -56,4 +56,37 @@ final class ShortcutRulesTests: XCTestCase {
         XCTAssertNil(items[.openPalette])
         XCTAssertNil(items[.bold])
     }
+
+    func testNewWindowAndNewPageUseNonConflictingMacDefaultsAndTabNumbersAreReserved() throws {
+        let store = try freshStore()
+        XCTAssertEqual(store.combo(for: .newWindow), KeyCombo(.character("n"), [.command]))
+        XCTAssertEqual(store.combo(for: .newPage), KeyCombo(.character("n"), [.command, .shift]))
+        XCTAssertEqual(store.combo(for: .newTab), KeyCombo(.character("t"), [.command]))
+
+        for digit in 1...9 {
+            XCTAssertEqual(
+                store.problem(with: KeyCombo(.character("\(digit)"), [.command]), for: .toggleFavorite),
+                .reservedBySystem("Switch Tab")
+            )
+        }
+    }
+
+    func testGlobalActionTitlesAreUniqueAndDefaultsAvoidSystemReservedShortcuts() {
+        var seenTitles: [String: AppAction] = [:]
+        for action in AppAction.allCases where action.scope == .global {
+            if let existing = seenTitles[action.title] {
+                XCTFail("Duplicate global action title \"\(action.title)\" on \(existing.rawValue) and \(action.rawValue)")
+            }
+            seenTitles[action.title] = action
+        }
+
+        let exempted: Set<AppAction> = [.openSettings, .expandSelection]
+        for action in AppAction.allCases {
+            guard !exempted.contains(action), let combo = action.defaultCombo else { continue }
+            XCTAssertNil(
+                KeyCombo.systemReserved[combo],
+                "\(action.rawValue) default \(combo.displayString) conflicts with system shortcut \(KeyCombo.systemReserved[combo] ?? "")"
+            )
+        }
+    }
 }

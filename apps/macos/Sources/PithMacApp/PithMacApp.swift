@@ -1031,7 +1031,29 @@ struct AppCommands: Commands {
         )
     }
 
+    static let placedActions: Set<AppAction> = [
+        .newWindow, .newTab, .newPage, .closePane, .openSettings,
+        .importLogseqGraph, .importMarkdown, .exportMarkdown,
+        .newTree, .openTree,
+    ]
+
     var body: some Commands {
+        CommandGroup(replacing: .appSettings) {
+            Button(AppAction.openSettings.title) { performer.perform(.openSettings) }
+                .dynamicShortcut(.openSettings, in: shortcuts)
+        }
+        CommandGroup(replacing: .newItem) {
+            Button(AppAction.newWindow.title) { performer.perform(.newWindow) }
+                .dynamicShortcut(.newWindow, in: shortcuts)
+            Button(AppAction.newTab.title) { performer.perform(.newTab) }
+                .dynamicShortcut(.newTab, in: shortcuts)
+            Button(AppAction.newPage.title) { performer.perform(.newPage) }
+                .dynamicShortcut(.newPage, in: shortcuts)
+        }
+        CommandGroup(replacing: .saveItem) {
+            Button(AppAction.closePane.title) { performer.perform(.closePane) }
+                .dynamicShortcut(.closePane, in: shortcuts)
+        }
         CommandGroup(replacing: .undoRedo) {
             Button("Undo") { controller.undo() }
                 .keyboardShortcut("z", modifiers: .command)
@@ -1082,7 +1104,7 @@ struct AppCommands: Commands {
 
     @ViewBuilder
     private func menuItems(for category: ShortcutCategory) -> some View {
-        ForEach(AppAction.allCases.filter { $0.category == category && $0.scope == .global }) { action in
+        ForEach(AppAction.allCases.filter { $0.category == category && $0.scope == .global && !Self.placedActions.contains($0) }) { action in
             Button(action.title) { performer.perform(action) }
                 .dynamicShortcut(action, in: shortcuts)
         }

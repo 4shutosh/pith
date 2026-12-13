@@ -341,7 +341,7 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .openMarkdownFile: return "Open Markdown File…"
         case .revealFileInFinder: return "Reveal File in Finder"
         case .copyFilePath: return "Copy File Path"
-        case .toggleFileOutline: return "Toggle Table of Contents"
+        case .toggleFileOutline: return "Toggle File Outline"
         case .makeDefaultMarkdownViewer: return "Make Pith the Default Markdown Viewer"
         case .convertToDocument: return "Convert to Document"
         case .insertTable: return "Insert Table"
@@ -500,7 +500,7 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         switch self {
         case .openPalette: return KeyCombo(.character("k"), [.command])
         case .goToToday: return KeyCombo(.character("t"), [.command, .option])
-        case .newPage: return KeyCombo(.character("n"), [.command])
+        case .newPage: return KeyCombo(.character("n"), [.command, .shift])
         case .focusEditor: return KeyCombo(.character("e"), [.command])
         case .openJournals: return KeyCombo(.character("j"), [.command])
         case .openAllPages: return KeyCombo(.character("p"), [.command, .shift])
@@ -558,7 +558,7 @@ public enum AppAction: String, CaseIterable, Codable, Identifiable {
         case .closePane: return KeyCombo(.character("w"), [.command])
         case .maximizePane: return KeyCombo(.returnKey, [.command, .shift])
         case .movePaneToTab, .unsplitTab: return nil
-        case .newWindow: return KeyCombo(.character("n"), [.command, .shift])
+        case .newWindow: return KeyCombo(.character("n"), [.command])
         case .focusPaneLeft: return KeyCombo(.left, [.command, .option])
         case .focusPaneRight: return KeyCombo(.right, [.command, .option])
         case .focusPaneUp: return KeyCombo(.up, [.command, .option])
@@ -593,6 +593,15 @@ public extension KeyCombo {
         KeyCombo(.right, [.command]): "Move to Line End",
         KeyCombo(.left, [.option]): "Move Word Left",
         KeyCombo(.right, [.option]): "Move Word Right",
+        KeyCombo(.character("1"), [.command]): "Switch Tab",
+        KeyCombo(.character("2"), [.command]): "Switch Tab",
+        KeyCombo(.character("3"), [.command]): "Switch Tab",
+        KeyCombo(.character("4"), [.command]): "Switch Tab",
+        KeyCombo(.character("5"), [.command]): "Switch Tab",
+        KeyCombo(.character("6"), [.command]): "Switch Tab",
+        KeyCombo(.character("7"), [.command]): "Switch Tab",
+        KeyCombo(.character("8"), [.command]): "Switch Tab",
+        KeyCombo(.character("9"), [.command]): "Switch Tab",
     ]
 
     var hasCommandLikeModifier: Bool {

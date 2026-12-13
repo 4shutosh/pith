@@ -1,4 +1,5 @@
 import Foundation
+@testable import PithMacApp
 import PithMacCore
 import XCTest
 
@@ -94,5 +95,36 @@ final class DesignRulesTests: XCTestCase {
             return false
         }
         XCTAssertEqual(found, [], "use .dynamicShortcut(_:in:) backed by ShortcutStore so shortcuts stay customizable")
+    }
+
+    func testAppCommandsReplacesSystemGroupsAndNeverDuplicatesPlacedActions() throws {
+        let app = try XCTUnwrap(try sources().first { $0.path == "PithMacApp.swift" })
+        let text = app.lines.joined(separator: "\n")
+        for group in [".appSettings", ".newItem", ".saveItem", ".undoRedo", ".importExport"] {
+            XCTAssertTrue(
+                text.contains("CommandGroup(replacing: \(group))"),
+                "AppCommands must replace \(group) so WindowGroup defaults never collide with AppAction shortcuts"
+            )
+        }
+        let regex = try NSRegularExpression(pattern: #"\.dynamicShortcut\(\.(\w+),\s*in:\s*shortcuts\)"#)
+        let range = NSRange(text.startIndex..., in: text)
+        var counts: [String: Int] = [:]
+        for match in regex.matches(in: text, range: range) {
+            let name = (text as NSString).substring(with: match.range(at: 1))
+            counts[name, default: 0] += 1
+        }
+        let duplicates = counts.filter { $0.value > 1 }.keys.sorted()
+        XCTAssertEqual(duplicates, [], "each AppAction may appear in AppCommands at most once")
+        for name in counts.keys {
+            let action = try XCTUnwrap(AppAction(rawValue: name), "unknown AppAction \(name) in AppCommands")
+            XCTAssertEqual(action.scope, .global, "\(name) in AppCommands must have global scope")
+            XCTAssertTrue(
+                AppCommands.placedActions.contains(action),
+                "\(name) has an explicit menu item in AppCommands and must be listed in AppCommands.placedActions"
+            )
+        }
+        for action in AppCommands.placedActions {
+            XCTAssertEqual(counts[action.rawValue], 1, "\(action.rawValue) in AppCommands.placedActions must appear once in AppCommands")
+        }
     }
 }
