@@ -464,6 +464,7 @@ private struct ActiveWorkspaceView: View {
             themeMode: $themeMode,
             showSearch: $showSearch,
             onNewWindow: onNewWindow,
+            onCloseWindow: { keyRouter.targetWindow?.performClose(nil) },
             onDismissPalette: { dismissPalette(restoreFocus: true) }
         )
     }
@@ -1027,7 +1028,8 @@ struct AppCommands: Commands {
             sidebarPeek: $sidebarPeek,
             themeMode: $themeMode,
             showSearch: $showSearch,
-            onNewWindow: onNewWindow
+            onNewWindow: onNewWindow,
+            onCloseWindow: { NSApp.keyWindow?.performClose(nil) }
         )
     }
 

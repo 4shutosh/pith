@@ -539,7 +539,7 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(scene.workspace.layout.tabs.count, 1)
     }
 
-    func testCommandWClosesTabAndDoesNothingOnLastTab() throws {
+    func testCommandWClosesTabThenClosesWindowOnLastTab() throws {
         let scene = try makeScene()
         scene.workspace.open(.screen(.allPages), .newTab)
         XCTAssertEqual(scene.workspace.layout.tabs.count, 2)
@@ -595,7 +595,7 @@ final class WorkspaceTests: XCTestCase {
 
         XCTAssertTrue(keyRouter.dispatch(commandW))
         XCTAssertEqual(scene.workspace.layout.tabs.count, 1)
-        XCTAssertFalse(window.closeRequested)
+        XCTAssertTrue(window.closeRequested)
     }
 
     func testTabTitleFollowsJournalDateFormatSetting() throws {

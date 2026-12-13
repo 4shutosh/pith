@@ -129,6 +129,7 @@ struct ActionPerformer {
     let themeMode: Binding<ThemeMode>
     let showSearch: Binding<Bool>
     var onNewWindow: (() -> Void)? = nil
+    var onCloseWindow: (() -> Void)? = nil
     var onDismissPalette: (() -> Void)? = nil
 
     func perform(_ action: AppAction) {
@@ -229,7 +230,9 @@ struct ActionPerformer {
         case .newWindow:
             onNewWindow?()
         case .closePane:
-            _ = workspace?.closeFocusedPane()
+            if workspace?.closeFocusedPane() == false {
+                onCloseWindow?()
+            }
         default:
             if action.isPaneAction {
                 workspace?.perform(action)
