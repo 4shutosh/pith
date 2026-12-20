@@ -1,6 +1,6 @@
 # AGENTS.md
 
-pith: local-first, agent-native block outliner. Rust + SQLite core, CLI + MCP for agents, native apps over UniFFI.
+pith: local-first, agent-native block outliner. Rust + SQLite core, CLI for agents, native apps over UniFFI.
 
 Design lives in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Read it before touching `crates/`; if a task conflicts with it, stop and ask.
 

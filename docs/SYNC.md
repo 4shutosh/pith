@@ -1,40 +1,8 @@
-# pith — Sync design and work plan (M8)
+# pith — Sync protocol
 
-This is the design for sync and the ordered list of tasks that build it. It is written so an agent can pick up the next unchecked task and finish it without further context beyond [ARCHITECTURE.md](ARCHITECTURE.md) and [AGENTS.md](../AGENTS.md).
+How sync works in detail. The decisions (S1–S9), threat model and the exceptions sync makes to general rules are in [ARCHITECTURE.md §6](ARCHITECTURE.md#6-sync); this file is the reference for implementing against them.
 
-**How to work from this document**
-
-- Do tasks in order. Each task is one commit (or a few), and each has a "Done when" list that must be fully true.
-- Run the checks in AGENTS.md before calling a task done. Every rule there applies (no comments, no `unwrap()` in libraries, typed errors, tests with hand-written expected values, prove each test by breaking the code).
-- If a task conflicts with ARCHITECTURE.md or with a decision in §1 below, stop and ask. Do not improvise a different model.
-- Tick the task's checkbox in this file in the same commit that completes it.
-
----
-
-## 1. Decisions
-
-| # | Decision | Why |
-|---|---|---|
-| S1 | **Blind ordered log.** The server stores an append-only list of encrypted entries per graph and assigns each a `server_seq`. It never reads content. | Server ordering gives one linear history that is simple to reason about; encryption on the client keeps notes private. |
-| S2 | **Push is compare-and-swap on the head.** A client appends only if the head is still the seq it last pulled. Otherwise it pulls, rebases, retries. | Every entry in the log is already valid against the entry before it, so receivers never resolve conflicts. |
-| S3 | **Conflicts are resolved only by the device that is rebasing**, by rewriting its own pending txns (§4). | One place for conflict rules; replicas converge because they replay identical ops in identical order. |
-| S4 | **Sync is beside the write path, never in it.** Local writes commit to SQLite and return. A pending entry is a txn row with `server_seq IS NULL`. | Offline is the normal state. The app works fully with no server configured. |
-| S5 | **`version` is a local counter.** `expected_version` is stripped from ops before they go on the wire and is never checked for remote ops. | Remote ops are valid by position in the log. D9 still protects local writers. |
-| S6 | **Remote txns keep their authored `id`, `ts`, `origin`, `actor`, `session`, `summary`, `undoes`, `undo_group`**, and gain `device_id` and `server_seq`. Undo stacks are scoped to the local device, and a later edit from another device is an undo conflict. | The activity feed can show which agent did what on another device; undo never silently overwrites work done elsewhere. |
-| S7 | **All sync logic is Rust.** State, rebase and conflict rules live in `pith-core`; encryption, transport and the cycle driver live in `pith-sync`; apps only decide when to run a cycle and where the key is stored. | Android and macOS cannot diverge in behaviour. |
-| S8 | **Rebase is total.** A pending op that cannot be re-applied is rewritten or dropped and recorded; it never aborts the rebase. Text is never dropped. Only internal errors (SQLite, invariant violation, decoding) roll back. | A replica must never be wedged by an unforeseen combination of edits. |
-| S9 | **Calendar and focus need nothing from the server.** Planning data is `key:: value` text in blocks. Calendars are read on the device (EventKit, CalendarContract). A running focus timer is view state. | The server stays blind. See §9. |
-
-**Four of these change existing rules and need the owner's confirmation before task T0 is committed:**
-
-1. S6 replaces "remote changes enter through `apply_ops` with `origin=sync`" in ARCHITECTURE.md §6. `Origin::Sync` stays in the enum but is used only for txns the sync layer itself authors (none in v1).
-2. Rebase deletes and re-inserts *pending* txn rows (§4). This is an exception to "history rows are never mutated", limited to txns that have never been pushed.
-3. Rebase physically deletes pages and blocks that were created by pending txns before re-creating them (§4, unapply). This is an exception to D7 (soft delete everywhere), limited to rows no other replica has ever seen.
-4. `pith-server` has its own SQLite file for encrypted entries. AGENTS.md says "SQL lives only in `pith-core`"; T7 amends it to "SQL against the graph database lives only in `pith-core`". Bootstrap (`load_snapshot`, T5) writes rows into an empty database without `apply_ops`, an exception to D5 limited to an empty replica.
-
-**Out of scope for M8:** tombstone GC (no purge may run on a synced graph until a purge design exists), server-side log pruning, merging two non-empty graphs, a web client, push notifications, multiple users per graph, a hosted multi-user service. M8 is one user, self-hosted; §9 lists the few choices made now so a hosted service stays possible.
-
-**Threat model.** The server and the network are untrusted for confidentiality and integrity: they see entry sizes, timing, graph and entry ids, and nothing else, and any change, reorder, splice or mid-log removal of entries is detected (§5). The server is trusted for availability only. It can withhold the newest entries from a device (a freeze) and no client can detect that from the log alone; checkpoints from other devices narrow the window but do not close it.
+**Not covered:** tombstone GC (no purge may run on a synced graph until a purge design exists), server-side log pruning, merging two non-empty graphs, a web client, push notifications, and multiple users per graph. Sync is one user, self-hosted; §8 lists the choices that keep a hosted service possible.
 
 ---
 
@@ -48,15 +16,15 @@ crates/server/            pith-server   binary: HTTP API over its own SQLite fil
 
 - `pith-core` gains no network or crypto dependency.
 - `pith-sync` depends on `pith-core`. `pith-ffi` and `pith-cli` depend on `pith-sync`.
-- `pith-server` depends on neither `pith-core` nor `pith-sync`; it shares only the JSON shapes in §6, defined in a small `protocol` module inside `pith-sync` that the server may import if that stays dependency-light, otherwise duplicated and covered by a contract test.
+- `pith-server` depends on neither `pith-core` nor `pith-sync`; the two sides share only the JSON shapes in §6.
 - Blocking HTTP on the client (`ureq`), so FFI needs no async runtime. `axum` + `tokio` on the server.
 
 ---
 
-## 3. Schema (migration V8)
+## 3. Schema
 
 ```sql
-ALTER TABLE txns     ADD COLUMN device_id BLOB;          -- NULL = authored here before sync existed
+ALTER TABLE txns     ADD COLUMN device_id BLOB;          -- NULL = authored here before sync was enabled
 ALTER TABLE txns     ADD COLUMN server_seq INTEGER;      -- NULL = not yet in the log
 CREATE UNIQUE INDEX idx_txns_server_seq ON txns(server_seq) WHERE server_seq IS NOT NULL;
 
@@ -89,10 +57,10 @@ CREATE TABLE sync_conflicts (        -- local only, never synced
 
 - **Pending txn:** `server_seq IS NULL AND seq > txn_floor`, with `device_id` equal to the local device or NULL. Same rule for `view_log` with `view_floor`.
 - `apply_ops` stamps `device_id` from `sync_state` when a row exists, and gives each new `view_log` row an `id`.
-- **Change cursor.** `ChangeCursor` gains `rebase_epoch`; `changes_after` answers `reload_all` when it differs. The epoch is bumped on *every* rebase because `txns.seq` is a plain rowid: rebase deletes tail rows and SQLite reuses their seqs, so a cursor taken before a rebase can no longer be diffed. (Allocating explicit seqs above the pre-rebase maximum would keep the fine-grained feed; that is an optimisation for later, not part of M8.)
+- **Change cursor.** `ChangeCursor` gains `rebase_epoch`; `changes_after` answers `reload_all` when it differs. The epoch is bumped on *every* rebase because `txns.seq` is a plain rowid: rebase deletes tail rows and SQLite reuses their seqs, so a cursor taken before a rebase can no longer be diffed. (Allocating explicit seqs above the pre-rebase maximum would keep the fine-grained feed.)
 - **Undo conflict.** The undo conflict check treats a later txn as foreign when its `actor` differs **or** its `device_id` differs from the txn being undone (NULL counts as the local device). Without this, undoing on one device silently overwrites a newer edit made by the same actor on another.
 - `updated_at`, `created_at`, `updated_by`, `created_by` written by a remote txn come from that txn's `ts` and `actor`, not from the local clock.
-- **Tombstones follow their parent's page.** Today a cross-page `move_block` rewrites `page_id` only for live descendants, so a tombstoned child keeps the old page and a later `restore_block` fails with `ParentPageMismatch`. `restore_block` carries no `page_id`, so rebase cannot fix this per device. The op rule changes instead: `move_block` rewrites `page_id` for the whole subtree, tombstoned blocks included, and the invariant "a block's `page_id` equals its parent's" holds for tombstones too. V8 repairs existing rows by setting each block's `page_id` to its parent's, top-down, until none differ.
+- **Tombstones follow their parent's page.** `restore_block` carries no `page_id`, so a tombstoned child left on its old page by a cross-page move could not be restored, and rebase could not fix that per device. So `move_block` rewrites `page_id` for the whole subtree, tombstoned blocks included, and the invariant "a block's `page_id` equals its parent's" holds for tombstones too. The migration repaired older rows top-down.
 
 ---
 
@@ -107,16 +75,16 @@ The unit on the wire, before encryption:
   "origin": "user", "actor": "me", "session": null, "summary": "…",
   "undoes": null, "undo_group": null, "ops": [ /* forward ops, expected_version removed */ ] }
 { "format": 1, "kind": "view", "id": "<uuid>", "device_id": "<uuid>", "ts": 1764547200000,
-  "actor": "me", "op": { /* set_collapsed | set_page_favorite */ } }
+  "actor": "me", "op": { /* a view-state op */ } }
 ```
 
-Forward ops as logged are already canonical: content holds UUID refs and any page created for a new `[[Title]]` is a logged `CreatePage` earlier in the same txn. Replaying them mints no ids. T2 proves this with a test.
+Forward ops as logged are already canonical: content holds UUID refs and any page created for a new `[[Title]]` is a logged `CreatePage` earlier in the same txn. Replaying them mints no ids.
 
 An entry with `format` greater than the client understands, or an op the client cannot decode, stops the cycle with `Error::SyncFormatTooNew`. Nothing is skipped and local editing continues.
 
 ### View ops under sync
 
-When applied from an entry or re-applied in a rebase, `set_collapsed` and `set_page_favorite` set the flag on the row **whether or not it is tombstoned**. Setting a flag commutes with delete and restore, so the order of a view op relative to a delete cannot change the final state. The liveness check stays for local callers.
+When applied from an entry or re-applied in a rebase, view-state ops (`set_collapsed`, `set_page_favorite`, `set_page_show_linked_refs`, `set_page_show_unlinked_refs`) set the flag on the row **whether or not it is tombstoned**. Setting a flag commutes with delete and restore, so the order of a view op relative to a delete cannot change the final state. The liveness check stays for local callers.
 
 ### `pending_entries(max_count)`
 
@@ -233,10 +201,10 @@ Duplicate `order_key` values between siblings are legal and ordered by id (D11).
 - **Derived keys:** HKDF-SHA256 with salt = the 16 `graph_id` bytes and info `"pith-sync-v1-enc"` → `enc_key` (32 bytes), info `"pith-sync-v1-mac"` → `mac_key` (32 bytes).
 - **Body layout:** `0x01 || nonce (24 bytes) || ciphertext || tag`. The leading byte is the envelope version; an unknown value is `SyncFormatTooNew`.
 - **Entry body:** XChaCha20-Poly1305 over the entry JSON with a random nonce; associated data is `graph_id || entry_id` (raw 16-byte ids). The plaintext carries `prev_hash`.
-- **Hash chain:** `prev_hash` is the SHA-256 of the previous entry's complete raw body bytes as laid out above (not a text encoding of them); 32 zero bytes for the first entry. The client verifies the chain on every pull against `sync_state.head_hash` and fails with `Error::SyncLogTampered` on a break. This detects change, reorder, splice and mid-log removal. It does not detect withholding of the newest entries (§1, threat model).
+- **Hash chain:** `prev_hash` is the SHA-256 of the previous entry's complete raw body bytes as laid out above (not a text encoding of them); 32 zero bytes for the first entry. The client verifies the chain on every pull against `sync_state.head_hash` and fails with `Error::SyncLogTampered` on a break. This detects change, reorder, splice and mid-log removal. It does not detect withholding of the newest entries (threat model in ARCHITECTURE.md §6).
 - **Snapshot body:** the snapshot is zstd-compressed, then encrypted the same way with associated data `graph_id || "snapshot" || seq (u64 big-endian)`.
 - **Checkpoint:** `HMAC-SHA256(mac_key, graph_id || seq (u64 big-endian) || canonical_state)`, so a checkpoint cannot be replayed for another graph or seq.
-- **Key transfer:** the key is shown as grouped base32 text (and as a QR code by the app). Storage is the app's job (Keychain, Android Keystore); the CLI reads it from a file with `0600` permissions or `PITH_SYNC_KEY`.
+- **Key transfer:** the key is shown as grouped base32 text (and as a QR code by the app). Storage is the app's job (Keychain, Android Keystore); the CLI reads it from `--key`/`PITH_SYNC_KEY` or a `0600` file via `--key-file`/`PITH_SYNC_KEY_FILE`.
 - Use maintained crates (`chacha20poly1305`, `hkdf`, `sha2`, `hmac`, `zstd`). Do not write primitives.
 
 ---
@@ -245,7 +213,7 @@ Duplicate `order_key` values between siblings are legal and ordered by id (D11).
 
 All bodies are opaque to the server. Every request carries a bearer token; TLS is terminated by a reverse proxy.
 
-**Auth is one function: token → the graphs it may use.** In M8 that function knows a single token, set by flag or environment variable and compared in constant time, which may use every graph. Handlers call the function and never compare tokens themselves, so per-device tokens and accounts can replace it later without touching the routes or the clients.
+**Auth is one function: token → the graphs it may use.** Today that function knows a single token, set by flag or environment variable and compared in constant time, which may use every graph. Handlers call the function and never compare tokens themselves, so per-device tokens and accounts can replace it later without touching the routes or the clients.
 
 **Refusals clients must understand from the first version**, because clients already installed cannot learn new ones:
 
@@ -259,7 +227,7 @@ All bodies are opaque to the server. Every request carries a bearer token; TLS i
 | `507` | storage quota for this graph is full | `SyncOutcome::QuotaExceeded`; pulls continue, pushes stop |
 | any other `4xx` | a refusal this client does not know | `SyncOutcome::Refused(status)`; stop cycling, keep working locally |
 
-The M8 server only ever sends `401` and `413` from this list. The client handles all of them.
+`pith-server` only sends `401`, `403` and `413` from this list; the client handles all of them.
 
 | Request | Behaviour |
 |---|---|
@@ -304,7 +272,7 @@ cycle(store, transport, key):
 
 - **Pushes are batched** by entry count and by encrypted size, well under the server's body limit, so a bulk import or a long offline session never hits `413`. Each batch is its own compare-and-swap; if another device pushes between two batches, the next one gets `head_moved` and the loop rebases what is left.
 - **Retries back off.** After a network error or any `5xx`, the next attempt waits with exponential backoff and random jitter (starting near 1 s, capped near 5 min, reset on success), so a restarted server is not hit by every device at once. Long-poll reconnects use the same backoff.
-- **One rebase per cycle.** With pending entries, the whole remote tail is applied in a single `apply_remote`, so pending txns are unapplied and re-applied once and conflict outcomes do not depend on page size. This holds the write lock for the length of the tail; T9 measures it and sets the budget. With nothing pending there is no rebase, so pages are applied in short transactions.
+- **One rebase per cycle.** With pending entries, the whole remote tail is applied in a single `apply_remote`, so pending txns are unapplied and re-applied once and conflict outcomes do not depend on page size. This holds the write lock for the length of the tail; `pith-bench --check` gates it. With nothing pending there is no rebase, so pages are applied in short transactions.
 - A cycle is safe to kill at any point and safe to run from two processes at once: every store step is one transaction guarded by `after_seq`, and a push either appends a whole batch or nothing.
 - `snapshot_seq` is refreshed from every pull response, so a device does not upload a snapshot another device already uploaded.
 - A checkpoint mismatch returns `SyncOutcome::Diverged`. The app tells the user. Repair is: export any text written since, re-bootstrap from snapshot. Nothing is repaired silently.
@@ -314,70 +282,11 @@ cycle(store, transport, key):
 
 ---
 
-## 8. Tasks
+## 8. What later work can rely on
 
-### Core
-
-- [x] **T0 — Record the design.** Rewrite ARCHITECTURE.md §6 to state the chosen model timelessly (decisions S1–S9, the threat model, the rebase rules, snapshot and canonical state, the four exceptions in §1). Extend the §2 invariant on `page_id` to tombstoned blocks. Add `pith-sync` and `pith-server` to §5.
-  *Done when:* §6 no longer lists options; nothing in ARCHITECTURE.md contradicts this file; the owner has confirmed the four exceptions.
-
-- [x] **T1 — Schema V8, device stamping, undo scoping.** Migration, `sync_state` accessors, `enable_sync`, `device_id` stamped by `apply_ops`, view_log `id`, undo stacks filtered to the local device, undo conflict on a later txn from another device, `rebase_epoch` in `ChangeCursor`, `move_block` carrying tombstoned descendants to the new page.
-  *Done when:* a V7 database migrates with data intact; a V7 database holding a tombstoned block whose `page_id` differs from its parent's has it repaired by the migration; a test deletes a child, moves its parent to another page, restores the child and asserts it is live on the new page, and the inverse of that move puts both back on the old page; a test shows `undo_last` on device A never selects a txn whose `device_id` is B; a test where A edits a block, then a txn by the same actor from device B edits it, shows undoing A's txn returns `UndoConflict` and leaves B's text in place; a test shows a changed `rebase_epoch` yields `reload_all`.
-
-- [x] **T2 — Entries out and in, no conflicts.** `pending_entries`, entry (de)serialisation with `expected_version` removed, view ops applying to tombstoned rows under sync, `apply_remote` with its guard for the cases "all own" and "foreign with nothing pending".
-  *Done when:* for every op kind, a test applies it on replica A, carries the entry to an empty-pending replica B, and asserts B's rows against hand-written values, including `updated_at` and `updated_by` from the entry and unchanged page count when content contains refs (no ids minted); collapse-then-delete of one block on A reaches B as delete then collapse and both replicas hold the same collapsed flag on the tombstone; calling `apply_remote` twice with the same batch returns `AlreadyApplied` and changes nothing; calling it with an `after_seq` behind or ahead of `pulled_seq` returns `Stale` and leaves `pulled_seq` and `head_hash` untouched; an unknown `format` returns `SyncFormatTooNew` and changes nothing.
-
-- [x] **T3 — Rebase.** Exact unapply, remote effects, `page_remap`, `copy_of`, the helpers, every rule row, the total fallback, version restore, `sync_conflicts`, `rebase_epoch`.
-  *Done when:*
-  - each row of the rule table has a scripted two-replica test asserting the final tree, contents and `sync_conflicts` rows as literals, then pushes the rebased entries to the other replica and asserts both produce identical canonical state;
-  - a pending txn that created a page and a block is rebased over an unrelated remote txn and afterwards exists exactly once, live, with no tombstone row for either id;
-  - a block the remote side edited and then deleted, with a pending local edit, ends restored with the remote text plus one conflict copy; a pending move whose source was restored and which is then dropped as a cycle leaves the source tombstoned;
-  - a pending collapse made before a rebase is still pending afterwards with the same `id`, exactly one `view_log` row carries that id, and a mixed pull containing an own view entry plus a foreign txn commits;
-  - a re-homed edit followed by a second pending edit of the same block produces one re-homed block holding the second text; re-homing with no page to fall back to creates the journal page for the txn's day through an explicit `create_page` in the rewritten txn, and the result replays on the other replica;
-  - a pending `create_page` that collides is dropped, no row with the local page id exists afterwards, and a later pending rename, favorite and block insert all land on the remote page;
-  - eight pending txns editing one block, rebased over a remote edit of that block, produce exactly one conflict copy holding the eighth text;
-  - an op made to fail with a precondition the table does not name is dropped or re-homed, recorded, and the rebase commits;
-  - a `ChangeCursor` taken before a rebase that dropped nothing still yields `reload_all` afterwards;
-  - a test forces an internal error mid-rebase and asserts pages, blocks and txns are unchanged;
-  - a block untouched by remote keeps its `version` across a rebase.
-
-- [x] **T4 — Canonical state and simulation.** `write_canonical_state`; a seeded simulation in `crates/core/tests` with 3 replicas and an in-test log: random ops from every kind including view ops, random partitions, random interleaving of pull and push, typing bursts on one block.
-  *Done when:* 1,000 seeds pass with all replicas' canonical bytes equal after a final full sync, `check_invariants` clean on each, and no `apply_remote` call returning an error; a failing seed prints itself for replay; deliberately breaking one rebase rule makes the simulation fail.
-
-- [x] **T5 — Snapshot.** `write_snapshot`, `load_snapshot`.
-  *Done when:* a fixture graph with tombstones, refs, tasks and flags is snapshotted and loaded into an empty store, and search, backlinks and task lists return hand-written expected results; canonical bytes match the source; `write_snapshot` with a pending txn returns a typed error; loading into a non-empty store returns a typed error; a `restore_block` entry for a block tombstoned before the snapshot applies after loading.
-
-### Transport and server
-
-- [x] **T6 — `pith-sync`: envelope and cycle.** Key derivation, body layout, entry and snapshot encryption, hash chain, checkpoint MAC, `Transport` trait, `MemoryServer`, `cycle` including snapshot refresh.
-  *Done when:* key derivation and encryption match vectors produced by an independent tool for a fixed key, graph id, nonce and plaintext; an unknown envelope version byte returns `SyncFormatTooNew`; a flipped byte, a reordered pair and a dropped entry each return `SyncLogTampered`; a checkpoint MAC computed for one seq does not verify for another; with `MemoryServer` losing the response to a push, the next cycle converges with no duplicate txn and no `duplicate_entry` error; two cycles run concurrently against one database file converge with `pulled_seq` never moving backwards; 1,200 pending entries are pushed in three requests and a set of entries totalling over 8 MiB is pushed without any request exceeding `PUSH_MAX_BYTES`; another device pushing between two batches leads to a rebase of the remainder and convergence; after a `5xx` the next attempt is not made before the backoff delay (asserted with an injected clock) and the delay resets after a success; a `409` on snapshot upload is recorded as success with the returned seq; each refusal in §6 produces its listed outcome, leaves pending entries pending, and (for `507`) still applies pulled entries; a `429` is retried after its `Retry-After` and not before; a cycle with pending entries and a 3-page remote tail performs exactly one rebase; after `SNAPSHOT_EVERY` entries a cycle uploads a snapshot and a fresh replica joining from it replays only the entries after it.
-
-- [x] **T7 — `pith-server`.** HTTP API of §6, token auth, SQLite storage, long-poll, limits. Amend AGENTS.md as in §1.
-  *Done when:* integration tests start the server on a random port and cover: head mismatch returns `head_moved` with the head; a batch containing one existing id returns `duplicate_entry` and appends none of the batch; long-poll returns when another client appends and returns empty at the cap; `wait` and `limit` above their caps are clamped; a 64 MiB snapshot is accepted and one over the limit returns 413; a missing or wrong token returns 401; no handler compares a token itself (a test swaps in an auth function that allows one graph and denies another, and the denied graph returns 403 on every route); a snapshot with a lower or equal seq does not replace the stored one and returns `409` with the stored seq; `GET checkpoints?seq=N` returns the checkpoints for exactly N and none for other seqs.
-
-- [x] **T8 — `HttpTransport` and CLI.** `pith sync init` (creates graph id, device id, key, uploads snapshot), `pith sync join` (downloads snapshot into an empty database), `pith sync` (one cycle), `pith sync --watch` (long-poll loop), `pith sync status` (pulled seq, pending count, conflicts), all with `--output json`.
-  *Done when:* a test runs a real `pith-server` and two database files through init, join, offline edits on both, and sync, and asserts both show the same hand-written outline; DEVELOPMENT.md has a "Try sync locally" section that works as written.
-
-### App and proof
-
-- [x] **T9 — Benchmarks.** Add to `pith-bench`: apply 1,000 remote txns to the 100k-block graph with nothing pending; rebase 50 pending txns over 500 remote and over 5,000 remote (time the write lock is held); write and load a 150k-block snapshot, recording its compressed size; one keystroke save while a 5,000-entry pull is being applied page by page on another connection.
-  *Done when:* numbers are measured and recorded, budgets are set from them with the owner, and `--check` gates on them. The keystroke save must stay inside the existing write budget. If the 5,000-entry rebase holds the lock longer than the owner accepts, stop and raise it: the single-rebase rule in §7 needs a design change, not a tweak.
-
-- [x] **T10 — FFI and macOS.** FFI for init, join, cycle, status and conflicts. A sync loop on the existing background write queue with the triggers in §7. Key in the Keychain. Settings pane to set up or join (key as text and QR). Quiet status indicator (synced, pending count, offline, needs update, diverged). A conflicts list that jumps to each conflict-copy or re-homed block. Follow DESIGN.md and check with snapshot mode.
-  *Done when:* two app instances on separate databases edit the same graph, including with the server stopped and restarted, and converge; typing never waits on a cycle (measured with the existing performance tests); a conflict made on purpose appears in the list and its copy block is reachable.
-
-- [x] **T11 — Checkpoints.** Put and compare checkpoints in `cycle`; `Diverged` surfaced in CLI status and the app.
-  *Done when:* a test corrupts one block on one replica outside `apply_ops` and the next idle cycle on that replica reports `Diverged`; untampered replicas never do across the T4 simulation run through `MemoryServer`.
-
-**M8 is done when** two Macs edit the same graph, offline included, and converge, with T0–T11 ticked.
-
----
-
-## 9. What later work can rely on
-
-- **Android (M9)** links the same `pith-sync` through `pith-ffi`. It supplies Keystore storage and triggers: app foreground, connectivity change, and a WorkManager job. Background sync is best-effort; quick capture is a local write that syncs when the app next runs.
+- **Android** links the same `pith-sync` through `pith-ffi`. It supplies Keystore storage and triggers: app foreground, connectivity change, and a WorkManager job. Background sync is best-effort; quick capture is a local write that syncs when the app next runs.
 - **Planning data** (scheduled day, estimate, time spent) is `key:: value` text and syncs as ordinary block edits.
 - **Calendar** is read and written on each device through the OS calendar store. Events are not stored in the graph; a block that is time-boxed holds a link to its event.
 - **Focus timer:** the running timer is a new view-state op (synced, not undoable, last write wins), added when that feature is built. A finished session is written into the block as a property.
-- **A hosted service for many users** needs no change to the client, the protocol or the core. Three choices in M8 keep that true: every route is keyed by graph id and graphs share nothing; auth is one function from token to allowed graphs (§6); and clients already understand every refusal a hosted server would send (§6). What it would add is server-side only, with one exception: accounts and per-device tokens, quotas, storage that scales past one SQLite file, and billing. The exception is log pruning. A device that has been offline past the prune point cannot catch up from the log; the `410` refusal is reserved for that now, but the client-side recovery (re-bootstrap from the snapshot while preserving unsynced text) is unbuilt and would be part of that work. Assumptions the M8 protocol bakes in, to revisit then: tokens are long-lived and revocable per device, with no refresh flow in the client; a graph comes into existence on its first write, so a hosted server must decide who may claim a new graph id; and revoking a device does not rotate the graph key, so a revoked device keeps the ability to read anything it can still obtain. The server's storage is an internal detail and can be replaced without a protocol change, so M8 does not abstract it. It would still be a blind service: no web access without the key, no server-side search or sharing, and no way to recover data for a user who loses every device and their key.
+- **A hosted service for many users** needs no change to the client, the protocol or the core. Three choices keep that true: every route is keyed by graph id and graphs share nothing; auth is one function from token to allowed graphs (§6); and clients already understand every refusal a hosted server would send (§6). What it would add is server-side only, with one exception: accounts and per-device tokens, quotas, storage that scales past one SQLite file, and billing. The exception is log pruning. A device that has been offline past the prune point cannot catch up from the log; the `410` refusal is reserved for that now, but the client-side recovery (re-bootstrap from the snapshot while preserving unsynced text) is unbuilt and would be part of that work. Assumptions the protocol bakes in, to revisit then: tokens are long-lived and revocable per device, with no refresh flow in the client; a graph comes into existence on its first write, so a hosted server must decide who may claim a new graph id; and revoking a device does not rotate the graph key, so a revoked device keeps the ability to read anything it can still obtain. The server's storage is an internal detail and can be replaced without a protocol change, so it is not abstracted. It would still be a blind service: no web access without the key, no server-side search or sharing, and no way to recover data for a user who loses every device and their key.
 - **A headless device** (`pith sync --watch` on a server, holding the key) is just another replica. It is the place for agents that run while every other device is asleep, or for a future bridge to a calendar API.

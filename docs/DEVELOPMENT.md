@@ -1,30 +1,6 @@
 # Development
 
-## Setup
-
-Install Rust from [rustup.rs](https://rustup.rs), then:
-
-```sh
-cargo install --path crates/cli    # installs `pith`
-```
-
-Re-run after pulling changes.
-
-## Try it
-
-Use a scratch database so your real notes (`~/.pith/pith.db`) stay untouched:
-
-```sh
-export PITH_DB=/tmp/pith-play.db
-
-pith journal "Kickoff for [[Pith]] #planning"
-pith show Pith
-pith search kickoff
-pith history
-pith example          # more commands
-```
-
-Act as an agent with `--actor agent:claude --origin agent`. Add `--output json` for machine-readable output.
+Install Rust from [rustup.rs](https://rustup.rs), then `cargo install --path crates/cli` (re-run after pulling). Use a scratch database (`PITH_DB=/tmp/pith-play.db`) so your real notes in `~/.pith/pith.db` stay untouched. [README.md](../README.md) has a CLI walkthrough; `python3 scripts/seed-demo.py [db]` fills a database with demo content (needs `cargo build --release -p pith-cli` first).
 
 ## Try sync locally
 
@@ -56,27 +32,35 @@ pith --db /tmp/pith-a.db sync status
 pith --db /tmp/pith-b.db sync status
 ```
 
-Use `pith --db /tmp/pith-a.db sync --watch` to keep a replica continuously synced via long-poll.
+`sync --watch` keeps a replica continuously synced via long-poll.
 
 ## macOS app
 
 ```sh
-./scripts/build-swift.sh                         # Rust core → Swift bindings + XCFramework
+./scripts/build-swift.sh                         # Rust core → Swift bindings + XCFramework; re-run after any Rust change
 cd apps/macos && PITH_DB=/tmp/pith-play.db swift run PithMacApp
 ```
 
-Re-run the script after any Rust change.
-
-To build and install a standalone `Pith.app` bundle (with icon and embedded resources):
+To build a standalone `Pith.app` (icon and embedded resources):
 
 ```sh
-./scripts/build-macos-app.sh --install           # builds dist/Pith.app and installs to /Applications/Pith.app
+./scripts/build-macos-app.sh --install           # builds dist/Pith.app and installs it to /Applications
 ./scripts/build-macos-app.sh --dmg               # also creates dist/Pith-<version>.dmg
 ```
 
-The bundle registers Pith as a viewer for Markdown files. To make it the default app for `.md` files, run **Make Pith the Default Markdown Viewer** from ⌘K (or Settings → Import & Export) in the installed app; it has no effect under `swift run`, which is not a bundle. Files opened this way are shown read-only and never enter the tree.
+`--skip-rust` reuses the existing XCFramework; `--regenerate-icon` rebuilds `apps/macos/Resources/AppIcon.icns` from `scripts/generate-icon.swift`.
 
-Pass `--skip-rust` to reuse the existing XCFramework, or `--regenerate-icon` to rebuild `apps/macos/Resources/AppIcon.icns` from `scripts/generate-icon.swift`.
+The bundle registers Pith as a Markdown viewer. **Make Pith the Default Markdown Viewer** (⌘K, or Settings → Import & Export) makes it the default for `.md` files; it has no effect under `swift run`, which is not a bundle.
+
+## Android app
+
+Needs the Android SDK and NDK (found via `ANDROID_HOME`/`ANDROID_SDK_ROOT`, or `ANDROID_NDK_HOME`) and the Rust targets:
+
+```sh
+rustup target add aarch64-linux-android x86_64-linux-android
+./scripts/build-android-ffi.sh                   # libpith_ffi.so + Kotlin bindings; re-run after any Rust change
+cd apps/android && ./gradlew installDebug
+```
 
 ## Check your work
 
@@ -85,9 +69,11 @@ cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo run --release -p pith-bench -- --check    # speed budgets
+(cd apps/macos && swift test)                   # after ./scripts/build-swift.sh
 (cd apps/macos && PITH_PERF=1 swift test -c release --filter PerformanceTests)    # app latencies on a 50k-block graph
 cd apps/macos && PITH_DB=/tmp/pith-play.db PITH_SNAPSHOT=/tmp/pith-shots swift run PithMacApp    # renders key screens in both themes to PNGs, then quits
-(cd apps/macos && swift test)                   # after ./scripts/build-swift.sh
 ```
 
-All five must pass before committing.
+All of these must pass before committing; check the snapshots by eye for UI changes ([DESIGN.md](DESIGN.md#checking-a-change)).
+
+`./scripts/clean.sh` trims old build caches (`--all` for a full clean, `--dry-run` to preview).

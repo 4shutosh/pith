@@ -2,7 +2,7 @@
 
 `pith` syncs devices through **`pith-server`**, a single-binary blind relay backed by its own SQLite file. All entries and snapshots are encrypted on your device (`XChaCha20-Poly1305`) before upload—the server only sees opaque blobs, sizes, timestamps, and IDs.
 
-For protocol internals and conflict/rebase rules, see [docs/SYNC.md](SYNC.md).
+For protocol internals and conflict/rebase rules, see [SYNC.md](SYNC.md).
 
 ---
 
@@ -54,7 +54,7 @@ Then use `https://sync.example.com` as the Server URL.
 
 ## 2. Connect the macOS App
 
-Open **Settings → Sync** in `PithMacApp`:
+Open **Settings → Sync** in the app:
 
 1. **First device (`Set up`):**
    - Enter **Server URL** (e.g. `https://sync.example.com` or `http://100.x.y.z:8787`) and **Access token**.
