@@ -14,13 +14,14 @@ Build and install from the repo:
 cargo install --path crates/server
 ```
 
-Start it with a bearer token and a database path:
+Start it with a bearer token and a database path. The token must be at least 32 characters with no whitespace and is read from `PITH_SERVER_TOKEN` or from a file given with `--token-file`, never from a command-line argument (other users of the machine can read those):
 
 ```sh
+openssl rand -hex 32 > /etc/pith/token && chmod 600 /etc/pith/token
 pith-server \
   --bind 127.0.0.1:8787 \
   --db /var/lib/pith/pith-server.db \
-  --token "replace-with-a-long-random-token"
+  --token-file /etc/pith/token
 ```
 
 Every option also accepts an environment variable:
@@ -29,11 +30,18 @@ Every option also accepts an environment variable:
 | :--- | :--- | :--- |
 | `--bind` | `PITH_SERVER_BIND` | `127.0.0.1:8080` |
 | `--db` | `PITH_SERVER_DB` | `pith-server.db` |
-| `--token` | `PITH_SERVER_TOKEN` | *(required)* |
-| `--max-wait-secs` | — | `30` |
-| `--max-limit` | — | `1000` |
-| `--entries-body-limit` | — | `8388608` (8 MiB) |
-| `--snapshot-body-limit` | — | `268435456` (256 MiB) |
+| `--snapshot-dir` | `PITH_SERVER_SNAPSHOT_DIR` | the database path with extension `.snapshots` |
+| `--token-file` | `PITH_SERVER_TOKEN_FILE` | — |
+| *(env only)* | `PITH_SERVER_TOKEN` | — (set exactly one of the two) |
+| `--max-wait-secs` | `PITH_SERVER_MAX_WAIT_SECS` | `30` |
+| `--max-limit` | `PITH_SERVER_MAX_LIMIT` | `1000` |
+| `--max-page-bytes` | `PITH_SERVER_MAX_PAGE_BYTES` | `4194304` (4 MiB) |
+| `--entries-body-limit` | `PITH_SERVER_ENTRIES_BODY_LIMIT` | `8388608` (8 MiB) |
+| `--snapshot-body-limit` | `PITH_SERVER_SNAPSHOT_BODY_LIMIT` | `268435456` (256 MiB) |
+| `--body-idle-timeout-secs` | `PITH_SERVER_BODY_IDLE_TIMEOUT_SECS` | `60` |
+| `--shutdown-grace-secs` | `PITH_SERVER_SHUTDOWN_GRACE_SECS` | `30` |
+
+Snapshots are stored as files in the snapshot directory and streamed, so memory stays flat whatever their size; the database holds the log. `GET /healthz` answers `200 ok` without a token for uptime checks. The server logs failed and refused requests to stderr and shuts down cleanly on `SIGTERM`, so it runs as-is under systemd.
 
 ### Exposing it over the network
 
@@ -49,6 +57,64 @@ sync.example.com {
 ```
 
 Then use `https://sync.example.com` as the Server URL.
+
+- **Public domain with nginx:** nginx's defaults break sync. It caps request bodies at 1 MB and stores each upload on disk before passing it on, which both refuses snapshots and lets a stranger make nginx store a large upload that `pith-server` would have refused from its headers. Stream requests through and raise the cap to the snapshot limit, then add TLS with `certbot --nginx -d sync.example.com`:
+
+```nginx
+server {
+    listen 80;
+    server_name sync.example.com;
+    client_max_body_size 64m;
+
+    location / {
+        proxy_pass http://127.0.0.1:8787;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_read_timeout 60s;
+        proxy_send_timeout 60s;
+    }
+}
+```
+
+`proxy_read_timeout` must stay above the 30 s long-poll.
+
+### Running it as a service
+
+Build a static Linux binary on your own machine (`cargo zigbuild --release -p pith-server --target x86_64-unknown-linux-musl`, needs `zig` and `cargo-zigbuild`), copy it to `/usr/local/bin/pith-server`, put the token in `/etc/pith/token` (`0600`, root) and install this unit as `/etc/systemd/system/pith-server.service`:
+
+```ini
+[Unit]
+Description=pith sync server
+After=network.target
+
+[Service]
+ExecStart=/usr/local/bin/pith-server
+Environment=PITH_SERVER_BIND=127.0.0.1:8787
+Environment=PITH_SERVER_DB=/var/lib/pith/pith-server.db
+Environment=PITH_SERVER_SNAPSHOT_BODY_LIMIT=67108864
+LoadCredential=token:/etc/pith/token
+Environment=PITH_SERVER_TOKEN_FILE=%d/token
+DynamicUser=yes
+StateDirectory=pith
+StateDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=45
+MemoryMax=96M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Then `systemctl enable --now pith-server`. The service runs as its own unprivileged user, keeps its data private in `/var/lib/pith`, and is capped at 96 MB (its own use stays under 10 MB; the cap also bounds the file cache it is charged for). Keep the snapshot limit and nginx's `client_max_body_size` equal. Logs are in `journalctl -u pith-server`.
 
 ---
 
@@ -107,5 +173,5 @@ pith sync status     # pulled seq, pending count, conflicts
 ## 4. Backups & Recovery
 
 - **Keep your recovery key.** The server cannot decrypt your graph; losing all devices and the recovery key means the data on the server is unrecoverable.
-- **Back up `pith-server.db`** (standard SQLite file) or any synced device's local `pith.db`.
+- **Back up `pith-server.db` together with its snapshot directory** (`pith-server.snapshots/` by default), or any synced device's local `pith.db`. Stop the server while copying both, so the database and the snapshot files match; a snapshot uploaded during a live copy can replace the file the copied database points to. Opening a database written by an older server migrates it in place (snapshots move out of the database into the snapshot directory), so back it up before upgrading.
 - **Conflicts** are never dropped: concurrent edits to the same block create a sibling conflict-copy block, listed under **Settings → Sync conflicts** and `pith sync status`.

@@ -14,8 +14,26 @@ fn pith_bin() -> &'static str {
     env!("CARGO_BIN_EXE_pith")
 }
 
-fn spawn_test_server(token: &str) -> Result<SocketAddr> {
+struct ScratchDir(std::path::PathBuf);
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn scratch_dir(label: &str) -> ScratchDir {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock after epoch")
+        .as_nanos();
+    ScratchDir(std::env::temp_dir().join(format!("pith-{label}-{}-{nanos}", std::process::id())))
+}
+
+fn spawn_test_server(token: &str) -> Result<(SocketAddr, ScratchDir)> {
     let token = token.to_string();
+    let snapshots = scratch_dir("e2e-snapshots");
+    let snapshot_path = snapshots.0.clone();
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let rt = tokio::runtime::Builder::new_current_thread()
@@ -23,12 +41,11 @@ fn spawn_test_server(token: &str) -> Result<SocketAddr> {
             .build()
             .expect("tokio rt");
         rt.block_on(async move {
-            let db = ServerDb::open_in_memory().expect("server db");
-            let router = build_router(AppState::new(
-                db,
-                single_token_auth(token),
-                ServerConfig::default(),
-            ));
+            let db = ServerDb::open_in_memory(snapshot_path).expect("server db");
+            let router = build_router(
+                AppState::new(db, single_token_auth(token), ServerConfig::default())
+                    .expect("valid server config"),
+            );
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
                 .await
                 .expect("bind");
@@ -37,7 +54,7 @@ fn spawn_test_server(token: &str) -> Result<SocketAddr> {
             let _ = axum::serve(listener, router).await;
         });
     });
-    Ok(rx.recv()?)
+    Ok((rx.recv()?, snapshots))
 }
 
 fn run_pith(db: &Path, args: &[&str]) -> Result<std::process::Output> {
@@ -52,7 +69,7 @@ fn run_pith(db: &Path, args: &[&str]) -> Result<std::process::Output> {
 #[test]
 fn cli_sync_end_to_end_init_join_offline_edits_converge_and_detects_divergence() -> Result<()> {
     let token = "e2e-secret";
-    let addr = spawn_test_server(token)?;
+    let (addr, _server_snapshots) = spawn_test_server(token)?;
     let server_url = format!("http://{addr}");
 
     let dir = std::env::temp_dir().join(format!("pith-cli-sync-{}", Id::new()));
@@ -220,6 +237,8 @@ fn http_transport_error_mapping_cas_retry_and_snapshot_roundtrip() -> Result<()>
     use pith_sync::http::HttpTransport;
     use pith_sync::transport::{PushEntry, PushResponse, SnapshotUploadResponse, Transport};
 
+    let server_snapshots = scratch_dir("e2e-snapshots");
+    let snapshot_path = server_snapshots.0.clone();
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let rt = tokio::runtime::Builder::new_current_thread()
@@ -227,15 +246,18 @@ fn http_transport_error_mapping_cas_retry_and_snapshot_roundtrip() -> Result<()>
             .build()
             .expect("tokio rt");
         rt.block_on(async move {
-            let db = ServerDb::open_in_memory().expect("server db");
-            let router = build_router(AppState::new(
-                db,
-                single_token_auth("good-tok".to_string()),
-                ServerConfig {
-                    snapshot_body_limit: 2048,
-                    ..ServerConfig::default()
-                },
-            ));
+            let db = ServerDb::open_in_memory(snapshot_path).expect("server db");
+            let router = build_router(
+                AppState::new(
+                    db,
+                    single_token_auth("good-tok".to_string()),
+                    ServerConfig {
+                        snapshot_body_limit: 2048,
+                        ..ServerConfig::default()
+                    },
+                )
+                .expect("valid server config"),
+            );
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
                 .await
                 .expect("bind");

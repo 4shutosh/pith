@@ -13,15 +13,32 @@ use pith_server::protocol::{
 };
 use pith_server::router::{AppState, ServerConfig, build_router};
 
-async fn spawn_server(auth: AuthFn, config: ServerConfig) -> Result<SocketAddr> {
-    let db = ServerDb::open_in_memory()?;
-    let router = build_router(AppState::new(db, auth, config));
+struct ScratchDir(std::path::PathBuf);
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn scratch_dir(label: &str) -> ScratchDir {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock after epoch")
+        .as_nanos();
+    ScratchDir(std::env::temp_dir().join(format!("pith-{label}-{}-{nanos}", std::process::id())))
+}
+
+async fn spawn_server(auth: AuthFn, config: ServerConfig) -> Result<(SocketAddr, ScratchDir)> {
+    let snapshots = scratch_dir("server-snapshots");
+    let db = ServerDb::open_in_memory(&snapshots.0)?;
+    let router = build_router(AppState::new(db, auth, config)?);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
     tokio::spawn(async move {
         let _ = axum::serve(listener, router).await;
     });
-    Ok(addr)
+    Ok((addr, snapshots))
 }
 
 #[tokio::test]
@@ -29,10 +46,13 @@ async fn server_cas_dedupe_longpoll_limits_auth_snapshots_and_checkpoints() -> R
     let config = ServerConfig {
         max_wait_secs: 1,
         max_limit: 2,
+        max_page_bytes: 4 * 1024 * 1024,
         entries_body_limit: 8 * 1024 * 1024,
         snapshot_body_limit: 70 * 1024 * 1024,
+        body_idle_timeout_secs: 60,
     };
-    let addr = spawn_server(single_token_auth("secret-tok".to_string()), config).await?;
+    let (addr, _snapshots) =
+        spawn_server(single_token_auth("secret-tok".to_string()), config).await?;
     let base = format!("http://{addr}/v1/graphs/g1");
 
     tokio::task::spawn_blocking(move || -> Result<()> {
@@ -205,7 +225,7 @@ async fn server_cas_dedupe_longpoll_limits_auth_snapshots_and_checkpoints() -> R
     })
     .await??;
 
-    let small_limit_addr = spawn_server(
+    let (small_limit_addr, _small_limit_snapshots) = spawn_server(
         single_token_auth("secret-tok".to_string()),
         ServerConfig {
             snapshot_body_limit: 4096,
@@ -241,7 +261,7 @@ async fn custom_auth_function_denies_forbidden_graph_on_every_route() -> Result<
             AuthDecision::Forbidden
         }
     });
-    let addr = spawn_server(auth, ServerConfig::default()).await?;
+    let (addr, _snapshots) = spawn_server(auth, ServerConfig::default()).await?;
 
     tokio::task::spawn_blocking(move || -> Result<()> {
         let denied = format!("http://{addr}/v1/graphs/denied");
@@ -309,12 +329,12 @@ async fn file_backed_db_persists_across_reopen_and_isolates_graphs() -> Result<(
 
     let outcome: Result<()> = async {
         {
-            let db = ServerDb::open(&db_path)?;
+            let db = ServerDb::open(&db_path, dir.join("snapshots"))?;
             let router = build_router(AppState::new(
                 db,
                 single_token_auth("tok".to_string()),
                 ServerConfig::default(),
-            ));
+            )?);
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
             let addr = listener.local_addr()?;
             let handle = tokio::spawn(async move {
@@ -377,12 +397,12 @@ async fn file_backed_db_persists_across_reopen_and_isolates_graphs() -> Result<(
             handle.abort();
         }
 
-        let db_reopened = ServerDb::open(&db_path)?;
+        let db_reopened = ServerDb::open(&db_path, dir.join("snapshots"))?;
         let router = build_router(AppState::new(
             db_reopened,
             single_token_auth("tok".to_string()),
             ServerConfig::default(),
-        ));
+        )?);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let addr = listener.local_addr()?;
         let handle = tokio::spawn(async move {

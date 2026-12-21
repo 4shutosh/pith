@@ -213,7 +213,7 @@ Duplicate `order_key` values between siblings are legal and ordered by id (D11).
 
 All bodies are opaque to the server. Every request carries a bearer token; TLS is terminated by a reverse proxy.
 
-**Auth is one function: token → the graphs it may use.** Today that function knows a single token, set by flag or environment variable and compared in constant time, which may use every graph. Handlers call the function and never compare tokens themselves, so per-device tokens and accounts can replace it later without touching the routes or the clients.
+**Auth is one function: token → the graphs it may use.** Today that function knows a single token of at least 32 characters, read from an environment variable or a file (never a command-line argument, which other users of the machine can see) and compared in constant time, which may use every graph. It runs as middleware before any request body is read, so an unauthenticated request costs the server nothing but its headers. Handlers never compare tokens themselves, so per-device tokens and accounts can replace it later without touching the routes or the clients.
 
 **Refusals clients must understand from the first version**, because clients already installed cannot learn new ones:
 
@@ -227,21 +227,21 @@ All bodies are opaque to the server. Every request carries a bearer token; TLS i
 | `507` | storage quota for this graph is full | `SyncOutcome::QuotaExceeded`; pulls continue, pushes stop |
 | any other `4xx` | a refusal this client does not know | `SyncOutcome::Refused(status)`; stop cycling, keep working locally |
 
-`pith-server` only sends `401`, `403` and `413` from this list; the client handles all of them.
+`pith-server` only sends `401`, `403` and `413` from this list, plus `400` for a request no correct client makes (a body that is not valid base64, a snapshot labelled with a seq outside `0..=head`, or an upload whose connection broke off) and `408` for an upload that sent nothing for the idle timeout; the client handles all of them.
 
 | Request | Behaviour |
 |---|---|
 | `POST /v1/graphs/{graph}/entries` `{ "after": N, "entries": [{ "id", "body" }] }` (JSON, bodies base64) | If head ≠ N → `409 { "error": "head_moved", "head" }`. If any entry id already exists in the graph → `409 { "error": "duplicate_entry", "id" }`. In both cases nothing is appended. Else append all in order and return `200 { "head" }`. |
 | `GET /v1/graphs/{graph}/entries?after=N&limit=K&wait=S` | `{ "entries": [{ "seq", "id", "body" }], "head", "snapshot_seq" }` with entries of seq > N, at most K. With `wait` and none available, hold the request up to S seconds until the head moves. |
-| `PUT /v1/graphs/{graph}/snapshot?seq=N` (`application/octet-stream`) | Store the body as the latest snapshot if N is greater than the stored one's seq, or none is stored. Otherwise `409 { "snapshot_seq" }`: another device already uploaded one at least as new. The client records that seq and treats it as success. |
+| `PUT /v1/graphs/{graph}/snapshot?seq=N` (`application/octet-stream`) | Refuse with `400` if N is outside `0..=head`, since a snapshot can only describe a state the log has reached. Both refusals are checked before the body is read and again when it is stored. Store the body as the latest snapshot if N is greater than the stored one's seq, or none is stored. Otherwise `409 { "snapshot_seq" }`: another device already uploaded one at least as new. The client records that seq and treats it as success. |
 | `GET /v1/graphs/{graph}/snapshot` | Raw snapshot body with its seq in a response header, or `404`. |
 | `PUT /v1/graphs/{graph}/checkpoints/{seq}` `{ "device", "mac" }` | Store this device's checkpoint for that seq. |
 | `GET /v1/graphs/{graph}/checkpoints?seq=N` | Every device's checkpoint for exactly seq N. |
 
 - **No partial appends and no silent dedupe.** Skipping an existing entry inside a batch would break the hash chain for every client, because each entry's `prev_hash` covers the bytes of the one before it. A retried push is safe without dedupe: after a lost `200` the head has moved, the retry gets `head_moved`, and the following pull returns the client's own entries, which `apply_remote` marks as pushed. `duplicate_entry` is a client bug and is surfaced, not retried.
-- **Limits, all configurable:** `wait` capped at 30 s, `limit` capped at 1,000, entries request body 8 MiB, snapshot body 256 MiB. Set these per route; the framework default body limit is too small for snapshots.
-- **Storage** is one SQLite file: `entries(graph, seq, id, body)` with `UNIQUE(graph, id)`, `snapshots(graph, seq, body)`, `checkpoints(graph, seq, device, mac)`. Appends for one graph are serialised.
-- **Runtime:** SQLite work runs off the async workers (`spawn_blocking` or one writer thread). Long-poll waits on a per-graph notifier, never by polling the database.
+- **Limits, all configurable:** `wait` capped at 30 s (a cap of 0 turns long-polling off), and these at least 1: `limit` capped at 1,000, a pull page stops before it would pass 4 MiB of entry bodies (it always carries at least one entry, and clients pull until they reach `head`), entries request body 8 MiB, snapshot body 256 MiB, and an upload that sends nothing for 60 s is dropped. The entries limit is set on its route because the framework default is too small; snapshot bodies are streamed and counted as they arrive.
+- **Storage** is one SQLite file, `entries(graph, seq, id, body)` with `UNIQUE(graph, id)`, `snapshot_files(graph, seq, file)` and `checkpoints(graph, seq, device, mac)`, plus a directory of snapshot files. Snapshot bodies live in files, not in SQLite, so they stream to and from disk in fixed-size chunks (server memory does not grow with snapshot size) and a replaced snapshot gives its space back. An upload is written under a fresh name and fsynced, then a transaction points the graph's row at it, then the replaced file is deleted; a file no row points to (an upload that failed or was refused, or a crash between those steps) is deleted when the upload ends or the server next opens the database. The schema version is `PRAGMA user_version`; opening migrates older layouts forward and refuses a database written by a newer server. Appends for one graph are serialised.
+- **Runtime:** SQLite work runs off the async workers (`spawn_blocking` or one writer thread). Long-poll waits on a per-graph notifier, never by polling the database. On `SIGTERM` or `SIGINT` the server stops accepting connections, answers waiting long-polls at once, finishes requests in flight for up to a grace period (30 s) and closes the database. Logging never fails a request: if stderr goes away, log lines are dropped. `GET /healthz` answers `200 ok` without a token once the database answers a query. Failed and refused requests are logged to stderr; `409` is normal protocol flow and is not.
 
 ---
 
