@@ -24,6 +24,8 @@ use uuid::Uuid;
 
 uniffi::setup_scaffolding!();
 
+mod sync_setup;
+
 #[derive(Debug, Error, uniffi::Error)]
 pub enum FfiError {
     #[error("invalid id: {0}")]

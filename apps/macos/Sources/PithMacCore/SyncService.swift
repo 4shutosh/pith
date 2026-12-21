@@ -41,6 +41,7 @@ public final class SyncStateModel: ObservableObject {
     @Published public private(set) var credentials: SyncCredentials?
     @Published public private(set) var isWorking: Bool = false
     @Published public var errorMessage: String?
+    public let setup = SyncSetupFlow()
 
     private let background: GraphWorker
     private let credentialStore: SyncCredentialStore

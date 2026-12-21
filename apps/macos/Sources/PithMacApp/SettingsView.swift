@@ -3,18 +3,6 @@ import PithCore
 import PithMacCore
 import SwiftUI
 
-private enum SyncSetupMode: String, CaseIterable {
-    case setup
-    case join
-
-    var label: String {
-        switch self {
-        case .setup: return "Set up"
-        case .join: return "Join"
-        }
-    }
-}
-
 struct SettingsView: View {
     @ObservedObject var controller: OutlinerController
     @ObservedObject var sync: SyncStateModel
@@ -32,15 +20,7 @@ struct SettingsView: View {
     @Namespace private var accentNamespace
     @Namespace private var recentLimitNamespace
     @Namespace private var favLimitNamespace
-    @Namespace private var syncModeNamespace
 
-    @State private var syncMode: SyncSetupMode = .setup
-    @State private var serverUrlInput: String = "http://127.0.0.1:8080"
-    @State private var tokenInput: String = ""
-    @State private var graphIdInput: String = ""
-    @State private var keyInput: String = syncGenerateKey()
-    @State private var showQrCode: Bool = false
-    @State private var copiedField: String? = nil
 
     private var hasNonDefaultSettings: Bool {
         themeMode != .system
@@ -75,7 +55,7 @@ struct SettingsView: View {
                         transfer: controller.transfer,
                         isNarrow: isNarrow
                     )
-                    syncCard
+                    SyncSettingsCard(sync: sync, flow: sync.setup, isNarrow: isNarrow)
                     if !sync.conflicts.isEmpty {
                         conflictsCard
                     }
@@ -392,217 +372,6 @@ struct SettingsView: View {
         }
     }
 
-    private var syncCard: some View {
-        Card(title: "Sync", contentPadding: 16) {
-            VStack(alignment: .leading, spacing: 16) {
-                if let creds = sync.credentials {
-                    configuredSyncBody(creds)
-                } else {
-                    unconfiguredSyncBody
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var unconfiguredSyncBody: some View {
-        SettingRow(stacked: isNarrow) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Mode")
-                    .font(Typography.ui(TypeScale.listRow, .medium))
-                    .foregroundColor(Theme.textPrimary)
-                Text("Start syncing this graph or join an existing synced graph")
-                    .font(Typography.ui(TypeScale.meta))
-                    .foregroundColor(Theme.textTertiary)
-            }
-        } control: {
-            SegmentedGroup {
-                ForEach(SyncSetupMode.allCases, id: \.self) { mode in
-                    SegmentedPill(
-                        title: mode.label,
-                        isSelected: syncMode == mode,
-                        namespace: syncModeNamespace,
-                        id: "syncMode"
-                    ) {
-                        withAnimation(Motion.morph) {
-                            syncMode = mode
-                            if mode == .setup && !syncValidateKey(raw: keyInput) {
-                                keyInput = syncGenerateKey()
-                            } else if mode == .join {
-                                keyInput = ""
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        Rectangle().fill(Theme.divider).frame(height: 1)
-
-        VStack(alignment: .leading, spacing: 12) {
-            syncInputField(label: "Server URL", placeholder: "https://sync.example.com", text: $serverUrlInput, secure: false)
-            syncInputField(label: "Access token", placeholder: "Bearer token", text: $tokenInput, secure: true)
-            if syncMode == .join {
-                syncInputField(label: "Graph ID", placeholder: "UUID from your first device", text: $graphIdInput, secure: false)
-                syncInputField(label: "Recovery key", placeholder: "Grouped base32 key", text: $keyInput, secure: false, mono: true)
-            } else {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 8) {
-                        Text("Recovery key")
-                            .font(Typography.ui(TypeScale.meta, .medium))
-                            .foregroundColor(Theme.textSecondary)
-                        Spacer(minLength: 8)
-                        SecondaryButton(title: copiedField == "setupKey" ? "Copied" : "Copy") {
-                            copyToPasteboard(keyInput, tag: "setupKey")
-                        }
-                        SecondaryButton(title: "Regenerate") {
-                            keyInput = syncGenerateKey()
-                        }
-                    }
-                    Text(keyInput)
-                        .font(Typography.mono(TypeScale.code))
-                        .foregroundColor(Theme.textStrong)
-                        .textSelection(.enabled)
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(Theme.canvas))
-                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.divider, lineWidth: 1))
-                }
-            }
-        }
-
-        if let error = sync.errorMessage {
-            Text(error)
-                .font(Typography.ui(TypeScale.meta))
-                .foregroundColor(Theme.danger)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-
-        HStack(spacing: 8) {
-            SecondaryButton(title: sync.isWorking ? "Working…" : (syncMode == .setup ? "Enable sync" : "Join graph")) {
-                guard !sync.isWorking else { return }
-                Task {
-                    if syncMode == .setup {
-                        try? await sync.setupSync(serverUrl: serverUrlInput, token: tokenInput, key: keyInput)
-                    } else {
-                        try? await sync.joinSync(serverUrl: serverUrlInput, token: tokenInput, key: keyInput, graphId: graphIdInput)
-                    }
-                }
-            }
-            .disabled(sync.isWorking || serverUrlInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || tokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }
-    }
-
-    @ViewBuilder
-    private func configuredSyncBody(_ creds: SyncCredentials) -> some View {
-        SettingRow(stacked: isNarrow) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    SyncIcon()
-                        .foregroundColor(sync.phase.isWarning ? Theme.danger : Theme.textSecondary)
-                    Text(sync.phase.sidebarLabel)
-                        .font(Typography.ui(TypeScale.listRow, .medium))
-                        .foregroundColor(sync.phase.isWarning ? Theme.danger : Theme.textPrimary)
-                }
-                Text(syncDetailSubtitle(creds))
-                    .font(Typography.ui(TypeScale.meta))
-                    .foregroundColor(Theme.textTertiary)
-                    .lineLimit(2)
-            }
-        } control: {
-            HStack(spacing: 8) {
-                SecondaryButton(title: "Sync now") {
-                    Task { await sync.syncNow() }
-                }
-                SecondaryButton(title: "Disconnect") {
-                    sync.disconnectSync()
-                }
-            }
-        }
-
-        if case let .diverged(seq, remoteDevice) = sync.phase {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("State mismatch at seq \(seq) with device \(remoteDevice).")
-                    .font(Typography.ui(TypeScale.meta, .medium))
-                    .foregroundColor(Theme.danger)
-                Text("Export any text written since, then re-join from snapshot. Pith does not repair divergence silently.")
-                    .font(Typography.ui(TypeScale.meta))
-                    .foregroundColor(Theme.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 6).fill(Theme.canvas))
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.danger.opacity(0.5), lineWidth: 1))
-        } else if let error = sync.errorMessage {
-            Text(error)
-                .font(Typography.ui(TypeScale.meta))
-                .foregroundColor(Theme.danger)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-
-        Rectangle().fill(Theme.divider).frame(height: 1)
-
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Text("Graph ID")
-                    .font(Typography.ui(TypeScale.meta, .medium))
-                    .foregroundColor(Theme.textSecondary)
-                Spacer(minLength: 8)
-                SecondaryButton(title: copiedField == "graphId" ? "Copied" : "Copy") {
-                    copyToPasteboard(creds.graphId, tag: "graphId")
-                }
-            }
-            Text(creds.graphId)
-                .font(Typography.mono(TypeScale.code))
-                .foregroundColor(Theme.textPrimary)
-                .textSelection(.enabled)
-                .padding(8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Theme.canvas))
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.divider, lineWidth: 1))
-
-            HStack(spacing: 8) {
-                Text("Recovery key")
-                    .font(Typography.ui(TypeScale.meta, .medium))
-                    .foregroundColor(Theme.textSecondary)
-                Spacer(minLength: 8)
-                SecondaryButton(title: copiedField == "key" ? "Copied" : "Copy") {
-                    copyToPasteboard(creds.key, tag: "key")
-                }
-                SecondaryButton(title: showQrCode ? "Hide QR" : "Show QR") {
-                    withAnimation(Motion.fast) { showQrCode.toggle() }
-                }
-            }
-            Text(creds.key)
-                .font(Typography.mono(TypeScale.code))
-                .foregroundColor(Theme.textPrimary)
-                .textSelection(.enabled)
-                .padding(8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Theme.canvas))
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.divider, lineWidth: 1))
-
-            if showQrCode {
-                let payload = SyncQr.transferPayload(serverUrl: creds.serverUrl, graphId: creds.graphId, key: creds.key)
-                if let qr = SyncQr.image(for: payload, size: 168) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Image(nsImage: qr)
-                            .interpolation(.none)
-                            .resizable()
-                            .frame(width: 168, height: 168)
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
-                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.divider, lineWidth: 1))
-                        Text("Scan on another device to copy server URL, graph ID, and recovery key")
-                            .font(Typography.ui(TypeScale.meta))
-                            .foregroundColor(Theme.textTertiary)
-                    }
-                    .padding(.top, 4)
-                }
-            }
-        }
-    }
-
     private var conflictsCard: some View {
         Card(title: "Sync conflicts", count: sync.conflicts.count, contentPadding: 12) {
             VStack(alignment: .leading, spacing: 4) {
@@ -611,51 +380,6 @@ struct SettingsView: View {
                         controller.openBlock(id: conflict.targetBlockId)
                     }
                 }
-            }
-        }
-    }
-
-    private func syncInputField(
-        label: String,
-        placeholder: String,
-        text: Binding<String>,
-        secure: Bool,
-        mono: Bool = false
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label)
-                .font(Typography.ui(TypeScale.meta, .medium))
-                .foregroundColor(Theme.textSecondary)
-            Group {
-                if secure {
-                    SecureField(placeholder, text: text)
-                } else {
-                    TextField(placeholder, text: text)
-                }
-            }
-            .textFieldStyle(.plain)
-            .font(mono ? Typography.mono(TypeScale.code) : Typography.ui(TypeScale.ui))
-            .foregroundColor(Theme.textStrong)
-            .padding(.horizontal, 10)
-            .frame(height: 30)
-            .background(RoundedRectangle(cornerRadius: 7).fill(Theme.elevated))
-            .overlay(RoundedRectangle(cornerRadius: 7).stroke(Theme.elevatedBorder, lineWidth: 1))
-            .cursor(.iBeam)
-        }
-    }
-
-    private func syncDetailSubtitle(_ creds: SyncCredentials) -> String {
-        let seq = sync.status?.pulledSeq ?? 0
-        return "\(creds.serverUrl) · seq \(seq)"
-    }
-
-    private func copyToPasteboard(_ value: String, tag: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(value, forType: .string)
-        copiedField = tag
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-            if copiedField == tag {
-                copiedField = nil
             }
         }
     }

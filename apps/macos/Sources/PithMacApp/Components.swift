@@ -58,6 +58,20 @@ struct SecondaryButton: View {
     }
 }
 
+struct PrimaryButton: View {
+    let title: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(title, action: action)
+            .buttonStyle(.borderedProminent)
+            .tint(Theme.accent)
+            .controlSize(.regular)
+            .fixedSize()
+            .cursor(.pointingHand)
+    }
+}
+
 struct QuietButton: View {
     let title: String
     let action: () -> Void

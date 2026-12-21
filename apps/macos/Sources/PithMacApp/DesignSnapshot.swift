@@ -107,6 +107,7 @@ enum DesignSnapshot {
             await capture(window, directory, "\(mode.rawValue)-9-settings")
             scrollLongestToBottom(in: window)
             await capture(window, directory, "\(mode.rawValue)-9-settings-sync")
+            await captureSyncSetup(workspace.primary.sync.setup, window: window, directory: directory, mode: mode)
             for width in [520, 380] {
                 window.setContentSize(NSSize(width: width, height: 820))
                 scrollLongestToBottom(in: window)
@@ -381,6 +382,29 @@ enum DesignSnapshot {
         )
         controller.applyChanges()
         return page.id
+    }
+
+    private static func captureSyncSetup(_ setup: SyncSetupFlow, window: NSWindow, directory: URL, mode: ThemeMode) async {
+        let invite = "pith-sync://join?server=https%3A%2F%2Fsync.example.com&graph=0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b&key=ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSQ"
+        setup.startJoin(clipboard: invite)
+        setup.password = "secret"
+        await captureBottom(window, directory, "\(mode.rawValue)-9-sync-invite")
+        setup.startManualJoin()
+        setup.enterKey("ABCDEFGHIJKLMNOP")
+        await captureBottom(window, directory, "\(mode.rawValue)-9-sync-manual")
+        setup.startSetup()
+        setup.server = "sync.example.com"
+        setup.password = "secret"
+        await captureBottom(window, directory, "\(mode.rawValue)-9-sync-server")
+        setup.continueSetup()
+        await captureBottom(window, directory, "\(mode.rawValue)-9-sync-key")
+        setup.reset()
+    }
+
+    private static func captureBottom(_ window: NSWindow, _ directory: URL, _ name: String) async {
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        scrollLongestToBottom(in: window)
+        await capture(window, directory, name)
     }
 
     private static func scrollLongestToBottom(in window: NSWindow) {

@@ -2,6 +2,7 @@ pub mod crypto;
 pub mod cycle;
 pub mod error;
 pub mod http;
+pub mod invite;
 pub mod memory;
 pub mod protocol;
 pub mod transport;
@@ -17,6 +18,10 @@ pub use cycle::{
 };
 pub use error::{Result, SyncError, TransportError};
 pub use http::HttpTransport;
+pub use invite::{
+    RECOVERY_KEY_LENGTH, SyncInvite, clean_recovery_key, decode_invite, encode_invite,
+    normalize_server_url, recovery_key_lines, server_label,
+};
 pub use memory::MemoryServer;
 pub use transport::{
     DownloadedSnapshot, PullResponse, PulledEntry, PushEntry, PushResponse, RemoteCheckpoint,

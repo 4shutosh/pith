@@ -6,18 +6,6 @@ import Foundation
 public enum SyncQr {
     private static let context = CIContext()
 
-    public static func transferPayload(serverUrl: String, graphId: String, key: String) -> String {
-        var components = URLComponents()
-        components.scheme = "pith-sync"
-        components.host = "join"
-        components.queryItems = [
-            URLQueryItem(name: "server", value: serverUrl),
-            URLQueryItem(name: "graph", value: graphId),
-            URLQueryItem(name: "key", value: key),
-        ]
-        return components.string ?? key
-    }
-
     public static func image(for payload: String, size: CGFloat = 180) -> NSImage? {
         guard let data = payload.data(using: .utf8) else { return nil }
         let generator = CIFilter.qrCodeGenerator()
