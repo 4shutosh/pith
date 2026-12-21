@@ -162,20 +162,16 @@ struct ActionPerformer {
         }
         switch action {
         case .toggleSidebar:
-            withAnimation(Motion.drawer) {
-                if sidebarCompact.wrappedValue {
-                    sidebarPeek.wrappedValue.toggle()
-                } else {
-                    showSidebar.wrappedValue.toggle()
-                }
+            if sidebarCompact.wrappedValue {
+                sidebarPeek.wrappedValue.toggle()
+            } else {
+                showSidebar.wrappedValue.toggle()
             }
         case .addTagToSidebar:
-            withAnimation(Motion.drawer) {
-                if sidebarCompact.wrappedValue {
-                    sidebarPeek.wrappedValue = true
-                } else {
-                    showSidebar.wrappedValue = true
-                }
+            if sidebarCompact.wrappedValue {
+                sidebarPeek.wrappedValue = true
+            } else {
+                showSidebar.wrappedValue = true
             }
             controller.perform(action)
         case .toggleTheme:

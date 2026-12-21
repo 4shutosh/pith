@@ -148,8 +148,6 @@ private struct ActiveWorkspaceView: View {
                 }
             }
         }
-        .animation(Motion.drawer, value: docked)
-        .animation(Motion.drawer, value: sidebarShown)
     }
 
     private func tabStripGap(docked: Bool) -> CGFloat {
@@ -179,13 +177,13 @@ private struct ActiveWorkspaceView: View {
         guard SidebarPeek.accepts(zone, inside: inside, sidebarVisible: sidebarVisible) else { return }
         if inside {
             peekZones.insert(zone)
-            withAnimation(Motion.drawer) { isPeeking = true }
+            isPeeking = true
             return
         }
         peekZones.remove(zone)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
             if peekZones.isEmpty {
-                withAnimation(Motion.drawer) { isPeeking = false }
+                isPeeking = false
             }
         }
     }
@@ -214,7 +212,7 @@ private struct ActiveWorkspaceView: View {
                     Color.clear
                         .contentShape(Rectangle())
                         .onTapGesture {
-                            withAnimation(Motion.drawer) { sidebarPeek = false }
+                            sidebarPeek = false
                         }
                         .accessibilityHidden(true)
                 }
@@ -344,6 +342,8 @@ private struct ActiveWorkspaceView: View {
                 }
                 .padding(16)
             }
+            .animation(Motion.drawer, value: docked)
+            .animation(Motion.drawer, value: sidebarShown)
             .animation(Motion.pop, value: showSearch)
             .animation(Motion.pop, value: controller.tagPickerBlockId)
             .animation(Motion.pop, value: controller.statusMenu)
@@ -357,7 +357,7 @@ private struct ActiveWorkspaceView: View {
             }
             .onChange(of: controller.sidebarDestination) { _ in
                 if sidebarPeek {
-                    withAnimation(Motion.drawer) { sidebarPeek = false }
+                    sidebarPeek = false
                 }
             }
         }
