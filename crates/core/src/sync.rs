@@ -2471,6 +2471,21 @@ impl Store {
         })
     }
 
+    pub fn abandon_sync_setup(&mut self) -> Result<bool> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let Some(state) = read_sync_state(&tx)? else {
+            return Ok(false);
+        };
+        if state.pulled_seq != 0 || state.head_hash != [0u8; 32] {
+            return Ok(false);
+        }
+        tx.execute("DELETE FROM sync_state", [])?;
+        tx.commit()?;
+        Ok(true)
+    }
+
     pub fn sync_conflicts(&self) -> Result<Vec<SyncConflict>> {
         let mut stmt = self.conn.prepare(
             "SELECT seq, ts, txn_id, kind, entity_id, copy_id

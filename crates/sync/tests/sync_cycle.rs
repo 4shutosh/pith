@@ -903,3 +903,58 @@ fn checkpoints_never_diverge_across_multi_replica_simulation() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn a_failed_first_upload_leaves_sync_off_so_setup_can_be_retried() -> Result<()> {
+    let server = MemoryServer::new();
+    let key = GraphKey::generate();
+    let first_graph = Id::new();
+    let second_graph = Id::new();
+    let mut a = Store::open_in_memory()?;
+
+    server.fail_next_put_snapshot(TransportError::Unauthorized);
+    let failed = init_sync(&mut a, &server, &key, first_graph, Id::new());
+    assert!(matches!(
+        failed,
+        Err(SyncError::Transport(TransportError::Unauthorized))
+    ));
+    assert_eq!(a.sync_state()?, None);
+    assert_eq!(server.get_snapshot(first_graph)?, None);
+
+    let state = init_sync(&mut a, &server, &key, second_graph, Id::new())?;
+    assert_eq!(state.graph_id, second_graph);
+    assert_eq!(a.sync_state()?.map(|s| s.graph_id), Some(second_graph));
+    assert!(server.get_snapshot(second_graph)?.is_some());
+    Ok(())
+}
+
+#[test]
+fn a_sync_that_has_pushed_cannot_be_abandoned() -> Result<()> {
+    let server = MemoryServer::new();
+    let key = GraphKey::generate();
+    let graph_id = Id::new();
+    let mut a = Store::open_in_memory()?;
+    init_sync(&mut a, &server, &key, graph_id, Id::new())?;
+    a.apply_ops(
+        &[Op::CreatePage {
+            id: Id::new(),
+            title: "Kept".to_string(),
+            journal_day: None,
+            document_mode: false,
+        }],
+        &meta("page"),
+    )?;
+    let mut backoff = BackoffState::new();
+    cycle(
+        &mut a,
+        &server,
+        &key,
+        &SyncConfig::default(),
+        &SystemClock,
+        &mut backoff,
+    )?;
+
+    assert!(!a.abandon_sync_setup()?);
+    assert_eq!(a.sync_state()?.map(|s| s.graph_id), Some(graph_id));
+    Ok(())
+}

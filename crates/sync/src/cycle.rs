@@ -210,6 +210,21 @@ pub fn init_sync(
     device_id: Id,
 ) -> Result<SyncState> {
     let state = store.enable_sync(graph_id, device_id)?;
+    match publish_first_snapshot(store, transport, key, graph_id) {
+        Ok(()) => Ok(state),
+        Err(err) => {
+            store.abandon_sync_setup()?;
+            Err(err)
+        }
+    }
+}
+
+fn publish_first_snapshot(
+    store: &mut Store,
+    transport: &dyn Transport,
+    key: &GraphKey,
+    graph_id: Id,
+) -> Result<()> {
     let keys = derive_keys(key, graph_id)?;
     let mut raw = Vec::new();
     store.write_snapshot(&mut raw)?;
@@ -220,7 +235,7 @@ pub fn init_sync(
             store.set_snapshot_seq(snapshot_seq)?;
         }
     }
-    Ok(state)
+    Ok(())
 }
 
 pub fn join_sync(

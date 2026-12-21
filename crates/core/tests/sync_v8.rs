@@ -475,3 +475,21 @@ fn pending_entries_stamp_device_and_view_id_and_real_rebase_triggers_reload_all(
     assert!(steady.is_empty());
     Ok(())
 }
+
+#[test]
+fn an_unpublished_sync_setup_can_be_abandoned_and_enabled_again() -> Result<()> {
+    let mut store = Store::open_in_memory()?;
+    assert!(!store.abandon_sync_setup()?);
+
+    let first = Id::new();
+    let second = Id::new();
+    let device = Id::new();
+    store.enable_sync(first, device)?;
+    assert!(store.abandon_sync_setup()?);
+    assert_eq!(store.sync_state()?, None);
+
+    let state = store.enable_sync(second, device)?;
+    assert_eq!(state.graph_id, second);
+    assert_eq!(store.sync_state()?.map(|s| s.graph_id), Some(second));
+    Ok(())
+}

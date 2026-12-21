@@ -24,6 +24,7 @@ struct Inner {
     graphs: HashMap<Id, GraphData>,
     next_get_errors: VecDeque<TransportError>,
     next_post_errors: VecDeque<TransportError>,
+    next_put_snapshot_errors: VecDeque<TransportError>,
     lose_next_push_responses: usize,
     push_count: usize,
     max_post_body_bytes: Option<usize>,
@@ -49,6 +50,12 @@ impl MemoryServer {
     pub fn fail_next_post(&self, err: TransportError) {
         if let Ok(mut guard) = self.inner.lock() {
             guard.next_post_errors.push_back(err);
+        }
+    }
+
+    pub fn fail_next_put_snapshot(&self, err: TransportError) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.next_put_snapshot_errors.push_back(err);
         }
     }
 
@@ -228,6 +235,9 @@ impl Transport for MemoryServer {
             .inner
             .lock()
             .map_err(|_| TransportError::Network("memory server lock poisoned".to_string()))?;
+        if let Some(err) = guard.next_put_snapshot_errors.pop_front() {
+            return Err(err);
+        }
         let data = guard.graphs.entry(graph_id).or_default();
         if let Some(existing) = &data.snapshot
             && existing.seq >= seq
