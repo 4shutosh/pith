@@ -113,7 +113,6 @@ struct OutlinerView: View {
                         }
                     }
                 )
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 .padding(.leading, 14)
                 .zIndex(4)
             }

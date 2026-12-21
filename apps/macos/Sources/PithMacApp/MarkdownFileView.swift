@@ -160,7 +160,6 @@ struct MarkdownFileView: View {
                         model.scroll(toAnchor: headings[index].slug)
                     }
                 )
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 .padding(.leading, 14)
                 .zIndex(4)
             }

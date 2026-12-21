@@ -389,6 +389,55 @@ final class MarkdownFileTests: XCTestCase {
         XCTAssertEqual(MarkdownOutline.indentLevel(for: 6, minimumLevel: 1), 3)
     }
 
+    private let tenPointRows = OutlineRowMetrics(topRow: 10, subRow: 10, topGap: 0, subGap: 0)
+
+    func testOutlineRowHeightsAddRowsAndGapsAfterTheFirst() {
+        XCTAssertEqual(MarkdownOutline.tickRows.height(of: [0, 1, 1]), 31)
+        XCTAssertEqual(MarkdownOutline.railRows.height(of: [0, 1, 0]), 23 + 22 + 33)
+        XCTAssertEqual(MarkdownOutline.tickRows.height(of: []), 0)
+    }
+
+    func testOutlineThatFitsShowsEveryHeadingAtFullSize() {
+        let fit = MarkdownOutline.fit(indents: [0, 1, 1, 0, 1], active: 0, height: 50, rows: tenPointRows, minimumScale: 1)
+        XCTAssertEqual(fit, OutlineFit(indices: [0, 1, 2, 3, 4], scale: 1))
+    }
+
+    func testOutlineTicksCompressBeforeDroppingHeadings() {
+        let fit = MarkdownOutline.fit(indents: [0, 1, 1, 0, 1], active: 0, height: 25, rows: tenPointRows, minimumScale: 0.4)
+        XCTAssertEqual(fit, OutlineFit(indices: [0, 1, 2, 3, 4], scale: 0.5))
+    }
+
+    func testOutlineDropsDeepLevelsButOpensTheActiveSection() {
+        let indents = [0, 1, 2, 2, 0, 1, 2]
+        let fit = MarkdownOutline.fit(indents: indents, active: 0, height: 40, rows: tenPointRows, minimumScale: 1)
+        XCTAssertEqual(fit, OutlineFit(indices: [0, 1, 4], scale: 1))
+    }
+
+    func testOutlineKeepsTheActiveHeadingAndItsAncestorsWhenDeep() {
+        let indents = [0, 1, 2, 2, 0, 1, 2]
+        let fit = MarkdownOutline.fit(indents: indents, active: 6, height: 40, rows: tenPointRows, minimumScale: 1)
+        XCTAssertEqual(fit, OutlineFit(indices: [0, 4, 5, 6], scale: 1))
+    }
+
+    func testOutlineKeepsEveryAncestorOfAnActiveHeadingBelowTheShownDepth() {
+        let indents = [0, 1, 1, 2, 3, 0, 1]
+        let fit = MarkdownOutline.fit(indents: indents, active: 4, height: 60, rows: tenPointRows, minimumScale: 1)
+        XCTAssertEqual(fit, OutlineFit(indices: [0, 1, 2, 3, 4, 5], scale: 1))
+    }
+
+    func testOutlineWithTooManyTopLevelHeadingsShowsAWindowAroundTheActiveOne() {
+        let indents = Array(repeating: 0, count: 10)
+        let fit = MarkdownOutline.fit(indents: indents, active: 7, height: 30, rows: tenPointRows, minimumScale: 1)
+        XCTAssertEqual(fit, OutlineFit(indices: [6, 7, 8], scale: 1))
+    }
+
+    func testOutlineWithoutHeadingsIsEmpty() {
+        XCTAssertEqual(
+            MarkdownOutline.fit(indents: [], active: 0, height: 100, rows: tenPointRows, minimumScale: 1),
+            OutlineFit(indices: [], scale: 1)
+        )
+    }
+
     func testTheFileViewHidesMarkersAndReplacesTablesAndDiagrams() async throws {
         let path = try write("render.md", "# Title\n\n**bold**\n\n| a |\n|---|\n| 1 |\n\n```mermaid\nsequenceDiagram\n  A->>B: hi\n```")
         let controller = try OutlinerController(graph: try PithGraph.openInMemory())

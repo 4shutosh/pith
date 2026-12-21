@@ -104,6 +104,66 @@ public enum MarkdownOutline {
         return indent == 0 ? 10 : 6
     }
 
+    public static let tickRows = OutlineRowMetrics(topRow: 11, subRow: 9, topGap: 7, subGap: 1)
+    public static let railRows = OutlineRowMetrics(topRow: 23, subRow: 20, topGap: 10, subGap: 2)
+    public static let minimumTickScale: CGFloat = 0.4
+
+    public static func fit(indents: [Int], active: Int, height: CGFloat, rows: OutlineRowMetrics, minimumScale: CGFloat) -> OutlineFit {
+        guard !indents.isEmpty else { return OutlineFit(indices: [], scale: 1) }
+        let active = min(max(active, 0), indents.count - 1)
+        let deepest = indents.max() ?? 0
+        let candidates = [Array(indents.indices)] + stride(from: deepest - 1, through: 0, by: -1).map {
+            visible(indents: indents, active: active, depth: $0)
+        }
+        for indices in candidates {
+            let natural = rows.height(of: indices.map { indents[$0] })
+            if natural * minimumScale <= height {
+                return OutlineFit(indices: indices, scale: min(1, height / natural))
+            }
+        }
+        let window = window(indices: candidates.last ?? [], indents: indents, active: active, height: height, rows: rows, minimumScale: minimumScale)
+        let natural = rows.height(of: window.map { indents[$0] })
+        return OutlineFit(indices: window, scale: natural > 0 ? min(1, max(minimumScale, height / natural)) : 1)
+    }
+
+    private static func visible(indents: [Int], active: Int, depth: Int) -> [Int] {
+        let anchor = (0...active).last { indents[$0] <= depth } ?? active
+        let sectionEnd = indents.indices.dropFirst(anchor + 1).first { indents[$0] <= indents[anchor] } ?? indents.count
+        var path: Set<Int> = [active]
+        var ceiling = indents[active]
+        for index in stride(from: active - 1, through: 0, by: -1) where indents[index] < ceiling {
+            path.insert(index)
+            ceiling = indents[index]
+        }
+        return indents.indices.filter { index in
+            indents[index] <= depth
+                || path.contains(index)
+                || (index > anchor && index < sectionEnd && indents[index] <= depth + 1)
+        }
+    }
+
+    private static func window(indices: [Int], indents: [Int], active: Int, height: CGFloat, rows: OutlineRowMetrics, minimumScale: CGFloat) -> [Int] {
+        guard let center = indices.lastIndex(where: { $0 <= active }) else { return [] }
+        var lower = center
+        var upper = center
+        func fits(_ from: Int, _ to: Int) -> Bool {
+            rows.height(of: indices[from...to].map { indents[$0] }) * minimumScale <= height
+        }
+        var grew = true
+        while grew {
+            grew = false
+            if upper + 1 < indices.count, fits(lower, upper + 1) {
+                upper += 1
+                grew = true
+            }
+            if lower > 0, fits(lower - 1, upper) {
+                lower -= 1
+                grew = true
+            }
+        }
+        return Array(indices[lower...upper])
+    }
+
     public static func activeIndex(offsets: [CGFloat], scrollTop: CGFloat, threshold: CGFloat = 96) -> Int {
         guard !offsets.isEmpty else { return 0 }
         var current = 0
@@ -115,6 +175,45 @@ public enum MarkdownOutline {
             }
         }
         return current
+    }
+}
+
+public struct OutlineRowMetrics: Equatable {
+    public let topRow: CGFloat
+    public let subRow: CGFloat
+    public let topGap: CGFloat
+    public let subGap: CGFloat
+
+    public init(topRow: CGFloat, subRow: CGFloat, topGap: CGFloat, subGap: CGFloat) {
+        self.topRow = topRow
+        self.subRow = subRow
+        self.topGap = topGap
+        self.subGap = subGap
+    }
+
+    public func row(indent: Int) -> CGFloat {
+        indent == 0 ? topRow : subRow
+    }
+
+    public func gap(indent: Int, isFirst: Bool) -> CGFloat {
+        if isFirst { return 0 }
+        return indent == 0 ? topGap : subGap
+    }
+
+    public func height(of indents: [Int]) -> CGFloat {
+        indents.enumerated().reduce(0) { total, entry in
+            total + row(indent: entry.element) + gap(indent: entry.element, isFirst: entry.offset == 0)
+        }
+    }
+}
+
+public struct OutlineFit: Equatable {
+    public let indices: [Int]
+    public let scale: CGFloat
+
+    public init(indices: [Int], scale: CGFloat) {
+        self.indices = indices
+        self.scale = scale
     }
 }
 
