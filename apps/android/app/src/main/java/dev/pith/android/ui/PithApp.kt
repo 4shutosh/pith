@@ -12,6 +12,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -39,6 +40,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Snackbar
+import dev.pith.android.ui.screens.TaskActions
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.HorizontalDivider
@@ -51,6 +56,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import dev.pith.android.ui.components.TreeBadge
+import dev.pith.android.model.TreeUi
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -74,6 +90,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.pith.android.icons.BackChevronIcon
 import dev.pith.android.icons.MoreDotsIcon
+import dev.pith.android.icons.LineIcons
+import androidx.compose.material3.Icon
 import dev.pith.android.icons.SearchEditorialIcon
 import dev.pith.android.model.MainTab
 import dev.pith.android.theme.InterFontFamily
@@ -86,16 +104,38 @@ import dev.pith.android.ui.screens.JournalScreen
 import dev.pith.android.ui.screens.LibraryScreen
 import dev.pith.android.ui.screens.PageScreen
 import dev.pith.android.ui.screens.SearchScreen
-import dev.pith.android.ui.screens.SettingsScreen
+import dev.pith.android.ui.screens.settings.SettingsActions
+import dev.pith.android.ui.screens.settings.SettingsScreen
+import dev.pith.android.ui.screens.settings.SyncUi
+import dev.pith.android.ui.screens.settings.settingsPageTransition
 import dev.pith.android.ui.screens.TasksScreen
 import dev.pith.android.viewmodel.PithViewModel
 
 @Composable
 fun PithApp(viewModel: PithViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val settingsActions = remember(viewModel) {
+        SettingsActions(
+            onOpenRoute = viewModel::openSettingsRoute,
+            onUpdatePreferences = viewModel::updatePreferences,
+            onSyncNow = viewModel::triggerSyncNow,
+            onDraftChange = viewModel::updateSyncDraft,
+            onInviteScanned = viewModel::acceptSyncInvite,
+            onMessage = viewModel::showMessage,
+            isValidKey = viewModel::isValidSyncKey,
+            onJoin = viewModel::joinSync,
+            onCreate = viewModel::createSync,
+            onDisconnect = viewModel::disconnectSync,
+            onSwitchTree = viewModel::switchTree,
+            onCreateTree = viewModel::createTree,
+            onRenameTree = viewModel::renameTree,
+            onDeleteTree = viewModel::deleteTree
+        )
+    }
     val completions by viewModel.completionSuggestions.collectAsStateWithLifecycle()
     val colors = PithTheme.colors
     val snackbarHostState = remember { SnackbarHostState() }
+    val snackbarScope = rememberCoroutineScope()
     val keyboardController = LocalSoftwareKeyboardController.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -111,8 +151,17 @@ fun PithApp(viewModel: PithViewModel) {
 
     LaunchedEffect(state.snackbarMessage) {
         val msg = state.snackbarMessage ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(msg)
+        val offersUndo = state.snackbarOffersUndo
         viewModel.clearSnackbar()
+        snackbarScope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result = snackbarHostState.showSnackbar(
+                message = msg,
+                actionLabel = if (offersUndo) "Undo" else null,
+                duration = SnackbarDuration.Short
+            )
+            if (result == SnackbarResult.ActionPerformed) viewModel.undoLast()
+        }
     }
 
     val canHandleBack = state.isSettingsOpen || state.isSearchOpen || state.isEditingMode || state.openPage != null || state.activeTab != MainTab.JOURNAL
@@ -161,6 +210,28 @@ fun PithApp(viewModel: PithViewModel) {
     )
 
     val showFloatingDock = !state.isSettingsOpen && !state.isSearchOpen && !state.isEditingMode && state.focusedBlockId == null && state.openPage == null
+    var tasksDockHidden by remember { mutableStateOf(false) }
+    var tasksScrolled by remember { mutableStateOf(false) }
+    LaunchedEffect(state.activeTab) {
+        tasksDockHidden = false
+        tasksScrolled = false
+    }
+    val isTasksTab = state.activeTab == MainTab.TASKS && state.openPage == null && !state.isSearchOpen
+    val dockVisible = showFloatingDock && !(isTasksTab && tasksDockHidden)
+    val taskActions = remember(viewModel) {
+        TaskActions(
+            onSelectTag = viewModel::selectTaskTag,
+            onSelectStatus = viewModel::selectTaskStatus,
+            onToggleDone = viewModel::toggleTaskItemDone,
+            onCycle = viewModel::cycleTaskItem,
+            onChooseStatus = viewModel::openTaskStatusSheetFromTaskItem,
+            onOpenPage = viewModel::openPageById,
+            onLoadMore = viewModel::loadMoreTasks,
+            onUndo = viewModel::undoLast,
+            onDockHiddenChange = { tasksDockHidden = it },
+            onScrolledChange = { tasksScrolled = it }
+        )
+    }
     val todaySection = state.journalSections.firstOrNull()
     var activeJournalDateIso by remember { mutableStateOf<String?>(null) }
     val activeJournalSection = state.journalSections.firstOrNull { it.dateIso == activeJournalDateIso } ?: todaySection
@@ -169,7 +240,7 @@ fun PithApp(viewModel: PithViewModel) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(colors.surfaceContainerLow)
+            .background(if (state.isSettingsOpen || isTasksTab) colors.surface else colors.surfaceContainerLow)
             .nestedScroll(pullToSearchConnection)
     ) {
         Column(
@@ -199,31 +270,39 @@ fun PithApp(viewModel: PithViewModel) {
             }
 
             val openPage = state.openPage
-            PithInlineHeader(
-                activeTab = state.activeTab,
-                journalTitle = activeJournalSection?.title ?: "Today",
-                journalSubtitle = activeJournalSection?.subtitle ?: "",
-                journalSectionIndex = activeJournalIndex,
-                openTaskCount = state.openTaskCount,
-                pageCount = state.pageSummaries.size,
-                openPageTitle = when {
-                    state.isSettingsOpen -> "Settings"
-                    state.isSearchOpen -> "Search"
-                    else -> openPage?.takeIf { it.zoomBlockId != null }?.title
-                },
-                isSubpage = state.isSettingsOpen || state.isSearchOpen || openPage != null,
-                showMoreButton = !state.isSettingsOpen && !state.isSearchOpen,
-                onBack = { viewModel.navigateBack() },
-                onMoreClick = {
-                    if (openPage != null) viewModel.openPageActionsSheet()
-                    else viewModel.openSettings()
-                }
-            )
+            if (!state.isSettingsOpen) {
+                PithInlineHeader(
+                    activeTab = state.activeTab,
+                    journalTitle = activeJournalSection?.title ?: "Today",
+                    journalSubtitle = activeJournalSection?.subtitle ?: "",
+                    journalSectionIndex = activeJournalIndex,
+                    openTaskCount = state.openTaskCount,
+                    pageCount = state.pageSummaries.size,
+                    openPageTitle = when {
+                        state.isSearchOpen -> "Search"
+                        else -> openPage?.takeIf { it.zoomBlockId != null }?.title
+                    },
+                    isSubpage = state.isSettingsOpen || state.isSearchOpen || openPage != null,
+                    showMoreButton = !state.isSettingsOpen && !state.isSearchOpen,
+                    onBack = { viewModel.navigateBack() },
+                    onMoreClick = {
+                        if (openPage != null) viewModel.openPageActionsSheet()
+                        else viewModel.openSettings()
+                    },
+                    isCompact = isTasksTab && tasksScrolled,
+                    onSearchClick = { viewModel.pullDownToSearch() },
+                    activeTree = state.trees.takeIf { it.size > 1 }?.firstOrNull { it.isActive },
+                    activeTreeIndex = state.trees.indexOfFirst { it.isActive }.coerceAtLeast(0),
+                    onNextTree = { viewModel.switchToNextTree() }
+                )
 
-            HorizontalDivider(
-                thickness = 1.dp,
-                color = colors.outlineVariant
-            )
+                if (!isTasksTab) {
+                    HorizontalDivider(
+                        thickness = 1.dp,
+                        color = colors.outlineVariant
+                    )
+                }
+            }
 
             Box(
                 modifier = Modifier
@@ -250,6 +329,8 @@ fun PithApp(viewModel: PithViewModel) {
                         val isOverlayTarget = targetState == "settings" || targetState == "search" || targetState.startsWith("page:")
                         val isOverlayInitial = initialState == "settings" || initialState == "search" || initialState.startsWith("page:")
                         when {
+                            targetState == "settings" -> settingsPageTransition(isForward = true)
+                            initialState == "settings" -> settingsPageTransition(isForward = false)
                             isOverlayTarget || isOverlayInitial ->
                                 fadeIn(tween(160, delayMillis = 60, easing = dialOutEasing)) togetherWith
                                     fadeOut(tween(80, easing = FastOutLinearInEasing))
@@ -275,21 +356,25 @@ fun PithApp(viewModel: PithViewModel) {
                     Box(modifier = Modifier.fillMaxSize()) {
                         if (isTargetSettings) {
                             SettingsScreen(
-                                syncState = state.syncState,
-                                syncSummary = state.syncSummary,
-                                isSyncConfigured = state.isSyncConfigured,
-                                syncServerUrl = state.syncServerUrl,
-                                syncGraphId = state.syncGraphId,
-                                pageCount = state.pageSummaries.size,
-                                journalCount = state.writtenJournalDays.size,
-                                openTaskCount = state.openTaskCount,
+                                route = state.settingsRoute,
                                 preferences = state.preferences,
-                                onSyncNow = { viewModel.triggerSyncNow() },
-                                onConfigureSync = { url, token, key, graphId ->
-                                    viewModel.configureSync(url, token, key, graphId)
-                                },
-                                onDisconnectSync = { viewModel.disconnectSync() },
-                                onUpdatePreferences = { viewModel.updatePreferences(it) }
+                                sync = SyncUi(
+                                    isConfigured = state.isSyncConfigured,
+                                    state = state.syncState,
+                                    isOnline = state.isOnline,
+                                    lastSyncedAt = state.lastSyncedAt,
+                                    pendingCount = state.syncPendingCount,
+                                    serverUrl = state.syncServerUrl,
+                                    graphId = state.syncGraphId,
+                                    key = state.syncKey,
+                                    token = state.syncToken,
+                                    draft = state.syncDraft,
+                                    isConnecting = state.isSyncConnecting,
+                                    error = state.syncSetupError
+                                ),
+                                actions = settingsActions,
+                                onBack = { viewModel.navigateBack() },
+                                trees = state.trees
                             )
                         } else if (isTargetSearch) {
                             SearchScreen(
@@ -341,12 +426,14 @@ fun PithApp(viewModel: PithViewModel) {
                                 MainTab.TASKS -> TasksScreen(
                                     trackedTags = state.trackedTags,
                                     tasks = state.tasks,
+                                    counts = state.selectedTagCounts,
                                     selectedTag = state.selectedTaskTag,
                                     statusFilter = state.taskStatusFilter,
-                                    onSelectTag = { viewModel.selectTaskTag(it) },
-                                    onSelectStatus = { viewModel.selectTaskStatus(it) },
-                                    onTaskMarkClick = { viewModel.openTaskStatusSheetFromTaskItem(it) },
-                                    onOpenPage = { viewModel.openPageById(it) }
+                                    hasMore = state.hasMoreTasks,
+                                    isLoadingMore = state.isLoadingMoreTasks,
+                                    isDockHidden = !dockVisible,
+                                    changeCount = state.taskChangeCount,
+                                    actions = taskActions
                                 )
                                 MainTab.LIBRARY -> LibraryScreen(
                                     subTab = state.libraryTab,
@@ -368,7 +455,7 @@ fun PithApp(viewModel: PithViewModel) {
             }
         }
 
-        if (showFloatingDock) {
+        if (dockVisible) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -387,7 +474,7 @@ fun PithApp(viewModel: PithViewModel) {
         }
 
         AnimatedVisibility(
-            visible = showFloatingDock,
+            visible = dockVisible,
             enter = fadeIn(tween(200)) + slideInVertically(
                 animationSpec = spring(dampingRatio = 0.76f, stiffness = 360f)
             ) { it },
@@ -402,7 +489,8 @@ fun PithApp(viewModel: PithViewModel) {
                 hasInProgressTasks = state.hasInProgressTasks,
                 syncState = state.syncState,
                 onSelectTab = { viewModel.selectTab(it) },
-                onWriteClick = { viewModel.onWriteFabClick() }
+                onWriteClick = { if (isTasksTab) viewModel.onAddTaskClick() else viewModel.onWriteFabClick() },
+                isAddTask = isTasksTab
             )
         }
 
@@ -436,12 +524,26 @@ fun PithApp(viewModel: PithViewModel) {
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = if (showFloatingDock) 86.dp else 64.dp)
+                .padding(
+                    bottom = when {
+                        isTasksTab && dockVisible -> 146.dp
+                        isTasksTab -> 70.dp
+                        showFloatingDock -> 86.dp
+                        else -> 64.dp
+                    }
+                )
         ) { data ->
             Snackbar(
                 containerColor = colors.textStrong,
                 contentColor = colors.surface,
-                shape = RoundedCornerShape(14.dp)
+                shape = RoundedCornerShape(14.dp),
+                action = data.visuals.actionLabel?.let { label ->
+                    {
+                        TextButton(onClick = { data.performAction() }) {
+                            Text(label, fontFamily = InterFontFamily, fontWeight = FontWeight.Bold, color = colors.surface)
+                        }
+                    }
+                }
             ) {
                 Text(
                     text = data.visuals.message,
@@ -477,6 +579,8 @@ fun PithApp(viewModel: PithViewModel) {
     }
 }
 
+private val TreeSwipeDistance = 24.dp
+
 private data class HeaderTitleState(
     val tab: MainTab,
     val title: String,
@@ -495,7 +599,12 @@ private fun PithInlineHeader(
     isSubpage: Boolean,
     showMoreButton: Boolean,
     onBack: () -> Unit,
-    onMoreClick: () -> Unit
+    onMoreClick: () -> Unit,
+    isCompact: Boolean = false,
+    onSearchClick: () -> Unit = {},
+    activeTree: TreeUi? = null,
+    activeTreeIndex: Int = 0,
+    onNextTree: () -> Unit = {}
 ) {
     val colors = PithTheme.colors
 
@@ -552,7 +661,7 @@ private fun PithInlineHeader(
 
     val (title, subtitle) = when (activeTab) {
         MainTab.JOURNAL -> journalTitle to journalSubtitle
-        MainTab.TASKS -> "Tasks" to "$openTaskCount open"
+        MainTab.TASKS -> "Tasks" to ""
         MainTab.LIBRARY -> "Library" to "$pageCount pages"
     }
     val headerState = HeaderTitleState(
@@ -561,11 +670,13 @@ private fun PithInlineHeader(
         journalSectionIndex = journalSectionIndex
     )
     val scrollEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+    val titleSize by animateFloatAsState(if (isCompact) 20f else 28f, tween(220, easing = scrollEasing), label = "headerTitleSize")
+    val verticalPadding by animateDpAsState(if (isCompact) 4.dp else 12.dp, tween(220, easing = scrollEasing), label = "headerPadding")
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
+            .padding(start = 20.dp, end = 12.dp, top = verticalPadding, bottom = verticalPadding),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -588,10 +699,10 @@ private fun PithInlineHeader(
                 Text(
                     text = target.title,
                     fontFamily = InterFontFamily,
-                    fontSize = 28.sp,
+                    fontSize = titleSize.sp,
                     fontWeight = FontWeight.SemiBold,
                     letterSpacing = (-0.5).sp,
-                    lineHeight = 32.sp,
+                    lineHeight = (titleSize + 4f).sp,
                     color = colors.textStrong
                 )
             }
@@ -607,14 +718,72 @@ private fun PithInlineHeader(
         }
 
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onMoreClick),
-                contentAlignment = Alignment.Center
-            ) {
-                MoreDotsIcon(tint = colors.textSecondary)
+            if (activeTab == MainTab.TASKS) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .clickable(onClickLabel = "Search", onClick = onSearchClick),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = LineIcons.Search,
+                        contentDescription = "Search",
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+            if (activeTree != null) {
+                val swipeThreshold = with(LocalDensity.current) { TreeSwipeDistance.toPx() }
+                val currentOnNext by rememberUpdatedState(onNextTree)
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .pointerInput(Unit) {
+                            var dragged = 0f
+                            detectVerticalDragGestures(
+                                onDragStart = { dragged = 0f },
+                                onVerticalDrag = { change, amount ->
+                                    change.consume()
+                                    dragged += amount
+                                },
+                                onDragEnd = { if (dragged > swipeThreshold) currentOnNext() }
+                            )
+                        }
+                        .clickable(onClickLabel = "Settings", onClick = onMoreClick)
+                        .semantics {
+                            contentDescription = "Settings. Tree: ${activeTree.name}"
+                            customActions = listOf(CustomAccessibilityAction("Switch to next tree") { currentOnNext(); true })
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    AnimatedContent(
+                        targetState = activeTree.id to activeTree.initial,
+                        transitionSpec = {
+                            (slideInVertically { -it } + fadeIn()) togetherWith (slideOutVertically { it } + fadeOut())
+                        },
+                        label = "treeBadge"
+                    ) { (_, initial) ->
+                        TreeBadge(initial = initial, index = activeTreeIndex, size = 30.dp)
+                    }
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .clickable(onClickLabel = "Settings", onClick = onMoreClick),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = LineIcons.Settings,
+                        contentDescription = "Settings",
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
             }
         }
     }

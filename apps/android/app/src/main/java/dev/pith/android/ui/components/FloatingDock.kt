@@ -13,6 +13,8 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.Crossfade
+import androidx.compose.material3.Icon
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -60,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.pith.android.icons.JournalEditorialIcon
 import dev.pith.android.icons.LibraryEditorialIcon
+import dev.pith.android.icons.LineIcons
 import dev.pith.android.icons.PenEditorialIcon
 import dev.pith.android.icons.TasksEditorialIcon
 import dev.pith.android.model.MainTab
@@ -85,7 +88,8 @@ fun FloatingDockCluster(
     syncState: SyncIndicatorState,
     onSelectTab: (MainTab) -> Unit,
     onWriteClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isAddTask: Boolean = false
 ) {
     val colors = PithTheme.colors
     val density = LocalDensity.current
@@ -293,7 +297,8 @@ fun FloatingDockCluster(
 
         CircleMorphWriteFab(
             syncState = syncState,
-            onClick = onWriteClick
+            onClick = onWriteClick,
+            isAddTask = isAddTask
         )
     }
 }
@@ -302,7 +307,8 @@ fun FloatingDockCluster(
 fun CircleMorphWriteFab(
     syncState: SyncIndicatorState,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isAddTask: Boolean = false
 ) {
     val colors = PithTheme.colors
     val interaction = remember { MutableInteractionSource() }
@@ -394,13 +400,24 @@ fun CircleMorphWriteFab(
             ),
         contentAlignment = Alignment.Center
     ) {
-        PenEditorialIcon(
-            tint = iconTint,
-            size = 24.dp,
-            syncWeight = syncWeight,
-            writePhase = writePhase,
-            isError = isError,
-            errorLineTint = colors.danger.copy(alpha = 0.85f)
-        )
+        Crossfade(targetState = isAddTask, label = "fabIcon") { addTask ->
+            if (addTask) {
+                Icon(
+                    imageVector = LineIcons.Plus,
+                    contentDescription = "New task",
+                    tint = iconTint,
+                    modifier = Modifier.size(26.dp)
+                )
+            } else {
+                PenEditorialIcon(
+                    tint = iconTint,
+                    size = 24.dp,
+                    syncWeight = syncWeight,
+                    writePhase = writePhase,
+                    isError = isError,
+                    errorLineTint = colors.danger.copy(alpha = 0.85f)
+                )
+            }
+        }
     }
 }

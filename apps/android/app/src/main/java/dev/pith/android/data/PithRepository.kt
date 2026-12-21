@@ -15,6 +15,7 @@ import dev.pith.android.model.RunStyleUi
 import dev.pith.android.model.SearchHitKind
 import dev.pith.android.model.SearchHitUi
 import dev.pith.android.model.SearchSegmentUi
+import dev.pith.android.model.TaskCountsUi
 import dev.pith.android.model.TaskItemUi
 import dev.pith.android.model.TrackedTagUi
 import kotlinx.coroutines.Dispatchers
@@ -29,9 +30,12 @@ import uniffi.pith_ffi.FfiOp
 import uniffi.pith_ffi.FfiRunStyle
 import uniffi.pith_ffi.FfiSearchHit
 import uniffi.pith_ffi.FfiSyncStatus
+import uniffi.pith_ffi.FfiTaskCounts
 import uniffi.pith_ffi.FfiTaskState
 import uniffi.pith_ffi.FfiTxMeta
 import uniffi.pith_ffi.FfiWriter
+import uniffi.pith_ffi.syncGenerateKey
+import uniffi.pith_ffi.syncValidateKey
 import uniffi.pith_ffi.PithGraph
 import uniffi.pith_ffi.applyCompletion
 import uniffi.pith_ffi.completionContext
@@ -42,10 +46,14 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
 class PithRepository(
-    private val dbPath: String,
+    dbPath: String,
     private val keyStore: SyncKeyStore
 ) {
+    @Volatile
+    private var dbPath: String = dbPath
+
     private val openMutex = Mutex()
+    private val syncMutex = Mutex()
     @Volatile
     private var graphInstance: PithGraph? = null
     @Volatile
@@ -57,6 +65,18 @@ class PithRepository(
             graphInstance ?: PithGraph.open(dbPath).also { opened ->
                 graphInstance = opened
                 lastCursor = opened.changeCursor()
+            }
+        }
+    }
+
+    suspend fun switchDatabase(path: String, treeId: String) = withContext(Dispatchers.IO) {
+        syncMutex.withLock {
+            openMutex.withLock {
+                graphInstance?.close()
+                graphInstance = null
+                lastCursor = null
+                dbPath = path
+                keyStore.treeId = treeId
             }
         }
     }
@@ -289,41 +309,52 @@ class PithRepository(
         }
     }
 
-    suspend fun loadTasksAndTags(): Pair<List<TrackedTagUi>, List<TaskItemUi>> =
-        withContext(Dispatchers.IO) {
-            val g = graph()
-            val overview = g.taskOverview()
-            val tagNameById = overview.tags.associate { it.page.id to it.page.title }
-            val tracked = overview.tags.map { tag ->
-                TrackedTagUi(
-                    pageId = tag.page.id,
-                    name = tag.page.title,
-                    isDefault = tag.page.defaultTag,
-                    openCount = tag.counts.open.toInt(),
-                    doneCount = tag.counts.done.toInt(),
-                    doingCount = tag.counts.doing.toInt()
-                )
-            }
-
-            val tasks = g.taskList(tagId = null, state = null, openOnly = false).map { item ->
-                val pageTitle = item.crumbs.firstOrNull()?.label ?: "Page"
-                val tagNames = item.tagIds.mapNotNull { tagNameById[it] }
-                TaskItemUi(
-                    blockId = item.row.id,
-                    pageId = item.row.pageId,
-                    pageTitle = pageTitle,
-                    text = item.row.display.runs
-                        .filter { it.style !is FfiRunStyle.Marker }
-                        .joinToString("") { it.display }
-                        .ifBlank { item.row.renderedContent },
-                    state = item.state.toUi(),
-                    tags = tagNames,
-                    subtaskDone = item.row.taskRollup?.done?.toInt() ?: 0,
-                    subtaskTotal = item.row.taskRollup?.total?.toInt() ?: 0
-                )
-            }
-            tracked to tasks
+    suspend fun loadTaskOverview(): Pair<List<TrackedTagUi>, TaskCountsUi> = withContext(Dispatchers.IO) {
+        val overview = graph().taskOverview()
+        val tags = overview.tags.map { tag ->
+            TrackedTagUi(
+                pageId = tag.page.id,
+                name = tag.page.title,
+                isDefault = tag.page.defaultTag,
+                counts = tag.counts.toUi()
+            )
         }
+        tags to overview.counts.toUi()
+    }
+
+    suspend fun loadTaskPage(
+        tagId: String?,
+        state: TaskMarkState?,
+        offset: Int,
+        limit: Int
+    ): Pair<List<TaskItemUi>, Int> = withContext(Dispatchers.IO) {
+        val g = graph()
+        val tagNameById = g.taskOverview().tags.associate { it.page.id to it.page.title }
+        val page = g.taskPage(tagId, state?.toFfi(), false, offset.toUInt(), limit.toUInt())
+        val items = page.items.map { item ->
+            TaskItemUi(
+                blockId = item.row.id,
+                version = item.row.version,
+                pageId = item.row.pageId,
+                source = taskSource(item.pageJournalDay, item.crumbs.firstOrNull()?.label),
+                text = item.row.display.runs
+                    .filter { it.style !is FfiRunStyle.Marker }
+                    .joinToString("") { it.display }
+                    .ifBlank { item.row.renderedContent },
+                state = item.state.toUi(),
+                tags = item.tagIds.mapNotNull { tagNameById[it] }
+            )
+        }
+        items to page.total.toInt()
+    }
+
+    suspend fun taskStateOf(blockId: String): TaskMarkState? = withContext(Dispatchers.IO) {
+        parseTaskState(graph().blockRow(blockId)?.display?.taskState)
+    }
+
+    suspend fun toggleTaskDone(blockId: String, baseVersion: Long) = withContext(Dispatchers.IO) {
+        graph().toggleTaskDone(blockId, baseVersion, userMeta("toggle task done"))
+    }
 
     suspend fun search(query: String): List<SearchHitUi> = withContext(Dispatchers.IO) {
         if (query.isBlank()) return@withContext emptyList()
@@ -474,14 +505,43 @@ class PithRepository(
         graph().syncStatus()
     }
 
-    suspend fun runSyncCycle(): Result<String> = withContext(Dispatchers.IO) {
-        val creds = keyStore.loadSyncCredentials()
-            ?: return@withContext Result.failure(IllegalStateException("Sync not configured"))
-        runCatching {
-            graph().syncCycle(creds.serverUrl, creds.token, creds.graphKey)
-            "Synced"
+    suspend fun joinIntoNewDatabase(
+        path: String,
+        treeId: String,
+        serverUrl: String,
+        token: String,
+        graphKey: String,
+        graphId: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        syncMutex.withLock {
+            runCatching {
+                val cleanUrl = serverUrl.trim()
+                val cleanToken = token.trim()
+                val cleanKey = graphKey.trim()
+                PithGraph.open(path).use { joined ->
+                    val status = joined.syncJoin(cleanUrl, cleanToken, cleanKey, graphId.trim())
+                    keyStore.saveSyncCredentials(cleanUrl, cleanToken, cleanKey, status.graphId ?: graphId.trim(), treeId)
+                    runCatching { joined.syncCycle(cleanUrl, cleanToken, cleanKey) }
+                }
+                Unit
+            }
         }
     }
+
+    suspend fun runSyncCycle(): Result<String> = withContext(Dispatchers.IO) {
+        syncMutex.withLock {
+            val creds = keyStore.loadSyncCredentials()
+                ?: return@withLock Result.failure(IllegalStateException("Sync not configured"))
+            runCatching {
+                graph().syncCycle(creds.serverUrl, creds.token, creds.graphKey)
+                "Synced"
+            }
+        }
+    }
+
+    fun generateSyncKey(): String = syncGenerateKey()
+
+    fun validateSyncKey(raw: String): Boolean = syncValidateKey(raw)
 
     suspend fun configureAndSync(
         serverUrl: String,
@@ -489,28 +549,23 @@ class PithRepository(
         graphKey: String,
         graphId: String?
     ): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
-            val cleanUrl = serverUrl.trim()
-            val cleanToken = token.trim()
-            val cleanKey = graphKey.trim()
-            val cleanGraphId = graphId?.trim()?.ifEmpty { null }
+        syncMutex.withLock {
+            runCatching {
+                val cleanUrl = serverUrl.trim()
+                val cleanToken = token.trim()
+                val cleanKey = graphKey.trim()
+                val cleanGraphId = graphId?.trim()?.ifEmpty { null }
 
-            val g = graph()
-            val status = g.syncStatus()
-            val resolvedGraphId = if (!status.enabled) {
-                val nextStatus = if (cleanGraphId != null) {
+                val g = graph()
+                val status = if (cleanGraphId != null) {
                     g.syncJoin(cleanUrl, cleanToken, cleanKey, cleanGraphId)
                 } else {
                     g.syncInit(cleanUrl, cleanToken, cleanKey, null)
                 }
-                nextStatus.graphId ?: cleanGraphId
-            } else {
-                status.graphId ?: cleanGraphId
+                keyStore.saveSyncCredentials(cleanUrl, cleanToken, cleanKey, status.graphId ?: cleanGraphId)
+                g.syncCycle(cleanUrl, cleanToken, cleanKey)
+                "Connected & synced"
             }
-
-            keyStore.saveSyncCredentials(cleanUrl, cleanToken, cleanKey, resolvedGraphId)
-            g.syncCycle(cleanUrl, cleanToken, cleanKey)
-            "Connected & synced"
         }
     }
 }
@@ -543,6 +598,28 @@ private fun parseTaskState(raw: String?): TaskMarkState? = when (raw?.uppercase(
     "DONE" -> TaskMarkState.DONE
     "CANCELED" -> TaskMarkState.CANCELED
     else -> null
+}
+
+private fun FfiTaskCounts.toUi(): TaskCountsUi = TaskCountsUi(
+    todo = todo.toInt(),
+    doing = doing.toInt(),
+    waiting = waiting.toInt(),
+    done = done.toInt(),
+    canceled = canceled.toInt()
+)
+
+private val taskSourceDateFormat = DateTimeFormatter.ofPattern("EEE, d MMM", java.util.Locale.getDefault())
+
+private fun taskSource(journalDay: Int?, pageTitle: String?): String {
+    val date = journalDay?.let { raw ->
+        val digits = raw.toString()
+        if (digits.length == 8) {
+            runCatching {
+                LocalDate.of(digits.substring(0, 4).toInt(), digits.substring(4, 6).toInt(), digits.substring(6, 8).toInt())
+            }.getOrNull()
+        } else null
+    }
+    return date?.format(taskSourceDateFormat) ?: pageTitle ?: "Page"
 }
 
 private fun FfiTaskState.toUi(): TaskMarkState = when (this) {

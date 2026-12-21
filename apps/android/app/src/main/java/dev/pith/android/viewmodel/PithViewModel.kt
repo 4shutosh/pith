@@ -1,12 +1,23 @@
 package dev.pith.android.viewmodel
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import uniffi.pith_ffi.FfiException
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.Mutex
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import dev.pith.android.data.AppPreferences
 import dev.pith.android.data.NetworkMonitor
 import dev.pith.android.data.PithRepository
+import dev.pith.android.data.RecoveryKeyText
+import dev.pith.android.data.ServerAddress
+import dev.pith.android.data.SyncInvite
 import dev.pith.android.data.SyncKeyStore
+import dev.pith.android.data.TreeList
+import dev.pith.android.data.TreeStore
+import dev.pith.android.data.Trees
 import dev.pith.android.icons.TaskMarkState
 import dev.pith.android.model.BlockRowUi
 import dev.pith.android.model.CompletionSuggestionUi
@@ -16,9 +27,14 @@ import dev.pith.android.model.MainTab
 import dev.pith.android.model.OpenPageUi
 import dev.pith.android.model.PageSummaryUi
 import dev.pith.android.model.SearchHitUi
+import dev.pith.android.model.SettingsRoute
+import dev.pith.android.model.SyncDraft
 import dev.pith.android.model.SyncIndicatorState
+import dev.pith.android.model.TaskCountsUi
 import dev.pith.android.model.TaskItemUi
 import dev.pith.android.model.TaskStatusFilter
+import dev.pith.android.model.TreeUi
+import dev.pith.android.model.taskStateLabel
 import dev.pith.android.model.TrackedTagUi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -48,8 +64,12 @@ data class PithUiState(
     val selectedDayPreview: List<String> = emptyList(),
     val trackedTags: List<TrackedTagUi> = emptyList(),
     val tasks: List<TaskItemUi> = emptyList(),
+    val taskTotal: Int = 0,
+    val taskCounts: TaskCountsUi = TaskCountsUi(),
+    val isLoadingMoreTasks: Boolean = false,
+    val taskChangeCount: Int = 0,
     val selectedTaskTag: String? = null,
-    val taskStatusFilter: TaskStatusFilter = TaskStatusFilter.OPEN,
+    val taskStatusFilter: TaskStatusFilter = TaskStatusFilter.TODO,
     val isSearchOpen: Boolean = false,
     val searchQuery: String = "",
     val searchAutoFocusToken: Int = 0,
@@ -59,6 +79,15 @@ data class PithUiState(
     val taskSheetTarget: TaskSheetTarget? = null,
     val showPageActionsSheet: Boolean = false,
     val isSettingsOpen: Boolean = false,
+    val settingsRoute: SettingsRoute = SettingsRoute.MAIN,
+    val syncDraft: SyncDraft = SyncDraft(),
+    val isSyncConnecting: Boolean = false,
+    val syncSetupError: String? = null,
+    val trees: List<TreeUi> = emptyList(),
+    val syncKey: String? = null,
+    val syncToken: String? = null,
+    val syncPendingCount: Long = 0L,
+    val lastSyncedAt: Long? = null,
     val syncState: SyncIndicatorState = SyncIndicatorState.IDLE,
     val syncSummary: String = "Local only",
     val isSyncConfigured: Boolean = false,
@@ -66,24 +95,51 @@ data class PithUiState(
     val syncGraphId: String? = null,
     val isOnline: Boolean = true,
     val preferences: AppPreferences = AppPreferences(),
-    val snackbarMessage: String? = null
+    val snackbarMessage: String? = null,
+    val snackbarOffersUndo: Boolean = false
 ) {
     val hasInProgressTasks: Boolean
-        get() = tasks.any { it.state == TaskMarkState.DOING }
+        get() = taskCounts.doing > 0
 
     val openTaskCount: Int
-        get() = tasks.count {
-            it.state == TaskMarkState.TODO ||
-                it.state == TaskMarkState.DOING ||
-                it.state == TaskMarkState.WAITING
-        }
+        get() = taskCounts.open
+
+    val selectedTagCounts: TaskCountsUi
+        get() = selectedTaskTag
+            ?.let { name -> trackedTags.firstOrNull { it.name.equals(name, ignoreCase = true) }?.counts }
+            ?: taskCounts
+
+    val hasMoreTasks: Boolean
+        get() = tasks.size < taskTotal
+}
+
+private data class TaskSnapshot(
+    val tags: List<TrackedTagUi>,
+    val counts: TaskCountsUi,
+    val items: List<TaskItemUi>,
+    val total: Int
+)
+
+private const val TASK_PAGE_SIZE = 40
+private const val JOINED_TREE_NAME = "Synced notes"
+
+internal fun setupErrorText(error: Throwable?): String = when {
+    error is FfiException.Core && error.code == "sync_already_enabled" ->
+        "This tree was synced before. Add it again from Trees to sync it."
+    else -> "Couldn't connect. Check the address and password."
 }
 
 class PithViewModel(
     private val repository: PithRepository,
     private val keyStore: SyncKeyStore,
-    private val networkMonitor: NetworkMonitor
+    private val networkMonitor: NetworkMonitor,
+    private val treeStore: TreeStore
 ) : ViewModel() {
+
+    private var trees: TreeList = treeStore.load()
+    private val treeMutex = Mutex()
+    private val treeJob = SupervisorJob(viewModelScope.coroutineContext[Job])
+    private val treeScope = CoroutineScope(viewModelScope.coroutineContext + treeJob)
 
     private val _uiState = MutableStateFlow(
         PithUiState(
@@ -104,7 +160,8 @@ class PithViewModel(
     private var activeUndoGroup: String = UUID.randomUUID().toString()
 
     init {
-        viewModelScope.launch {
+        refreshTreeList()
+        treeScope.launch {
             loadInitial()
         }
         viewModelScope.launch {
@@ -128,7 +185,7 @@ class PithViewModel(
         val journals = repository.loadJournalSections()
         val summaries = repository.loadPageSummaries()
         val written = repository.loadWrittenJournalDays()
-        val (tags, tasks) = repository.loadTasksAndTags()
+        val taskSnapshot = fetchTasks(_uiState.value, 0)
         val preview = repository.loadDayPreview(_uiState.value.selectedCalendarDate)
         val creds = repository.loadSyncCredentials()
         val syncConfigured = creds != null
@@ -141,14 +198,17 @@ class PithViewModel(
                 pageSummaries = summaries,
                 writtenJournalDays = written,
                 selectedDayPreview = preview,
-                trackedTags = tags,
-                tasks = tasks,
+                trackedTags = taskSnapshot.tags,
+                taskCounts = taskSnapshot.counts,
+                tasks = taskSnapshot.items,
+                taskTotal = taskSnapshot.total,
                 isSyncConfigured = syncConfigured,
                 syncServerUrl = creds?.serverUrl,
                 syncGraphId = creds?.graphId ?: syncStatus?.graphId,
                 isOnline = online,
                 syncState = SyncIndicatorState.IDLE,
-                syncSummary = formatSyncSummary(syncConfigured, online, syncStatus?.pendingCount?.toLong() ?: 0L)
+                syncSummary = formatSyncSummary(syncConfigured, online, syncStatus?.pendingCount?.toLong() ?: 0L),
+                syncPendingCount = syncStatus?.pendingCount?.toLong() ?: 0L
             )
         }
         repository.resetCursor()
@@ -158,7 +218,7 @@ class PithViewModel(
     }
 
     fun onAppResumed() {
-        viewModelScope.launch {
+        treeScope.launch {
             applyIncrementalChanges()
             if (_uiState.value.isSyncConfigured && networkMonitor.isOnline.value) {
                 scheduleSilentSync(delayMs = 500)
@@ -171,13 +231,14 @@ class PithViewModel(
         val syncConfigured = _uiState.value.isSyncConfigured
         val online = networkMonitor.isOnline.value
         val syncStatus = if (syncConfigured) runCatching { repository.syncStatus() }.getOrNull() else null
-        val summary = formatSyncSummary(syncConfigured, online, syncStatus?.pendingCount?.toLong() ?: 0L)
+        val pendingCount = syncStatus?.pendingCount?.toLong() ?: 0L
+        val summary = formatSyncSummary(syncConfigured, online, pendingCount)
 
         if (patch.reloadAll) {
             val journals = repository.loadJournalSections()
             val summaries = repository.loadPageSummaries()
             val written = repository.loadWrittenJournalDays()
-            val (tags, tasks) = repository.loadTasksAndTags()
+            val taskSnapshot = fetchTasks(_uiState.value, _uiState.value.tasks.size)
             val currentOpen = _uiState.value.openPage
             val reloadedOpen = currentOpen?.let { repository.loadPage(it.id, it.zoomBlockId) }
             val preview = repository.loadDayPreview(_uiState.value.selectedCalendarDate)
@@ -188,9 +249,12 @@ class PithViewModel(
                     pageSummaries = summaries,
                     writtenJournalDays = written,
                     selectedDayPreview = preview,
-                    trackedTags = tags,
-                    tasks = tasks,
-                    syncSummary = summary
+                    trackedTags = taskSnapshot.tags,
+                    taskCounts = taskSnapshot.counts,
+                    tasks = taskSnapshot.items,
+                    taskTotal = taskSnapshot.total,
+                    syncSummary = summary,
+                syncPendingCount = pendingCount
                 )
             }
             return
@@ -225,10 +289,10 @@ class PithViewModel(
         val nextWritten = if (patch.pagesChanged || journalsNeedReload) {
             repository.loadWrittenJournalDays()
         } else currentState.writtenJournalDays
-        val (nextTags, nextTasks) = if (patch.tasksChanged) {
-            repository.loadTasksAndTags()
+        val nextTasks = if (patch.tasksChanged) {
+            fetchTasks(currentState, currentState.tasks.size)
         } else {
-            currentState.trackedTags to currentState.tasks
+            TaskSnapshot(currentState.trackedTags, currentState.taskCounts, currentState.tasks, currentState.taskTotal)
         }
 
         _uiState.update { state ->
@@ -237,9 +301,12 @@ class PithViewModel(
                 openPage = nextOpenPage,
                 pageSummaries = nextSummaries,
                 writtenJournalDays = nextWritten,
-                trackedTags = nextTags,
-                tasks = nextTasks,
-                syncSummary = summary
+                trackedTags = nextTasks.tags,
+                taskCounts = nextTasks.counts,
+                tasks = nextTasks.items,
+                taskTotal = nextTasks.total,
+                syncSummary = summary,
+                syncPendingCount = pendingCount
             )
         }
     }
@@ -247,7 +314,7 @@ class PithViewModel(
     private fun scheduleSilentSync(delayMs: Long) {
         if (!_uiState.value.isSyncConfigured || !networkMonitor.isOnline.value) return
         autoSyncJob?.cancel()
-        autoSyncJob = viewModelScope.launch {
+        autoSyncJob = treeScope.launch {
             delay(delayMs)
             if (!networkMonitor.isOnline.value) return@launch
             _uiState.update { it.copy(syncState = SyncIndicatorState.SYNCING) }
@@ -255,6 +322,7 @@ class PithViewModel(
             applyIncrementalChanges()
             _uiState.update { state ->
                 state.copy(
+                    lastSyncedAt = if (result.isSuccess) System.currentTimeMillis() else state.lastSyncedAt,
                     syncState = when {
                         result.isSuccess -> SyncIndicatorState.IDLE
                         !networkMonitor.isOnline.value -> SyncIndicatorState.IDLE
@@ -304,7 +372,7 @@ class PithViewModel(
 
     fun selectCalendarDate(date: LocalDate) {
         _uiState.update { it.copy(selectedCalendarDate = date) }
-        viewModelScope.launch {
+        treeScope.launch {
             val preview = repository.loadDayPreview(date)
             _uiState.update { it.copy(selectedDayPreview = preview) }
         }
@@ -312,7 +380,7 @@ class PithViewModel(
 
     fun openJournalDate(date: LocalDate) {
         flushPendingSave()
-        viewModelScope.launch {
+        treeScope.launch {
             val page = repository.openOrStartJournalDate(date)
             _uiState.update {
                 it.copy(
@@ -328,7 +396,7 @@ class PithViewModel(
     fun openPageById(pageId: String, zoomBlockId: String? = null) {
         flushPendingSave()
         _completionSuggestions.value = emptyList()
-        viewModelScope.launch {
+        treeScope.launch {
             val page = repository.loadPage(pageId, zoomBlockId) ?: return@launch
             _uiState.update {
                 it.copy(
@@ -343,7 +411,7 @@ class PithViewModel(
 
     fun openPageByTitle(title: String) {
         flushPendingSave()
-        viewModelScope.launch {
+        treeScope.launch {
             val page = repository.loadPageByTitle(title)
             _uiState.update {
                 it.copy(
@@ -369,6 +437,7 @@ class PithViewModel(
                 focusedBlockId = null
             )
         }
+        reloadTasks()
     }
 
     fun zoomIntoBlock(block: BlockRowUi) {
@@ -378,7 +447,8 @@ class PithViewModel(
     fun navigateBack(): Boolean {
         val state = _uiState.value
         if (state.isSettingsOpen) {
-            closeSettings()
+            val parent = state.settingsRoute.parent
+            if (parent != null) openSettingsRoute(parent) else closeSettings()
             return true
         }
         if (state.isSearchOpen) {
@@ -407,16 +477,110 @@ class PithViewModel(
 
     fun selectTaskTag(tag: String?) {
         _uiState.update { it.copy(selectedTaskTag = tag) }
+        reloadTasks()
     }
 
     fun selectTaskStatus(filter: TaskStatusFilter) {
         _uiState.update { it.copy(taskStatusFilter = filter) }
+        reloadTasks()
+    }
+
+    private suspend fun fetchTasks(state: PithUiState, minCount: Int): TaskSnapshot {
+        val (tags, counts) = repository.loadTaskOverview()
+        val tagId = state.selectedTaskTag?.let { name -> tags.firstOrNull { it.name.equals(name, ignoreCase = true) }?.pageId }
+        val (items, total) = repository.loadTaskPage(tagId, state.taskStatusFilter.state, 0, maxOf(TASK_PAGE_SIZE, minCount))
+        return TaskSnapshot(tags, counts, items, total)
+    }
+
+    private fun reloadTasks() {
+        treeScope.launch {
+            val requested = _uiState.value
+            val snapshot = fetchTasks(requested, 0)
+            _uiState.update { state ->
+                if (state.selectedTaskTag != requested.selectedTaskTag || state.taskStatusFilter != requested.taskStatusFilter) {
+                    state
+                } else {
+                    state.copy(
+                        trackedTags = snapshot.tags,
+                        taskCounts = snapshot.counts,
+                        tasks = snapshot.items,
+                        taskTotal = snapshot.total
+                    )
+                }
+            }
+        }
+    }
+
+    fun loadMoreTasks() {
+        val requested = _uiState.value
+        if (requested.isLoadingMoreTasks || !requested.hasMoreTasks) return
+        _uiState.update { it.copy(isLoadingMoreTasks = true) }
+        treeScope.launch {
+            try {
+                val tagId = requested.selectedTaskTag?.let { name ->
+                    requested.trackedTags.firstOrNull { it.name.equals(name, ignoreCase = true) }?.pageId
+                }
+                val (more, total) = repository.loadTaskPage(
+                    tagId,
+                    requested.taskStatusFilter.state,
+                    requested.tasks.size,
+                    TASK_PAGE_SIZE
+                )
+                val known = requested.tasks.mapTo(HashSet()) { it.blockId }
+                val shifted = more.any { it.blockId in known }
+                val refreshed = if (shifted) fetchTasks(requested, requested.tasks.size + more.size) else null
+                _uiState.update { state ->
+                    val sameView = state.selectedTaskTag == requested.selectedTaskTag &&
+                        state.taskStatusFilter == requested.taskStatusFilter &&
+                        state.tasks.size == requested.tasks.size
+                    when {
+                        !sameView -> state
+                        refreshed != null -> state.copy(
+                            trackedTags = refreshed.tags,
+                            taskCounts = refreshed.counts,
+                            tasks = refreshed.items,
+                            taskTotal = refreshed.total
+                        )
+                        else -> state.copy(tasks = state.tasks + more, taskTotal = total)
+                    }
+                }
+            } finally {
+                _uiState.update { it.copy(isLoadingMoreTasks = false) }
+            }
+        }
+    }
+
+    fun cycleTaskItem(item: TaskItemUi) {
+        changeTask(item) { repository.cycleTask(item.blockId, item.version) }
+    }
+
+    fun toggleTaskItemDone(item: TaskItemUi) {
+        changeTask(item) { repository.toggleTaskDone(item.blockId, item.version) }
+    }
+
+    private fun changeTask(item: TaskItemUi, change: suspend () -> Unit) {
+        treeScope.launch {
+            val result = runCatching { change() }
+            applyIncrementalChanges()
+            if (result.isSuccess) {
+                scheduleSilentSync(delayMs = 3000)
+                announceTaskChange(item.blockId)
+            } else {
+                showSnackbar("Couldn't change the task")
+            }
+        }
+    }
+
+    private suspend fun announceTaskChange(blockId: String) {
+        val newState = runCatching { repository.taskStateOf(blockId) }.getOrNull()
+        _uiState.update { it.copy(taskChangeCount = it.taskChangeCount + 1) }
+        showSnackbar("Moved to ${taskStateLabel(newState)}")
     }
 
     fun updateSearchQuery(query: String) {
         _uiState.update { it.copy(searchQuery = query) }
         searchJob?.cancel()
-        searchJob = viewModelScope.launch {
+        searchJob = treeScope.launch {
             delay(75)
             val hits = repository.search(query)
             _uiState.update { it.copy(searchResults = hits) }
@@ -428,7 +592,7 @@ class PithViewModel(
         activeUndoGroup = UUID.randomUUID().toString()
         activeDraftText = ""
         activeDraftCaret = 0
-        viewModelScope.launch {
+        treeScope.launch {
             val page = _uiState.value.openPage
             val newBlockId = if (page != null && page.zoomBlockId != null) {
                 repository.appendChildBlock(page.id, page.zoomBlockId)
@@ -445,6 +609,23 @@ class PithViewModel(
                     focusedBlockId = newBlockId
                 )
             }
+        }
+    }
+
+    fun onAddTaskClick() {
+        flushPendingSave()
+        activeUndoGroup = UUID.randomUUID().toString()
+        activeDraftText = ""
+        activeDraftCaret = 0
+        treeScope.launch {
+            _uiState.update { it.copy(activeTab = MainTab.JOURNAL, openPage = null) }
+            val newBlockId = repository.appendTodayBlock()
+            applyIncrementalChanges()
+            findBlockById(newBlockId)?.let { block ->
+                runCatching { repository.cycleTask(block.id, block.version) }
+                applyIncrementalChanges()
+            }
+            _uiState.update { it.copy(isEditingMode = true, focusedBlockId = newBlockId) }
         }
     }
 
@@ -470,7 +651,7 @@ class PithViewModel(
         activeDraftText = newText
         activeDraftCaret = caret
         saveJob?.cancel()
-        saveJob = viewModelScope.launch {
+        saveJob = treeScope.launch {
             val completions = repository.computeCompletions(newText, caret)
             if (_completionSuggestions.value != completions) {
                 _completionSuggestions.value = completions
@@ -494,7 +675,7 @@ class PithViewModel(
         val before = text.substring(0, safeCaret)
         val after = text.substring(safeCaret)
         _completionSuggestions.value = emptyList()
-        viewModelScope.launch {
+        treeScope.launch {
             val latest = findBlockById(block.id) ?: block
             val nextId = runCatching {
                 repository.splitBlock(latest.id, latest.version, before, after)
@@ -511,7 +692,7 @@ class PithViewModel(
 
     fun applyCompletion(suggestion: CompletionSuggestionUi) {
         val block = findFocusedBlock() ?: return
-        viewModelScope.launch {
+        treeScope.launch {
             val applied = repository.applyCompletionValue(activeDraftText, activeDraftCaret, suggestion.value)
                 ?: return@launch
             activeDraftText = applied.first
@@ -557,7 +738,7 @@ class PithViewModel(
 
     fun undoLast() {
         flushPendingSave()
-        viewModelScope.launch {
+        treeScope.launch {
             val undone = repository.undoLast()
             applyIncrementalChanges()
             if (undone) scheduleSilentSync(delayMs = 3000)
@@ -566,7 +747,7 @@ class PithViewModel(
     }
 
     fun toggleCollapse(block: BlockRowUi) {
-        viewModelScope.launch {
+        treeScope.launch {
             repository.toggleCollapsed(block.id, !block.collapsed)
             applyIncrementalChanges()
             scheduleSilentSync(delayMs = 3000)
@@ -580,12 +761,11 @@ class PithViewModel(
     }
 
     fun openTaskStatusSheetFromTaskItem(item: TaskItemUi) {
-        val matchingBlock = findBlockById(item.blockId)
         _uiState.update {
             it.copy(
                 taskSheetTarget = TaskSheetTarget(
                     blockId = item.blockId,
-                    version = matchingBlock?.version ?: 1L,
+                    version = item.version,
                     currentState = item.state
                 )
             )
@@ -599,12 +779,15 @@ class PithViewModel(
     fun setTaskStatusFromSheet(state: TaskMarkState?) {
         val target = _uiState.value.taskSheetTarget ?: return
         dismissTaskStatusSheet()
-        viewModelScope.launch {
-            runCatching {
+        treeScope.launch {
+            val result = runCatching {
                 repository.setTaskState(target.blockId, target.version, state)
             }
             applyIncrementalChanges()
             scheduleSilentSync(delayMs = 3000)
+            if (result.isSuccess && _uiState.value.activeTab == MainTab.TASKS && !_uiState.value.isEditingMode) {
+                announceTaskChange(target.blockId)
+            }
         }
     }
 
@@ -618,7 +801,7 @@ class PithViewModel(
 
     fun toggleOpenPageFavorite() {
         val page = _uiState.value.openPage ?: return
-        viewModelScope.launch {
+        treeScope.launch {
             repository.togglePageFavorite(page.id, !page.favorite)
             applyIncrementalChanges()
             scheduleSilentSync(delayMs = 3000)
@@ -628,7 +811,7 @@ class PithViewModel(
 
     fun toggleOpenPageDocumentMode() {
         val page = _uiState.value.openPage ?: return
-        viewModelScope.launch {
+        treeScope.launch {
             repository.setPageDocumentMode(page.id, !page.documentMode)
             applyIncrementalChanges()
             scheduleSilentSync(delayMs = 3000)
@@ -650,6 +833,7 @@ class PithViewModel(
         _uiState.update {
             it.copy(
                 isSettingsOpen = true,
+                settingsRoute = SettingsRoute.MAIN,
                 isEditingMode = false,
                 focusedBlockId = null
             )
@@ -657,7 +841,7 @@ class PithViewModel(
     }
 
     fun closeSettings() {
-        _uiState.update { it.copy(isSettingsOpen = false) }
+        _uiState.update { it.copy(isSettingsOpen = false, settingsRoute = SettingsRoute.MAIN, syncKey = null, syncToken = null, syncSetupError = null) }
     }
 
     fun updatePreferences(preferences: AppPreferences) {
@@ -669,12 +853,13 @@ class PithViewModel(
         if (!networkMonitor.isOnline.value) {
             return
         }
-        viewModelScope.launch {
+        treeScope.launch {
             _uiState.update { it.copy(syncState = SyncIndicatorState.SYNCING) }
             val result = repository.runSyncCycle()
             applyIncrementalChanges()
             _uiState.update { state ->
                 state.copy(
+                    lastSyncedAt = if (result.isSuccess) System.currentTimeMillis() else state.lastSyncedAt,
                     syncState = when {
                         result.isSuccess -> SyncIndicatorState.IDLE
                         !networkMonitor.isOnline.value -> SyncIndicatorState.IDLE
@@ -690,44 +875,253 @@ class PithViewModel(
         }
     }
 
-    fun configureSync(serverUrl: String, token: String, graphKey: String, graphId: String?) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(syncState = SyncIndicatorState.SYNCING) }
-            val result = repository.configureAndSync(serverUrl, token, graphKey, graphId)
-            val creds = repository.loadSyncCredentials()
-            if (result.isSuccess) {
-                loadInitial()
-            } else {
-                applyIncrementalChanges()
+    fun openSettingsRoute(route: SettingsRoute) {
+        if (route == SettingsRoute.SYNC_SETUP_SERVER && _uiState.value.syncDraft.generatedKey == null) {
+            val key = repository.generateSyncKey()
+            _uiState.update { it.copy(syncDraft = it.syncDraft.copy(generatedKey = key)) }
+        }
+        _uiState.update { it.copy(settingsRoute = route, syncSetupError = null) }
+        if (route == SettingsRoute.SYNC && _uiState.value.isSyncConfigured && _uiState.value.syncKey == null) {
+            treeScope.launch {
+                val creds = repository.loadSyncCredentials()
+                _uiState.update { it.copy(syncKey = creds?.graphKey, syncToken = creds?.token?.ifBlank { null }) }
             }
+        }
+    }
+
+    fun updateSyncDraft(draft: SyncDraft) {
+        _uiState.update { it.copy(syncDraft = draft, syncSetupError = null) }
+    }
+
+    fun acceptSyncInvite(invite: SyncInvite) {
+        _uiState.update {
+            it.copy(
+                syncDraft = SyncDraft(
+                    server = ServerAddress.forField(invite.serverUrl),
+                    graphId = invite.graphId,
+                    key = RecoveryKeyText.clean(invite.key),
+                    token = invite.token.orEmpty(),
+                    hasTokenFromInvite = invite.token != null
+                )
+            )
+        }
+        openSettingsRoute(SettingsRoute.SYNC_JOIN)
+    }
+
+    fun showMessage(message: String) {
+        showSnackbar(message)
+    }
+
+    fun isValidSyncKey(raw: String): Boolean = repository.validateSyncKey(raw)
+
+    fun joinSync() {
+        val draft = _uiState.value.syncDraft
+        if (_uiState.value.isSyncConnecting || draft.graphId.isBlank()) return
+        _uiState.update { it.copy(isSyncConnecting = true, syncSetupError = null) }
+        changeTrees { current ->
+            val created = Trees.add(current, draft.treeName.ifBlank { JOINED_TREE_NAME }, treeStore.newId())
+            val tree = created.active
+            val result = repository.joinIntoNewDatabase(
+                path = treeStore.databaseFile(tree).absolutePath,
+                treeId = tree.id,
+                serverUrl = ServerAddress.resolve(draft.server),
+                token = draft.token,
+                graphKey = draft.key,
+                graphId = draft.graphId
+            )
+            if (result.isSuccess) {
+                useTrees(created)
+                _uiState.update {
+                    it.copy(
+                        isSyncConnecting = false,
+                        settingsRoute = SettingsRoute.SYNC,
+                        syncDraft = SyncDraft(),
+                        lastSyncedAt = System.currentTimeMillis()
+                    )
+                }
+                showSnackbar("Joined as ${tree.name}")
+            } else {
+                treeStore.deleteFiles(tree)
+                keyStore.clearSyncCredentials(tree.id)
+                _uiState.update {
+                    it.copy(isSyncConnecting = false, syncSetupError = setupErrorText(result.exceptionOrNull()))
+                }
+            }
+        }
+    }
+
+    fun createSync() {
+        if (_uiState.value.isSyncConnecting) return
+        val draft = _uiState.value.syncDraft
+        val key = draft.generatedKey ?: return
+        treeScope.launch { connect(draft, key, null) }
+    }
+
+    private suspend fun connect(draft: SyncDraft, key: String, graphId: String?): Boolean {
+        run {
+            _uiState.update { it.copy(isSyncConnecting = true, syncSetupError = null, syncState = SyncIndicatorState.SYNCING) }
+            val result = repository.configureAndSync(ServerAddress.resolve(draft.server), draft.token, key, graphId)
+            val creds = repository.loadSyncCredentials()
+            if (result.isSuccess) loadInitial() else applyIncrementalChanges()
             _uiState.update { state ->
+                val connected = creds != null
                 state.copy(
-                    isSyncConfigured = creds != null,
+                    isSyncConnecting = false,
+                    isSyncConfigured = connected,
                     syncServerUrl = creds?.serverUrl,
                     syncGraphId = creds?.graphId,
+                    syncKey = creds?.graphKey,
+                    syncToken = creds?.token?.ifBlank { null },
+                    lastSyncedAt = if (result.isSuccess) System.currentTimeMillis() else state.lastSyncedAt,
                     syncState = when {
                         result.isSuccess -> SyncIndicatorState.IDLE
-                        !networkMonitor.isOnline.value -> SyncIndicatorState.IDLE
-                        else -> SyncIndicatorState.ERROR
+                        connected && networkMonitor.isOnline.value -> SyncIndicatorState.ERROR
+                        else -> SyncIndicatorState.IDLE
                     },
-                    syncSummary = if (result.isFailure && networkMonitor.isOnline.value) {
-                        result.exceptionOrNull()?.message ?: "Sync failed"
-                    } else {
-                        state.syncSummary
-                    }
+                    settingsRoute = if (connected) SettingsRoute.SYNC else state.settingsRoute,
+                    syncDraft = if (connected) SyncDraft() else state.syncDraft,
+                    syncSetupError = if (connected) null else setupErrorText(result.exceptionOrNull())
                 )
             }
+            refreshTreeList()
+            return creds != null
+        }
+    }
+
+    fun switchTree(id: String) {
+        changeTrees { current ->
+            val target = current.entries.firstOrNull { it.id == id } ?: return@changeTrees
+            if (id == current.activeId) return@changeTrees
+            useTrees(current.copy(activeId = id))
+            showSnackbar("Switched to ${target.name}")
+        }
+    }
+
+    fun switchToNextTree() {
+        if (trees.entries.size < 2) return
+        switchTree(Trees.next(trees).id)
+    }
+
+    fun createTree(name: String) {
+        changeTrees { current ->
+            val next = Trees.add(current, name, treeStore.newId())
+            useTrees(next)
+            showSnackbar("Switched to ${next.active.name}")
+        }
+    }
+
+    private fun changeTrees(change: suspend (TreeList) -> Unit) {
+        val pending = pendingEdit()
+        saveJob?.cancel()
+        searchJob?.cancel()
+        autoSyncJob?.cancel()
+        viewModelScope.launch {
+            treeMutex.withLock {
+                pending?.let { (block, text) ->
+                    runCatching { repository.updateBlockContent(block.id, text, block.version, activeUndoGroup) }
+                }
+                treeJob.children.toList().forEach { it.join() }
+                change(trees)
+            }
+        }
+    }
+
+    fun renameTree(id: String, name: String) {
+        viewModelScope.launch {
+            treeMutex.withLock {
+                trees = Trees.rename(trees, id, name)
+                treeStore.save(trees)
+                refreshTreeList()
+            }
+        }
+    }
+
+    fun deleteTree(id: String) {
+        viewModelScope.launch {
+            treeMutex.withLock {
+                val entry = trees.entries.firstOrNull { it.id == id } ?: return@withLock
+                val next = Trees.remove(trees, id) ?: return@withLock
+                trees = next
+                treeStore.save(next)
+                treeStore.deleteFiles(entry)
+                keyStore.clearSyncCredentials(id)
+                refreshTreeList()
+                showSnackbar("Deleted ${entry.name}")
+            }
+        }
+    }
+
+    private suspend fun useTrees(next: TreeList) {
+        val switching = next.activeId != trees.activeId
+        trees = next
+        treeStore.save(next)
+        if (!switching) {
+            refreshTreeList()
+            return
+        }
+        repository.switchDatabase(treeStore.databaseFile(next.active).absolutePath, next.active.id)
+        activeDraftText = ""
+        activeDraftCaret = 0
+        _uiState.update {
+            it.copy(
+                journalSections = emptyList(),
+                openPage = null,
+                pageSummaries = emptyList(),
+                writtenJournalDays = emptySet(),
+                trackedTags = emptyList(),
+                tasks = emptyList(),
+                taskTotal = 0,
+                taskCounts = TaskCountsUi(),
+                isLoadingMoreTasks = false,
+                taskChangeCount = 0,
+                selectedTaskTag = null,
+                searchResults = emptyList(),
+                isEditingMode = false,
+                focusedBlockId = null,
+                taskSheetTarget = null,
+                showPageActionsSheet = false,
+                isSyncConfigured = false,
+                syncServerUrl = null,
+                syncGraphId = null,
+                syncKey = null,
+                syncToken = null,
+                lastSyncedAt = null,
+                syncPendingCount = 0L,
+                syncState = SyncIndicatorState.IDLE
+            )
+        }
+        refreshTreeList()
+        loadInitial()
+    }
+
+    private fun refreshTreeList() {
+        _uiState.update { state ->
+            state.copy(
+                trees = trees.entries.map { entry ->
+                    TreeUi(
+                        id = entry.id,
+                        name = entry.name,
+                        initial = Trees.initialOf(entry.name),
+                        isActive = entry.id == trees.activeId,
+                        isSynced = keyStore.hasSyncCredentials(entry.id)
+                    )
+                }
+            )
         }
     }
 
     fun disconnectSync() {
         autoSyncJob?.cancel()
         keyStore.clearSyncCredentials()
+        refreshTreeList()
         _uiState.update {
             it.copy(
                 isSyncConfigured = false,
                 syncServerUrl = null,
                 syncGraphId = null,
+                syncKey = null,
+                syncToken = null,
+                lastSyncedAt = null,
                 syncState = SyncIndicatorState.IDLE,
                 syncSummary = "Local only"
             )
@@ -746,25 +1140,28 @@ class PithViewModel(
     }
 
     fun clearSnackbar() {
-        _uiState.update { it.copy(snackbarMessage = null) }
+        _uiState.update { it.copy(snackbarMessage = null, snackbarOffersUndo = false) }
     }
 
-    private fun showSnackbar(message: String) {
-        _uiState.update { it.copy(snackbarMessage = message) }
+    private fun showSnackbar(message: String, offerUndo: Boolean = false) {
+        _uiState.update { it.copy(snackbarMessage = message, snackbarOffersUndo = offerUndo) }
+    }
+
+    private fun pendingEdit(): Pair<BlockRowUi, String>? {
+        val block = findFocusedBlock() ?: return null
+        val draft = activeDraftText
+        return if (saveJob?.isActive == true || draft != block.content) block to draft else null
     }
 
     private fun flushPendingSave() {
-        val block = findFocusedBlock() ?: return
-        val draft = activeDraftText
-        if (saveJob?.isActive == true || draft != block.content) {
-            saveJob?.cancel()
-            viewModelScope.launch {
-                runCatching {
-                    repository.updateBlockContent(block.id, draft, block.version, activeUndoGroup)
-                }
-                applyIncrementalChanges()
-                scheduleSilentSync(delayMs = 3000)
+        val (block, draft) = pendingEdit() ?: return
+        saveJob?.cancel()
+        treeScope.launch {
+            runCatching {
+                repository.updateBlockContent(block.id, draft, block.version, activeUndoGroup)
             }
+            applyIncrementalChanges()
+            scheduleSilentSync(delayMs = 3000)
         }
     }
 
@@ -772,7 +1169,7 @@ class PithViewModel(
         val block = findFocusedBlock() ?: return
         val draft = activeDraftText
         saveJob?.cancel()
-        viewModelScope.launch {
+        treeScope.launch {
             if (draft != block.content) {
                 runCatching {
                     repository.updateBlockContent(block.id, draft, block.version, activeUndoGroup)
@@ -811,10 +1208,11 @@ class PithViewModel(
 class PithViewModelFactory(
     private val repository: PithRepository,
     private val keyStore: SyncKeyStore,
-    private val networkMonitor: NetworkMonitor
+    private val networkMonitor: NetworkMonitor,
+    private val treeStore: TreeStore
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
-        return PithViewModel(repository, keyStore, networkMonitor) as T
+        return PithViewModel(repository, keyStore, networkMonitor, treeStore) as T
     }
 }

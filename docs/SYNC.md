@@ -192,7 +192,7 @@ Duplicate `order_key` values between siblings are legal and ordered by id (D11).
 
 - `enable_sync(graph_id, device_id)`: creates `sync_state` with `pulled_seq = 0`, `snapshot_seq = 0`, floors at the current max seqs. The caller then uploads a snapshot at seq 0.
 - Setting up sync enables it and uploads the first snapshot; if anything before that upload is stored fails, the setup is abandoned so it can be retried with a new graph. A graph that has pushed or pulled anything is never abandoned this way.
-- Joining an existing graph requires an empty database and goes through `load_snapshot`. A non-empty database is refused with a typed error.
+- Joining an existing graph requires an empty database and goes through `load_snapshot`. A non-empty database is refused with a typed error. Apps therefore open a joined graph as a new tree (its own database file and its own sync credentials) and never merge it into the open one; a tree that already syncs one graph is never pointed at another.
 
 ---
 

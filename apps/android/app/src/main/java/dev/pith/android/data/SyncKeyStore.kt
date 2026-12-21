@@ -23,21 +23,36 @@ data class SyncCredentials(
 data class AppPreferences(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val surfaceStyle: SurfaceStyle = SurfaceStyle.WARM,
-    val accent: AccentPalette = AccentPalette.AMBER
+    val accent: AccentPalette = AccentPalette.AMBER,
+    val matchWallpaper: Boolean = false
 )
 
 class SyncKeyStore(context: Context) {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    @Volatile
+    var treeId: String = Trees.DEFAULT_ID
+
+    private fun scoped(key: String, tree: String = treeId): String = Trees.scopedKey(key, tree)
+
+    fun hasSyncCredentials(tree: String): Boolean =
+        prefs.getString(scoped(KEY_SERVER_URL, tree), null) != null && prefs.getString(scoped(KEY_GRAPH_KEY_ENC, tree), null) != null
+
+    fun clearSyncCredentials(tree: String) {
+        prefs.edit().apply {
+            SYNC_KEYS.forEach { remove(scoped(it, tree)) }
+        }.apply()
+    }
+
     fun loadSyncCredentials(): SyncCredentials? {
-        val url = prefs.getString(KEY_SERVER_URL, null) ?: return null
-        val keyEnc = prefs.getString(KEY_GRAPH_KEY_ENC, null) ?: return null
-        val keyIv = prefs.getString(KEY_GRAPH_KEY_IV, null) ?: return null
+        val url = prefs.getString(scoped(KEY_SERVER_URL), null) ?: return null
+        val keyEnc = prefs.getString(scoped(KEY_GRAPH_KEY_ENC), null) ?: return null
+        val keyIv = prefs.getString(scoped(KEY_GRAPH_KEY_IV), null) ?: return null
         val graphKey = decrypt(keyEnc, keyIv) ?: return null
-        val tokenEnc = prefs.getString(KEY_TOKEN_ENC, null)
-        val tokenIv = prefs.getString(KEY_TOKEN_IV, null)
+        val tokenEnc = prefs.getString(scoped(KEY_TOKEN_ENC), null)
+        val tokenIv = prefs.getString(scoped(KEY_TOKEN_IV), null)
         val token = if (tokenEnc != null && tokenIv != null) decrypt(tokenEnc, tokenIv) ?: "" else ""
-        val graphId = prefs.getString(KEY_GRAPH_ID, null)
+        val graphId = prefs.getString(scoped(KEY_GRAPH_ID), null)
         return SyncCredentials(
             serverUrl = url,
             token = token,
@@ -46,27 +61,27 @@ class SyncKeyStore(context: Context) {
         )
     }
 
-    fun saveSyncCredentials(serverUrl: String, token: String, graphKey: String, graphId: String?) {
+    fun saveSyncCredentials(serverUrl: String, token: String, graphKey: String, graphId: String?, tree: String = treeId) {
         val (keyCipher, keyIv) = encrypt(graphKey.trim())
         val (tokenCipher, tokenIv) = encrypt(token.trim())
         prefs.edit()
-            .putString(KEY_SERVER_URL, serverUrl.trim())
-            .putString(KEY_GRAPH_KEY_ENC, keyCipher)
-            .putString(KEY_GRAPH_KEY_IV, keyIv)
-            .putString(KEY_TOKEN_ENC, tokenCipher)
-            .putString(KEY_TOKEN_IV, tokenIv)
-            .putString(KEY_GRAPH_ID, graphId?.trim()?.ifEmpty { null })
+            .putString(scoped(KEY_SERVER_URL, tree), serverUrl.trim())
+            .putString(scoped(KEY_GRAPH_KEY_ENC, tree), keyCipher)
+            .putString(scoped(KEY_GRAPH_KEY_IV, tree), keyIv)
+            .putString(scoped(KEY_TOKEN_ENC, tree), tokenCipher)
+            .putString(scoped(KEY_TOKEN_IV, tree), tokenIv)
+            .putString(scoped(KEY_GRAPH_ID, tree), graphId?.trim()?.ifEmpty { null })
             .apply()
     }
 
     fun clearSyncCredentials() {
         prefs.edit()
-            .remove(KEY_SERVER_URL)
-            .remove(KEY_GRAPH_KEY_ENC)
-            .remove(KEY_GRAPH_KEY_IV)
-            .remove(KEY_TOKEN_ENC)
-            .remove(KEY_TOKEN_IV)
-            .remove(KEY_GRAPH_ID)
+            .remove(scoped(KEY_SERVER_URL))
+            .remove(scoped(KEY_GRAPH_KEY_ENC))
+            .remove(scoped(KEY_GRAPH_KEY_IV))
+            .remove(scoped(KEY_TOKEN_ENC))
+            .remove(scoped(KEY_TOKEN_IV))
+            .remove(scoped(KEY_GRAPH_ID))
             .apply()
     }
 
@@ -80,7 +95,7 @@ class SyncKeyStore(context: Context) {
         val accent = prefs.getString(KEY_ACCENT, null)
             ?.let { runCatching { AccentPalette.valueOf(it) }.getOrNull() }
             ?: AccentPalette.AMBER
-        return AppPreferences(theme, surface, accent)
+        return AppPreferences(theme, surface, accent, prefs.getBoolean(KEY_MATCH_WALLPAPER, false))
     }
 
     fun savePreferences(preferences: AppPreferences) {
@@ -88,6 +103,7 @@ class SyncKeyStore(context: Context) {
             .putString(KEY_THEME, preferences.themeMode.name)
             .putString(KEY_SURFACE, preferences.surfaceStyle.name)
             .putString(KEY_ACCENT, preferences.accent.name)
+            .putBoolean(KEY_MATCH_WALLPAPER, preferences.matchWallpaper)
             .apply()
     }
 
@@ -136,8 +152,10 @@ class SyncKeyStore(context: Context) {
         const val KEY_TOKEN_ENC = "sync_token_enc"
         const val KEY_TOKEN_IV = "sync_token_iv"
         const val KEY_GRAPH_ID = "sync_graph_id"
+        val SYNC_KEYS = listOf(KEY_SERVER_URL, KEY_GRAPH_KEY_ENC, KEY_GRAPH_KEY_IV, KEY_TOKEN_ENC, KEY_TOKEN_IV, KEY_GRAPH_ID)
         const val KEY_THEME = "pref_theme"
         const val KEY_SURFACE = "pref_surface"
         const val KEY_ACCENT = "pref_accent"
+        const val KEY_MATCH_WALLPAPER = "pref_match_wallpaper"
     }
 }

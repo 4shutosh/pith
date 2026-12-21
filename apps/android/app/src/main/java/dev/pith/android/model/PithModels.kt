@@ -19,11 +19,49 @@ enum class LibraryTab(val label: String) {
     TAGS("Tags")
 }
 
-enum class TaskStatusFilter(val label: String) {
-    OPEN("Open"),
-    DOING("Doing"),
-    WAITING("Waiting"),
-    DONE("Done")
+enum class TaskStatusFilter(val label: String, val state: TaskMarkState?) {
+    ALL("All", null),
+    TODO("To do", TaskMarkState.TODO),
+    DOING("Doing", TaskMarkState.DOING),
+    WAITING("Waiting", TaskMarkState.WAITING),
+    DONE("Done", TaskMarkState.DONE)
+}
+
+fun taskStateLabel(state: TaskMarkState?): String = when (state) {
+    TaskMarkState.TODO -> "To do"
+    TaskMarkState.DOING -> "Doing"
+    TaskMarkState.WAITING -> "Waiting"
+    TaskMarkState.DONE -> "Done"
+    TaskMarkState.CANCELED -> "Canceled"
+    null -> "a note"
+}
+
+@Immutable
+data class TreeUi(
+    val id: String,
+    val name: String,
+    val initial: String,
+    val isActive: Boolean,
+    val isSynced: Boolean
+)
+
+@Immutable
+data class TaskCountsUi(
+    val todo: Int = 0,
+    val doing: Int = 0,
+    val waiting: Int = 0,
+    val done: Int = 0,
+    val canceled: Int = 0
+) {
+    val open: Int get() = todo + doing + waiting
+
+    fun of(filter: TaskStatusFilter): Int = when (filter) {
+        TaskStatusFilter.ALL -> todo + doing + waiting + done + canceled
+        TaskStatusFilter.TODO -> todo
+        TaskStatusFilter.DOING -> doing
+        TaskStatusFilter.WAITING -> waiting
+        TaskStatusFilter.DONE -> done
+    }
 }
 
 enum class SyncIndicatorState {
@@ -131,10 +169,12 @@ data class TrackedTagUi(
     val pageId: String,
     val name: String,
     val isDefault: Boolean,
-    val openCount: Int,
-    val doneCount: Int,
-    val doingCount: Int
+    val counts: TaskCountsUi
 ) {
+    val openCount: Int get() = counts.open
+    val doneCount: Int get() = counts.done
+    val doingCount: Int get() = counts.doing
+
     val progress: Float
         get() {
             val total = openCount + doneCount
@@ -145,13 +185,12 @@ data class TrackedTagUi(
 @Immutable
 data class TaskItemUi(
     val blockId: String,
+    val version: Long,
     val pageId: String,
-    val pageTitle: String,
+    val source: String,
     val text: String,
     val state: TaskMarkState,
-    val tags: List<String>,
-    val subtaskDone: Int,
-    val subtaskTotal: Int
+    val tags: List<String>
 )
 
 enum class SearchHitKind {
@@ -240,31 +279,3 @@ object CalendarLayout {
     }
 }
 
-object TaskFilterEngine {
-    fun filterTasks(
-        items: List<TaskItemUi>,
-        selectedTag: String?,
-        statusFilter: TaskStatusFilter
-    ): List<TaskItemUi> {
-        return items.filter { item ->
-            val tagMatch = selectedTag == null || item.tags.any { it.equals(selectedTag, ignoreCase = true) }
-            val statusMatch = when (statusFilter) {
-                TaskStatusFilter.OPEN -> item.state == TaskMarkState.TODO ||
-                    item.state == TaskMarkState.DOING ||
-                    item.state == TaskMarkState.WAITING
-                TaskStatusFilter.DOING -> item.state == TaskMarkState.DOING
-                TaskStatusFilter.WAITING -> item.state == TaskMarkState.WAITING
-                TaskStatusFilter.DONE -> item.state == TaskMarkState.DONE
-            }
-            tagMatch && statusMatch
-        }
-    }
-
-    fun groupByPage(items: List<TaskItemUi>): List<Pair<String, List<TaskItemUi>>> {
-        val ordered = LinkedHashMap<String, MutableList<TaskItemUi>>()
-        for (item in items) {
-            ordered.getOrPut(item.pageId) { mutableListOf() }.add(item)
-        }
-        return ordered.entries.map { it.key to it.value }
-    }
-}

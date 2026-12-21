@@ -1,6 +1,12 @@
 package dev.pith.android.theme
 
+import android.os.Build
+import androidx.annotation.ChecksSdkIntAtLeast
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -324,6 +330,17 @@ val PithTypography = Typography(
     )
 )
 
+@ChecksSdkIntAtLeast(api = Build.VERSION_CODES.S)
+fun supportsWallpaperColors(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
+fun PithColors.withSystemAccent(scheme: ColorScheme): PithColors = copy(
+    accent = scheme.primary,
+    accentContainer = scheme.primaryContainer,
+    onAccentContainer = scheme.onPrimaryContainer,
+    link = scheme.primary,
+    tag = scheme.tertiary
+)
+
 val LocalPithColors = staticCompositionLocalOf {
     pithColorsFor(dark = true, surfaceStyle = SurfaceStyle.WARM, accent = AccentPalette.AMBER)
 }
@@ -339,6 +356,7 @@ fun PithTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
     surfaceStyle: SurfaceStyle = SurfaceStyle.WARM,
     accent: AccentPalette = AccentPalette.AMBER,
+    matchWallpaper: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val isDark = when (themeMode) {
@@ -346,7 +364,13 @@ fun PithTheme(
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
     }
-    val colors = pithColorsFor(isDark, surfaceStyle, accent)
+    val context = LocalContext.current
+    val baseColors = pithColorsFor(isDark, surfaceStyle, accent)
+    val colors = if (matchWallpaper && supportsWallpaperColors()) {
+        baseColors.withSystemAccent(if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context))
+    } else {
+        baseColors
+    }
     val m3Scheme = if (isDark) {
         darkColorScheme(
             primary = colors.accent,

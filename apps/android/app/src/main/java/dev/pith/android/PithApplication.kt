@@ -4,7 +4,7 @@ import android.app.Application
 import dev.pith.android.data.NetworkMonitor
 import dev.pith.android.data.PithRepository
 import dev.pith.android.data.SyncKeyStore
-import java.io.File
+import dev.pith.android.data.TreeStore
 
 class PithApplication : Application() {
     lateinit var keyStore: SyncKeyStore
@@ -13,12 +13,16 @@ class PithApplication : Application() {
         private set
     lateinit var networkMonitor: NetworkMonitor
         private set
+    lateinit var treeStore: TreeStore
+        private set
 
     override fun onCreate() {
         super.onCreate()
         keyStore = SyncKeyStore(this)
         networkMonitor = NetworkMonitor(this)
-        val dbFile = File(filesDir, "pith.db")
-        repository = PithRepository(dbFile.absolutePath, keyStore)
+        treeStore = TreeStore(this)
+        val trees = treeStore.load()
+        keyStore.treeId = trees.active.id
+        repository = PithRepository(treeStore.databaseFile(trees.active).absolutePath, keyStore)
     }
 }

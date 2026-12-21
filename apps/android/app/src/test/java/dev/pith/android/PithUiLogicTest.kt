@@ -3,9 +3,6 @@ package dev.pith.android
 import dev.pith.android.icons.TaskMarkState
 import dev.pith.android.model.BlockRowUi
 import dev.pith.android.model.CalendarLayout
-import dev.pith.android.model.TaskFilterEngine
-import dev.pith.android.model.TaskItemUi
-import dev.pith.android.model.TaskStatusFilter
 import dev.pith.android.theme.AccentPalette
 import dev.pith.android.theme.SurfaceStyle
 import dev.pith.android.theme.pithColorsFor
@@ -40,32 +37,6 @@ class PithUiLogicTest {
         assertFalse(cells[11].isFuture)
         assertEquals(12, cells[12].dayOfMonth)
         assertTrue(cells[12].isFuture)
-    }
-
-    @Test
-    fun taskFilterEngineFiltersByTagAndStatusAndGroupsInOrder() {
-        val items = listOf(
-            TaskItemUi("b1", "p1", "Today", "Ship Android", TaskMarkState.DOING, listOf("mobile", "pith"), 1, 2),
-            TaskItemUi("b2", "p1", "Today", "Write tests", TaskMarkState.TODO, listOf("mobile"), 0, 0),
-            TaskItemUi("b3", "p2", "Sync", "Verify rebase", TaskMarkState.WAITING, listOf("pith"), 0, 0),
-            TaskItemUi("b4", "p2", "Sync", "Old done", TaskMarkState.DONE, listOf("mobile"), 0, 0),
-            TaskItemUi("b5", "p2", "Sync", "Dropped", TaskMarkState.CANCELED, listOf("mobile"), 0, 0)
-        )
-
-        val openMobile = TaskFilterEngine.filterTasks(items, "mobile", TaskStatusFilter.OPEN)
-        assertEquals(listOf("b1", "b2"), openMobile.map { it.blockId })
-
-        val doingAll = TaskFilterEngine.filterTasks(items, null, TaskStatusFilter.DOING)
-        assertEquals(listOf("b1"), doingAll.map { it.blockId })
-
-        val doneMobile = TaskFilterEngine.filterTasks(items, "mobile", TaskStatusFilter.DONE)
-        assertEquals(listOf("b4"), doneMobile.map { it.blockId })
-
-        val allOpen = TaskFilterEngine.filterTasks(items, null, TaskStatusFilter.OPEN)
-        val grouped = TaskFilterEngine.groupByPage(allOpen)
-        assertEquals(listOf("p1", "p2"), grouped.map { it.first })
-        assertEquals(2, grouped[0].second.size)
-        assertEquals(1, grouped[1].second.size)
     }
 
     @Test
@@ -104,5 +75,13 @@ class PithUiLogicTest {
         val pureLight = pithColorsFor(dark = false, surfaceStyle = SurfaceStyle.PURE, accent = AccentPalette.SAGE)
         assertEquals(0xFFFFFFFF.toInt(), pureLight.surface.value.shr(32).toInt())
         assertEquals(0xFF1D7554.toInt(), pureLight.accent.value.shr(32).toInt())
+    }
+
+    @Test
+    fun allCountsEveryTaskIncludingCanceled() {
+        val counts = dev.pith.android.model.TaskCountsUi(todo = 1, doing = 2, waiting = 3, done = 4, canceled = 5)
+        assertEquals(15, counts.of(dev.pith.android.model.TaskStatusFilter.ALL))
+        assertEquals(6, counts.open)
+        assertEquals(4, counts.of(dev.pith.android.model.TaskStatusFilter.DONE))
     }
 }
