@@ -31,7 +31,17 @@ final class SyncSetupFlowTests: XCTestCase {
         XCTAssertEqual(flow.invitePassword, "s3cret pass")
         XCTAssertTrue(flow.canJoinWithInvite)
         flow.password = " typed "
+        XCTAssertEqual(flow.invitePassword, "s3cret pass")
+    }
+
+    func testAnInviteWithoutThePasswordUsesTheTypedOne() {
+        let flow = SyncSetupFlow()
+        flow.startJoin(clipboard: invite)
+        XCTAssertFalse(flow.inviteCarriesPassword)
+        XCTAssertFalse(flow.canJoinWithInvite)
+        flow.password = " typed "
         XCTAssertEqual(flow.invitePassword, "typed")
+        XCTAssertTrue(flow.canJoinWithInvite)
     }
 
     func testJoiningIgnoresAClipboardThatIsNotAnInvite() {

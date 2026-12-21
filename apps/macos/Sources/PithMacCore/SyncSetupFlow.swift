@@ -43,8 +43,7 @@ public final class SyncSetupFlow: ObservableObject {
     }
 
     public var invitePassword: String {
-        let typed = password.trimmingCharacters(in: .whitespacesAndNewlines)
-        return typed.isEmpty ? (invite?.token ?? "") : typed
+        invite?.token ?? password.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     public var canJoinWithInvite: Bool {

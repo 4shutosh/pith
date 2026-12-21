@@ -496,18 +496,30 @@ private enum RecoveryKeyFile {
 private struct ScreenCaptureBlocker: NSViewRepresentable {
     let isActive: Bool
 
+    final class Coordinator {
+        weak var window: NSWindow?
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
     func makeNSView(context: Context) -> NSView {
         NSView()
     }
 
     func updateNSView(_ view: NSView, context: Context) {
         let sharing: NSWindow.SharingType = isActive ? .none : .readOnly
+        let coordinator = context.coordinator
         DispatchQueue.main.async {
-            view.window?.sharingType = sharing
+            if let window = view.window {
+                coordinator.window = window
+            }
+            coordinator.window?.sharingType = sharing
         }
     }
 
-    static func dismantleNSView(_ view: NSView, coordinator: ()) {
-        view.window?.sharingType = .readOnly
+    static func dismantleNSView(_ view: NSView, coordinator: Coordinator) {
+        coordinator.window?.sharingType = .readOnly
     }
 }

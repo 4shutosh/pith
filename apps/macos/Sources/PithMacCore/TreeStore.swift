@@ -36,7 +36,7 @@ public final class TreeStore: ObservableObject {
         self.defaults = defaults
         self.storageKey = storageKey
         self.defaultPath = TreeStore.normalizePath(defaultPath)
-        let fallback = TreeEntry(name: "Default", path: self.defaultPath)
+        let fallback = TreeEntry(name: "My notes", path: self.defaultPath)
         self.trees = [fallback]
         self.activeTreeId = fallback.id
         load()

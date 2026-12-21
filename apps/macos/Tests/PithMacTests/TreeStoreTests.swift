@@ -15,7 +15,7 @@ final class TreeStoreTests: XCTestCase {
         let (store, defaults) = try freshStore(defaultPath: "/tmp/pith-home/.pith/pith.db")
 
         XCTAssertEqual(store.trees.count, 1)
-        XCTAssertEqual(store.activeTree.name, "Default")
+        XCTAssertEqual(store.activeTree.name, "My notes")
         XCTAssertEqual(store.activeTree.path, "/tmp/pith-home/.pith/pith.db")
         XCTAssertFalse(store.canRemove(store.activeTree.id))
 
@@ -26,7 +26,7 @@ final class TreeStoreTests: XCTestCase {
         XCTAssertEqual(store.activeTree.path, "/tmp/pith-home/.pith/trees/work.db")
 
         let reloaded = TreeStore(defaults: defaults, defaultPath: "/tmp/pith-home/.pith/pith.db")
-        XCTAssertEqual(reloaded.trees.map(\.name), ["Default", "Work"])
+        XCTAssertEqual(reloaded.trees.map(\.name), ["My notes", "Work"])
         XCTAssertEqual(reloaded.activeTreeId, work.id)
     }
 
@@ -38,7 +38,7 @@ final class TreeStoreTests: XCTestCase {
 
         let duplicate = store.add(name: "Ignored Name", path: "/tmp/pith-dup/../pith-dup/pith.db")
         XCTAssertEqual(duplicate.id, first.id)
-        XCTAssertEqual(duplicate.name, "Default")
+        XCTAssertEqual(duplicate.name, "My notes")
         XCTAssertEqual(store.trees.count, 2)
         XCTAssertEqual(store.activeTreeId, first.id)
     }
@@ -123,7 +123,7 @@ final class TreeStoreTests: XCTestCase {
 
         XCTAssertTrue(bootstrap.switchTree(firstId))
         let backToFirst = try XCTUnwrap(bootstrap.controller)
-        XCTAssertEqual(bootstrap.activeTreeName, "Default")
+        XCTAssertEqual(bootstrap.activeTreeName, "My notes")
         XCTAssertTrue(backToFirst.library.byId.values.contains(where: { $0.title == "Alpha Page" }))
         XCTAssertFalse(backToFirst.library.byId.values.contains(where: { $0.title == "Work Page" }))
 

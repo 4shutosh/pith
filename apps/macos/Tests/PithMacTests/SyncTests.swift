@@ -17,7 +17,7 @@ final class SyncTests: XCTestCase {
 
         var baseUrl: String { "http://127.0.0.1:\(port)" }
 
-        init(token: String = "test-sync-token") throws {
+        init(token: String = "test-sync-token-0123456789abcdefghij") throws {
             self.port = try Self.pickFreePort()
             self.dbPath = NSTemporaryDirectory() + "pith-mac-server-\(UUID().uuidString).db"
             self.token = token
@@ -45,8 +45,8 @@ final class SyncTests: XCTestCase {
             proc.arguments = [
                 "--bind", "127.0.0.1:\(port)",
                 "--db", dbPath,
-                "--token", token,
             ]
+            proc.environment = ProcessInfo.processInfo.environment.merging(["PITH_SERVER_TOKEN": token]) { _, new in new }
             proc.standardOutput = Pipe()
             proc.standardError = Pipe()
             try proc.run()
