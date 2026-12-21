@@ -265,7 +265,7 @@ struct MarkdownFileText: NSViewRepresentable {
             if let anchor {
                 DispatchQueue.main.async { [weak view] in
                     guard let view else { return }
-                    coordinator.scroll(toScalar: Int(anchor.offset), in: view)
+                    view.scrollToTop(ofScalar: Int(anchor.offset))
                 }
             }
         }
@@ -474,17 +474,6 @@ struct MarkdownFileText: NSViewRepresentable {
             let image = NSImage(contentsOf: url)
             imageCache[src] = image
             return image
-        }
-
-        func scroll(toScalar offset: Int, in view: DocumentTextView) {
-            guard let layout = view.layoutManager, let container = view.textContainer,
-                  let storage = view.textStorage, storage.length > 0 else { return }
-            let location = min(TextOffsets.utf16(fromScalar: offset, in: storage.string), storage.length - 1)
-            layout.ensureLayout(for: container)
-            var rect = layout.lineFragmentRect(forGlyphAt: layout.glyphIndexForCharacter(at: location), effectiveRange: nil)
-            rect.origin.y += view.textContainerOrigin.y - MarkdownFileLayout.anchorMargin
-            rect.size.height = max(view.enclosingScrollView?.contentView.bounds.height ?? rect.height, rect.height)
-            view.scrollToVisible(rect)
         }
 
         static func ranges(of found: [FfiPageMatch], activeIndex: Int, in text: String) -> [Match] {
@@ -702,5 +691,4 @@ struct DiagramCanvas: NSViewRepresentable {
 
 enum MarkdownFileLayout {
     static let zoomPadding: CGFloat = 24
-    static let anchorMargin: CGFloat = 12
 }

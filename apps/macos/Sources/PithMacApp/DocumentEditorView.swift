@@ -5,8 +5,21 @@ import PithMacCore
 import SwiftUI
 
 final class DocumentTextView: EditorTextView {
+    static let anchorMargin: CGFloat = 12
+
     var onEditingChange: ((Bool) -> Void)?
     var onInteract: (() -> Void)?
+
+    func scrollToTop(ofScalar offset: Int) {
+        guard let layout = layoutManager, let container = textContainer,
+              let storage = textStorage, storage.length > 0 else { return }
+        let location = min(TextOffsets.utf16(fromScalar: offset, in: storage.string), storage.length - 1)
+        layout.ensureLayout(for: container)
+        var rect = layout.lineFragmentRect(forGlyphAt: layout.glyphIndexForCharacter(at: location), effectiveRange: nil)
+        rect.origin.y += textContainerOrigin.y - Self.anchorMargin
+        rect.size.height = max(enclosingScrollView?.contentView.bounds.height ?? rect.height, rect.height)
+        scrollToVisible(rect)
+    }
 
     override func becomeFirstResponder() -> Bool {
         let accepted = super.becomeFirstResponder()
@@ -638,9 +651,10 @@ struct DocumentEditorView: NSViewRepresentable {
            context.coordinator.lastScrollSeq != request.seq {
             context.coordinator.lastScrollSeq = request.seq
             let location = TextOffsets.utf16(fromScalar: Int(request.offset), in: view.string)
-            let range = NSRange(location: min(location, (view.string as NSString).length), length: 0)
-            view.scrollRangeToVisible(range)
-            view.setSelectedRange(range)
+            view.setSelectedRange(NSRange(location: min(location, (view.string as NSString).length), length: 0))
+            DispatchQueue.main.async { [weak view] in
+                view?.scrollToTop(ofScalar: Int(request.offset))
+            }
         }
     }
 
