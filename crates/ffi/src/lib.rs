@@ -474,6 +474,12 @@ impl From<TrackedTag> for FfiTrackedTag {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiTaskPage {
+    pub items: Vec<FfiTaskItem>,
+    pub total: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiTaskItem {
     pub row: FfiFlatBlockRow,
     pub state: FfiTaskState,
@@ -2626,6 +2632,27 @@ impl PithGraph {
             .into_iter()
             .map(Into::into)
             .collect())
+    }
+
+    pub fn task_page(
+        &self,
+        tag_id: Option<String>,
+        state: Option<FfiTaskState>,
+        open_only: bool,
+        offset: u32,
+        limit: u32,
+    ) -> Result<FfiTaskPage, FfiError> {
+        let filter = TaskFilter {
+            tag: tag_id.as_deref().map(parse_id).transpose()?,
+            state: state.map(Into::into),
+            open_only,
+        };
+        let store = self.store.lock().map_err(|_| FfiError::LockPoisoned)?;
+        let page = store.task_page(filter, offset as usize, limit as usize)?;
+        Ok(FfiTaskPage {
+            items: page.items.into_iter().map(Into::into).collect(),
+            total: page.total as u32,
+        })
     }
 
     pub fn task_tags(&self, block_id: String) -> Result<Option<FfiTaskTags>, FfiError> {

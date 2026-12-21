@@ -407,6 +407,32 @@ fn the_task_list_puts_the_page_with_the_latest_task_change_first_then_outline_po
 }
 
 #[test]
+fn task_pages_split_the_ordered_list_by_offset_and_limit_across_page_boundaries() -> Result<()> {
+    let mut t = tagged_graph()?;
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    t.g.set_text(t.own_tag, "TODO fix sync now #pith")?;
+    let pith_filter = TaskFilter {
+        tag: Some(t.pith),
+        state: None,
+        open_only: false,
+    };
+    let page = |offset: usize, limit: usize| -> Result<(Vec<Id>, usize)> {
+        let page = t.g.store.task_page(pith_filter, offset, limit)?;
+        Ok((
+            page.items.into_iter().map(|i| i.row.id).collect(),
+            page.total,
+        ))
+    };
+    assert_eq!(page(0, 2)?, (vec![t.own_tag, t.from_parent], 5));
+    assert_eq!(page(2, 2)?, (vec![t.own_and_parent, t.two_own], 5));
+    assert_eq!(page(3, 2)?, (vec![t.two_own, t.on_tag_page], 5));
+    assert_eq!(page(4, 10)?, (vec![t.on_tag_page], 5));
+    assert_eq!(page(5, 10)?, (vec![], 5));
+    assert_eq!(page(0, 0)?, (vec![], 5));
+    Ok(())
+}
+
+#[test]
 fn adding_a_tag_appends_it_to_the_first_line_unless_the_task_already_has_it() -> Result<()> {
     let mut t = tagged_graph()?;
     let reading = t.g.page("reading")?;

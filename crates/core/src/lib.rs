@@ -40,8 +40,8 @@ pub use sync::{
     SyncTxnEntry, SyncViewEntry, decode_entry, encode_entry,
 };
 pub use tasks::{
-    TagSuggestion, TaskCounts, TaskFilter, TaskItem, TaskOverview, TaskRollup, TaskState, TaskTags,
-    TrackedTag,
+    TagSuggestion, TaskCounts, TaskFilter, TaskItem, TaskOverview, TaskPage, TaskRollup, TaskState,
+    TaskTags, TrackedTag,
 };
 pub use types::{
     ApplyResult, Backlink, Block, BlockContext, BlockKind, BlockLocation, BlockProp, ChangeEntry,

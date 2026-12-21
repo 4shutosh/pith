@@ -130,6 +130,12 @@ pub struct TaskItem {
     pub page_journal_day: Option<i32>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskPage {
+    pub items: Vec<TaskItem>,
+    pub total: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TaskTags {
     pub own: Vec<Id>,

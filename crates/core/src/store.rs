@@ -13,7 +13,8 @@ use crate::ops::Op;
 use crate::parser;
 use crate::schema::configure_and_migrate;
 use crate::tasks::{
-    self, TagSuggestion, TaggedTask, TaskFilter, TaskItem, TaskOverview, TaskTags, TrackedTag,
+    self, TagSuggestion, TaggedTask, TaskFilter, TaskItem, TaskOverview, TaskPage, TaskTags,
+    TrackedTag,
 };
 use crate::types::{
     ApplyResult, Backlink, Block, ChangeEntry, ChangeFeed, Crumb, FlatBlockRow, JournalActivity,
@@ -747,6 +748,10 @@ impl Store {
     }
 
     pub fn task_list(&self, filter: TaskFilter) -> Result<Vec<TaskItem>> {
+        Ok(self.task_page(filter, 0, usize::MAX)?.items)
+    }
+
+    pub fn task_page(&self, filter: TaskFilter, offset: usize, limit: usize) -> Result<TaskPage> {
         let mut by_page: HashMap<Id, Vec<TaggedTask>> = HashMap::new();
         for task in tasks::tagged_tasks(&self.conn)? {
             let tag_matches = filter.tag.is_none_or(|tag| task.tags.contains(&tag));
@@ -769,15 +774,22 @@ impl Store {
                 .then(a.id.cmp(&b.id))
         });
 
+        let total = by_page.values().map(Vec::len).sum();
         let mut title_cache: HashMap<Id, Option<derive::PageLookup>> = HashMap::new();
-        let mut out = Vec::new();
+        let mut items = Vec::new();
+        let mut skip = offset;
         for (_, page) in pages {
-            let wanted: HashMap<Id, TaggedTask> = by_page
-                .remove(&page.id)
-                .unwrap_or_default()
-                .into_iter()
-                .map(|t| (t.block_id, t))
-                .collect();
+            if items.len() >= limit {
+                break;
+            }
+            let picked = by_page.remove(&page.id).unwrap_or_default();
+            if skip >= picked.len() {
+                skip -= picked.len();
+                continue;
+            }
+            let mut out = Vec::new();
+            let wanted: HashMap<Id, TaggedTask> =
+                picked.into_iter().map(|t| (t.block_id, t)).collect();
             let tree = self.walk_tree(page.id, None, true)?;
             let parents: HashMap<Id, Option<Id>> = tree
                 .iter()
@@ -838,8 +850,11 @@ impl Store {
                 }
                 ancestors.push(&item.block);
             }
+            let wanted_here = limit - items.len();
+            items.extend(out.into_iter().skip(skip).take(wanted_here));
+            skip = 0;
         }
-        Ok(out)
+        Ok(TaskPage { items, total })
     }
 
     pub fn set_tag_tracked(
