@@ -2,42 +2,13 @@ package dev.pith.android
 
 import dev.pith.android.icons.TaskMarkState
 import dev.pith.android.model.BlockRowUi
-import dev.pith.android.model.CalendarLayout
 import dev.pith.android.theme.AccentPalette
 import dev.pith.android.theme.SurfaceStyle
 import dev.pith.android.theme.pithColorsFor
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.time.LocalDate
-import java.time.YearMonth
 
 class PithUiLogicTest {
-
-    @Test
-    fun calendarMonthGridStartsMondayWithLeadingBlanks() {
-        val dec2026 = YearMonth.of(2026, 12)
-        val today = LocalDate.of(2026, 12, 11)
-        val written = setOf(LocalDate.of(2026, 12, 10), LocalDate.of(2026, 12, 11))
-
-        val cells = CalendarLayout.buildMonthCells(dec2026, written, today)
-
-        assertEquals(32, cells.size)
-        assertNull(cells[0].date)
-        assertEquals(1, cells[1].dayOfMonth)
-        assertFalse(cells[1].isWritten)
-        assertEquals(10, cells[10].dayOfMonth)
-        assertTrue(cells[10].isWritten)
-        assertFalse(cells[10].isToday)
-        assertEquals(11, cells[11].dayOfMonth)
-        assertTrue(cells[11].isToday)
-        assertTrue(cells[11].isWritten)
-        assertFalse(cells[11].isFuture)
-        assertEquals(12, cells[12].dayOfMonth)
-        assertTrue(cells[12].isFuture)
-    }
 
     @Test
     fun blockRowProgressUsesSubtaskRatioWhenPresent() {
@@ -78,10 +49,13 @@ class PithUiLogicTest {
     }
 
     @Test
-    fun allCountsEveryTaskIncludingCanceled() {
+    fun openCountLeavesOutDoneAndCanceled() {
         val counts = dev.pith.android.model.TaskCountsUi(todo = 1, doing = 2, waiting = 3, done = 4, canceled = 5)
-        assertEquals(15, counts.of(dev.pith.android.model.TaskStatusFilter.ALL))
         assertEquals(6, counts.open)
-        assertEquals(4, counts.of(dev.pith.android.model.TaskStatusFilter.DONE))
+        assertEquals(1, counts.of(TaskMarkState.TODO))
+        assertEquals(2, counts.of(TaskMarkState.DOING))
+        assertEquals(3, counts.of(TaskMarkState.WAITING))
+        assertEquals(4, counts.of(TaskMarkState.DONE))
+        assertEquals(5, counts.of(TaskMarkState.CANCELED))
     }
 }

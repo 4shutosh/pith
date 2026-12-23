@@ -3,6 +3,7 @@ package dev.pith.android.data
 import dev.pith.android.icons.TaskMarkState
 import dev.pith.android.model.BlockRowUi
 import dev.pith.android.model.CalendarLayout
+import dev.pith.android.model.JournalDayText
 import dev.pith.android.model.CompletionSuggestionUi
 import dev.pith.android.model.DisplayRunUi
 import dev.pith.android.model.GraphPatchUi
@@ -146,16 +147,15 @@ class PithRepository(
                 JournalSectionUi(
                     pageId = todayPage?.id,
                     dateIso = todayIso,
-                    title = "Today",
-                    subtitle = CalendarLayout.formatDaySubtitle(today),
+                    date = today,
+                    title = JournalDayText.title(today, today),
+                    subtitle = JournalDayText.subtitle(today, today),
                     isToday = true,
                     blocks = todayRows
                 )
             )
 
             val earlier = g.journalsBefore(todayIso, 20U)
-            val yesterday = today.minusDays(1)
-            val shortDateFmt = DateTimeFormatter.ofPattern("MMM d", java.util.Locale.getDefault())
             for (page in earlier) {
                 val rows = g.readPageWindow(page.id, 0UL, 200UL).rows.map { it.toUi() }
                 if (rows.isEmpty()) continue
@@ -168,17 +168,12 @@ class PithRepository(
                         else -> runCatching { LocalDate.parse(s) }.getOrNull()
                     }
                 }
-                val title = when (parsedDate) {
-                    yesterday -> "Yesterday"
-                    null -> page.title
-                    else -> parsedDate.format(shortDateFmt)
-                }
-                val subtitle = parsedDate?.let { CalendarLayout.formatDaySubtitle(it) } ?: page.title
                 sections += JournalSectionUi(
                     pageId = page.id,
-                    dateIso = page.journalDay?.toString() ?: page.id,
-                    title = title,
-                    subtitle = subtitle,
+                    dateIso = parsedDate?.format(DateTimeFormatter.ISO_LOCAL_DATE) ?: page.id,
+                    date = parsedDate,
+                    title = parsedDate?.let { JournalDayText.title(it, today) } ?: page.title,
+                    subtitle = parsedDate?.let { JournalDayText.subtitle(it, today) }.orEmpty(),
                     isToday = false,
                     blocks = rows
                 )
@@ -278,21 +273,6 @@ class PithRepository(
             documentText = null,
             linkedRefs = emptyList()
         )
-    }
-
-    suspend fun loadDayPreview(date: LocalDate): List<String> = withContext(Dispatchers.IO) {
-        val g = graph()
-        val iso = date.format(DateTimeFormatter.ISO_LOCAL_DATE)
-        val page = g.journalPage(iso) ?: return@withContext emptyList()
-        g.readPageWindow(page.id, 0UL, 5UL).rows
-            .map { it.renderedContent.trim() }
-            .filter { it.isNotEmpty() }
-    }
-
-    suspend fun loadWrittenJournalDays(): Set<LocalDate> = withContext(Dispatchers.IO) {
-        graph().journalActivity().mapNotNull { day ->
-            runCatching { LocalDate.parse(day.date) }.getOrNull()
-        }.toSet()
     }
 
     suspend fun loadPageSummaries(): List<PageSummaryUi> = withContext(Dispatchers.IO) {

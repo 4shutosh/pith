@@ -89,7 +89,7 @@ fun BlockRow(
         modifier = modifier
             .fillMaxWidth()
             .height(IntrinsicSize.Min)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(7.dp))
             .background(rowBg)
             .padding(horizontal = 4.dp, vertical = 4.dp),
         verticalAlignment = Alignment.Top
@@ -213,7 +213,7 @@ fun BlockRow(
                     },
                     textStyle = TextStyle(
                         fontFamily = InterFontFamily,
-                        fontSize = if (block.isHeading) 17.5.sp else 15.5.sp,
+                        fontSize = if (block.isHeading) 17.sp else 15.sp,
                         fontWeight = if (block.isHeading) FontWeight.SemiBold else FontWeight.Normal,
                         lineHeight = 24.sp,
                         color = colors.textStrong,
@@ -235,7 +235,7 @@ fun BlockRow(
                 }
                 val baseStyle = TextStyle(
                     fontFamily = InterFontFamily,
-                    fontSize = if (block.isHeading) 17.5.sp else 15.5.sp,
+                    fontSize = if (block.isHeading) 17.sp else 15.sp,
                     fontWeight = if (block.isHeading) FontWeight.SemiBold else FontWeight.Normal,
                     lineHeight = 24.sp,
                     platformStyle = PithPlatformTextStyle,
@@ -337,7 +337,7 @@ private fun buildBlockAnnotatedString(block: BlockRowUi, colors: PithColors): An
             append("${block.subtaskDone}/${block.subtaskTotal}")
             addStyle(
                 SpanStyle(
-                    fontSize = 11.5.sp,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
                     color = colors.textTertiary
                 ),

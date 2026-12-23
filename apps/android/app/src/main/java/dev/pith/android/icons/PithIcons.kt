@@ -8,11 +8,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -36,143 +35,6 @@ enum class TaskMarkState {
     WAITING,
     DONE,
     CANCELED
-}
-
-@Composable
-fun JournalEditorialIcon(
-    active: Boolean,
-    tint: Color,
-    modifier: Modifier = Modifier,
-    size: Dp = 20.dp
-) {
-    val fillAlpha by animateFloatAsState(
-        targetValue = if (active) 0.30f else 0f,
-        animationSpec = tween(200),
-        label = "journalFill"
-    )
-    Canvas(modifier = modifier.size(size)) {
-        val u = this.size.width / 20f
-        val stroke = Stroke(width = 1.5f * u, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val sunPath = Path().apply {
-            arcTo(
-                rect = Rect(6f * u, 9.8f * u, 14f * u, 17.8f * u),
-                startAngleDegrees = 180f,
-                sweepAngleDegrees = 180f,
-                forceMoveTo = false
-            )
-            close()
-        }
-        if (fillAlpha > 0f) {
-            drawPath(sunPath, color = tint.copy(alpha = fillAlpha))
-        }
-        drawPath(sunPath, color = tint, style = stroke)
-        drawLine(tint, Offset(3.2f * u, 13.8f * u), Offset(16.8f * u, 13.8f * u), strokeWidth = 1.5f * u, cap = StrokeCap.Round)
-        drawLine(tint, Offset(10f * u, 4.2f * u), Offset(10f * u, 6.3f * u), strokeWidth = 1.45f * u, cap = StrokeCap.Round)
-        drawLine(tint, Offset(5.1f * u, 6.7f * u), Offset(6.5f * u, 8.1f * u), strokeWidth = 1.45f * u, cap = StrokeCap.Round)
-        drawLine(tint, Offset(14.9f * u, 6.7f * u), Offset(13.5f * u, 8.1f * u), strokeWidth = 1.45f * u, cap = StrokeCap.Round)
-    }
-}
-
-@Composable
-fun TasksEditorialIcon(
-    active: Boolean,
-    tint: Color,
-    modifier: Modifier = Modifier,
-    size: Dp = 20.dp
-) {
-    val fillAlpha by animateFloatAsState(
-        targetValue = if (active) 0.26f else 0f,
-        animationSpec = tween(200),
-        label = "tasksFill"
-    )
-    Canvas(modifier = modifier.size(size)) {
-        val u = this.size.width / 20f
-        val radius = 6.8f * u
-        val center = Offset(10f * u, 10f * u)
-        if (fillAlpha > 0f) {
-            drawCircle(tint.copy(alpha = fillAlpha), radius = radius, center = center)
-        }
-        drawCircle(
-            color = tint.copy(alpha = if (active) 0.45f else 0.32f),
-            radius = radius,
-            center = center,
-            style = Stroke(width = 1.45f * u)
-        )
-        drawArc(
-            color = tint,
-            startAngle = -90f,
-            sweepAngle = 248f,
-            useCenter = false,
-            topLeft = Offset(3.2f * u, 3.2f * u),
-            size = Size(13.6f * u, 13.6f * u),
-            style = Stroke(width = 1.7f * u, cap = StrokeCap.Round)
-        )
-        val check = Path().apply {
-            moveTo(7.2f * u, 10.2f * u)
-            lineTo(9.1f * u, 12.1f * u)
-            lineTo(12.9f * u, 8.1f * u)
-        }
-        drawPath(check, color = tint, style = Stroke(width = 1.55f * u, cap = StrokeCap.Round, join = StrokeJoin.Round))
-    }
-}
-
-@Composable
-fun LibraryEditorialIcon(
-    active: Boolean,
-    tint: Color,
-    modifier: Modifier = Modifier,
-    size: Dp = 20.dp
-) {
-    val fillAlpha by animateFloatAsState(
-        targetValue = if (active) 0.28f else 0f,
-        animationSpec = tween(200),
-        label = "libraryFill"
-    )
-    Canvas(modifier = modifier.size(size)) {
-        val u = this.size.width / 20f
-        val topLeft = Offset(3.8f * u, 5.4f * u)
-        val cardSize = Size(10.2f * u, 11.2f * u)
-        val radius = CornerRadius(2.4f * u, 2.4f * u)
-        if (fillAlpha > 0f) {
-            drawRoundRect(tint.copy(alpha = fillAlpha), topLeft = topLeft, size = cardSize, cornerRadius = radius)
-        }
-        drawRoundRect(tint, topLeft = topLeft, size = cardSize, cornerRadius = radius, style = Stroke(width = 1.5f * u))
-        val backPath = Path().apply {
-            moveTo(7f * u, 5.4f * u)
-            lineTo(7f * u, 4.3f * u)
-            quadraticTo(7f * u, 2.5f * u, 8.8f * u, 2.5f * u)
-            lineTo(14.3f * u, 2.5f * u)
-            quadraticTo(16.1f * u, 2.5f * u, 16.1f * u, 4.3f * u)
-            lineTo(16.1f * u, 13.3f * u)
-            quadraticTo(16.1f * u, 15.1f * u, 14.3f * u, 15.1f * u)
-            lineTo(14f * u, 15.1f * u)
-        }
-        drawPath(backPath, color = tint, style = Stroke(width = 1.4f * u, cap = StrokeCap.Round))
-    }
-}
-
-@Composable
-fun SearchEditorialIcon(
-    active: Boolean,
-    tint: Color,
-    modifier: Modifier = Modifier,
-    size: Dp = 20.dp
-) {
-    val fillAlpha by animateFloatAsState(
-        targetValue = if (active) 0.24f else 0f,
-        animationSpec = tween(200),
-        label = "searchFill"
-    )
-    Canvas(modifier = modifier.size(size)) {
-        val u = this.size.width / 20f
-        val center = Offset(9f * u, 9f * u)
-        val radius = 5.6f * u
-        if (fillAlpha > 0f) {
-            drawCircle(tint.copy(alpha = fillAlpha), radius = radius, center = center)
-        }
-        drawCircle(tint, radius = radius, center = center, style = Stroke(width = 1.55f * u))
-        drawLine(tint, Offset(13.4f * u, 13.4f * u), Offset(17f * u, 17f * u), strokeWidth = 1.6f * u, cap = StrokeCap.Round)
-    }
 }
 
 @Composable
@@ -246,38 +108,6 @@ fun PenEditorialIcon(
                 )
             }
         }
-    }
-}
-
-@Composable
-fun BackChevronIcon(
-    tint: Color,
-    modifier: Modifier = Modifier,
-    size: Dp = 20.dp
-) {
-    Canvas(modifier = modifier.size(size)) {
-        val u = this.size.width / 20f
-        val path = Path().apply {
-            moveTo(12.5f * u, 4.5f * u)
-            lineTo(7f * u, 10f * u)
-            lineTo(12.5f * u, 15.5f * u)
-        }
-        drawPath(path, color = tint, style = Stroke(width = 1.65f * u, cap = StrokeCap.Round, join = StrokeJoin.Round))
-    }
-}
-
-@Composable
-fun MoreDotsIcon(
-    tint: Color,
-    modifier: Modifier = Modifier,
-    size: Dp = 20.dp
-) {
-    Canvas(modifier = modifier.size(size)) {
-        val u = this.size.width / 20f
-        val r = 1.35f * u
-        drawCircle(tint, r, Offset(10f * u, 4.8f * u))
-        drawCircle(tint, r, Offset(10f * u, 10f * u))
-        drawCircle(tint, r, Offset(10f * u, 15.2f * u))
     }
 }
 

@@ -81,6 +81,16 @@ object LineIcons {
     val Cycle = lineIcon("Cycle", "M5 12a7 7 0 0 1 12-4.9M19 5v4h-4", "M19 12a7 7 0 0 1-12 4.9M5 19v-4h4", strokeWidth = 2f)
     val Back = lineIcon("Back", "M19 12H5M11 18l-6-6 6-6", strokeWidth = 2f)
     val Check = lineIcon("Check", "M5 12.5l4.5 4.5L19 7.5", strokeWidth = 2.4f)
+    val Journal = lineIcon("Journal", "M4 18.5h16", "M7.5 18.5a4.5 4.5 0 0 1 9 0", "M12 6v2.5M5.8 9.8l1.7 1.7M18.2 9.8l-1.7 1.7")
+    val Tasks = lineIcon("Tasks", "M12 3.5a8.5 8.5 0 1 0 0 17a8.5 8.5 0 1 0 0-17z", "M8.5 12.2l2.4 2.4 4.6-4.8")
+    val Page = lineIcon("Page", "M7 3.5h7l4.5 4.5v10.5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2z", "M14 3.5V8h4.5")
+    val Calendar = lineIcon("Calendar", "M7 4.5h10A2.5 2.5 0 0 1 19.5 7v10a2.5 2.5 0 0 1-2.5 2.5H7A2.5 2.5 0 0 1 4.5 17V7A2.5 2.5 0 0 1 7 4.5z", "M4.5 9.5h15", "M8.5 3v3M15.5 3v3")
+    val ChevronLeft = lineIcon("ChevronLeft", "M15 5.5L8.5 12l6.5 6.5", strokeWidth = 2f)
+    val More = lineIcon("More", "M12 5.5v.01M12 12v.01M12 18.5v.01", strokeWidth = 2.6f)
+    val Star = lineIcon("Star", "M12 4l2.5 5.1 5.6.8-4 3.9.9 5.6-5-2.6-5 2.6.9-5.6-4-3.9 5.6-.8z")
+    val Lines = lineIcon("Lines", "M6 6h12M6 10h12M6 14h12M6 18h8")
+    val Close = lineIcon("Close", "M6 6l12 12M18 6L6 18")
+    val Hash = lineIcon("Hash", "M9 4L7 20M17 4l-2 16M4.5 9h16M3.5 15h16")
 
     private fun gearOutline(teeth: Int = 8, outer: Float = 9.6f, inner: Float = 7.4f): String {
         val step = 360f / teeth

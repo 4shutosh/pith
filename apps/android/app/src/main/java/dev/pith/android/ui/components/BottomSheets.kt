@@ -1,32 +1,41 @@
 package dev.pith.android.ui.components
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.pith.android.icons.LineIcons
 import dev.pith.android.icons.TaskMark
 import dev.pith.android.icons.TaskMarkState
+import dev.pith.android.model.taskStateLabel
 import dev.pith.android.theme.InterFontFamily
 import dev.pith.android.theme.PithTheme
+
+private val SheetStates = listOf(
+    TaskMarkState.TODO,
+    TaskMarkState.DOING,
+    TaskMarkState.WAITING,
+    TaskMarkState.DONE,
+    TaskMarkState.CANCELED
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -35,53 +44,20 @@ fun TaskStatusBottomSheet(
     onSelectState: (TaskMarkState?) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val colors = PithTheme.colors
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = colors.surfaceContainer,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp)
-        ) {
-            Text(
-                text = "Task status",
-                fontFamily = InterFontFamily,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.textStrong,
-                modifier = Modifier.padding(bottom = 10.dp)
-            )
-
-            val entries = listOf(
-                TaskMarkState.TODO to "To do",
-                TaskMarkState.DOING to "In progress",
-                TaskMarkState.WAITING to "Waiting",
-                TaskMarkState.DONE to "Done",
-                TaskMarkState.CANCELED to "Canceled"
-            )
-
-            entries.forEach { (state, label) ->
-                SheetActionRow(
-                    label = label,
-                    trailing = if (currentState == state) "Active" else null,
-                    leading = { TaskMark(state = state, size = 18.dp) },
+        SheetBody(title = "Task status") {
+            SheetStates.forEach { state ->
+                SheetItem(
+                    label = taskStateLabel(state),
+                    isCurrent = currentState == state,
+                    leading = { TaskMark(state = state, size = 20.dp) },
                     onClick = { onSelectState(state) }
                 )
             }
-
-            SheetActionRow(
-                label = "Clear task",
-                textColor = colors.danger,
-                onClick = { onSelectState(null) }
-            )
+            SheetItem(label = "Not a task", icon = LineIcons.Close, onClick = { onSelectState(null) })
         }
     }
 }
@@ -95,53 +71,21 @@ fun PageActionsBottomSheet(
     isJournal: Boolean,
     onToggleFavorite: () -> Unit,
     onToggleDocumentMode: () -> Unit,
-    onEnterEditMode: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val colors = PithTheme.colors
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = colors.surfaceContainer,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp)
-        ) {
-            Text(
-                text = title,
-                fontFamily = InterFontFamily,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.textStrong,
-                modifier = Modifier.padding(bottom = 10.dp)
-            )
-
-            SheetActionRow(
-                label = "Edit page",
-                onClick = {
-                    onDismiss()
-                    onEnterEditMode()
-                }
-            )
-
-            SheetActionRow(
-                label = if (favorite) "Remove from Favorites" else "Add to Favorites",
-                onClick = {
-                    onDismiss()
-                    onToggleFavorite()
-                }
-            )
-
+        SheetBody(title = title) {
+            SheetItem(label = if (favorite) "Remove from favorites" else "Add to favorites", icon = LineIcons.Star, onClick = {
+                onDismiss()
+                onToggleFavorite()
+            })
             if (!isJournal) {
-                SheetActionRow(
-                    label = if (documentMode) "Switch to Outline view" else "Switch to Document view",
+                SheetItem(
+                    label = if (documentMode) "Show as outline" else "Show as document",
+                    icon = if (documentMode) LineIcons.Page else LineIcons.Lines,
                     onClick = {
                         onDismiss()
                         onToggleDocumentMode()
@@ -153,43 +97,51 @@ fun PageActionsBottomSheet(
 }
 
 @Composable
-private fun SheetActionRow(
-    label: String,
-    trailing: String? = null,
-    textColor: Color? = null,
-    leading: (@Composable () -> Unit)? = null,
-    onClick: () -> Unit
-) {
-    val colors = PithTheme.colors
-    Row(
+private fun SheetBody(title: String, content: @Composable () -> Unit) {
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .height(50.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+            .navigationBarsPadding()
+            .padding(bottom = 8.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (leading != null) {
-                leading()
-                Spacer(modifier = Modifier.width(14.dp))
-            }
-            Text(
-                text = label,
-                fontFamily = InterFontFamily,
-                fontSize = 15.sp,
-                color = textColor ?: colors.textStrong
-            )
-        }
-        if (trailing != null) {
-            Text(
-                text = trailing,
-                fontFamily = InterFontFamily,
-                fontSize = 13.sp,
-                color = colors.accent
-            )
-        }
+        Text(
+            text = title,
+            fontFamily = InterFontFamily,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            color = PithTheme.colors.textSecondary,
+            modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp)
+        )
+        content()
     }
+}
+
+@Composable
+private fun SheetItem(
+    label: String,
+    onClick: () -> Unit,
+    icon: ImageVector? = null,
+    isCurrent: Boolean = false,
+    leading: (@Composable () -> Unit)? = null
+) {
+    val colors = PithTheme.colors
+    ListItem(
+        headlineContent = { Text(label, fontFamily = InterFontFamily, fontSize = 16.sp, color = colors.textStrong) },
+        leadingContent = {
+            Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                if (leading != null) {
+                    leading()
+                } else if (icon != null) {
+                    Icon(icon, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(24.dp))
+                }
+            }
+        },
+        trailingContent = if (isCurrent) {
+            { Icon(LineIcons.Check, contentDescription = "Current", tint = colors.accent, modifier = Modifier.size(20.dp)) }
+        } else {
+            null
+        },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = Modifier.clickable(onClick = onClick)
+    )
 }

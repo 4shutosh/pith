@@ -2,28 +2,33 @@ package dev.pith.android.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.semantics.contentDescription
+import dev.pith.android.model.TaskCountsUi
 import kotlinx.coroutines.delay
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -36,235 +41,284 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.pith.android.icons.LineIcons
 import dev.pith.android.icons.TaskMark
 import dev.pith.android.icons.TaskMarkState
-import dev.pith.android.model.TaskCountsUi
 import dev.pith.android.model.TaskItemUi
-import dev.pith.android.model.TaskStatusFilter
+import dev.pith.android.model.TaskSectionUi
 import dev.pith.android.model.TrackedTagUi
+import dev.pith.android.model.taskStateLabel
 import dev.pith.android.theme.InterFontFamily
 import dev.pith.android.theme.PithTheme
-import kotlinx.coroutines.flow.distinctUntilChanged
+import dev.pith.android.ui.components.ListRow
+import dev.pith.android.ui.components.ListRowMetrics
+import dev.pith.android.ui.components.SectionLabel
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-private val RowOuterCorner = 20.dp
-private val RowInnerCorner = 6.dp
 private val SwipeThreshold = 88.dp
 private val SwipeLimit = 160.dp
-private val PillAboveDock = 92.dp
-private val PillAtBottom = 14.dp
-private const val LOAD_MORE_AHEAD = 8
-private const val SCROLL_HIDE_DELTA = 6f
-private const val UNDO_VISIBLE_MS = 8_000L
+private const val MOVED_ALPHA = 0.55f
 
 class TaskActions(
     val onSelectTag: (String?) -> Unit,
-    val onSelectStatus: (TaskStatusFilter) -> Unit,
+    val onSelectStatus: (TaskMarkState?) -> Unit,
+    val onUndo: () -> Unit,
     val onToggleDone: (TaskItemUi) -> Unit,
     val onCycle: (TaskItemUi) -> Unit,
     val onChooseStatus: (TaskItemUi) -> Unit,
     val onOpenPage: (String) -> Unit,
-    val onLoadMore: () -> Unit,
-    val onUndo: () -> Unit,
-    val onDockHiddenChange: (Boolean) -> Unit,
-    val onScrolledChange: (Boolean) -> Unit
+    val onToggleDoneSection: () -> Unit
 )
 
 @Composable
 fun TasksScreen(
     trackedTags: List<TrackedTagUi>,
-    tasks: List<TaskItemUi>,
-    counts: TaskCountsUi,
+    sections: List<TaskSectionUi>,
     selectedTag: String?,
-    statusFilter: TaskStatusFilter,
-    hasMore: Boolean,
-    isLoadingMore: Boolean,
-    isDockHidden: Boolean,
+    isDoneOpen: Boolean,
+    statusFilter: TaskMarkState?,
+    counts: TaskCountsUi,
     changeCount: Int,
+    isDockVisible: Boolean,
     actions: TaskActions,
     modifier: Modifier = Modifier
 ) {
     val colors = PithTheme.colors
-    val listState = rememberLazyListState()
-    val currentActions by rememberUpdatedState(actions)
-    val isScrolled by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 8 } }
-
-    LaunchedEffect(isScrolled) { currentActions.onScrolledChange(isScrolled) }
-    LaunchedEffect(statusFilter, selectedTag) { listState.scrollToItem(0) }
-    LaunchedEffect(listState, hasMore) {
-        snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
-            .distinctUntilChanged()
-            .collect { last -> if (hasMore && last >= listState.layoutInfo.totalItemsCount - LOAD_MORE_AHEAD) currentActions.onLoadMore() }
-    }
-    val hideOnScroll = remember {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source != NestedScrollSource.UserInput) return Offset.Zero
-                when {
-                    available.y < -SCROLL_HIDE_DELTA -> currentActions.onDockHiddenChange(true)
-                    available.y > SCROLL_HIDE_DELTA -> currentActions.onDockHiddenChange(false)
-                }
-                return Offset.Zero
-            }
-        }
-    }
-
     Box(modifier = modifier.fillMaxSize()) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            TagChips(trackedTags, selectedTag, actions.onSelectTag)
-            if (tasks.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 72.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("Nothing here", fontFamily = InterFontFamily, fontSize = 15.sp, color = colors.textTertiary)
+    Column(modifier = Modifier.fillMaxSize()) {
+        TagChips(trackedTags, selectedTag, actions.onSelectTag)
+        val shown = sections.filter { it.items.isNotEmpty() && (statusFilter == null || it.state == statusFilter) }
+        if (shown.isEmpty()) {
+            SectionLabel(if (statusFilter == null) "Nothing open" else "Nothing ${taskStateLabel(statusFilter).lowercase()}")
+            return@Column
+        }
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 180.dp)
+        ) {
+            shown.forEach { section ->
+                val isDone = section.state == TaskMarkState.DONE
+                val folded = isDone && !isDoneOpen && statusFilter != TaskMarkState.DONE
+                item(key = "label-${section.state}") {
+                    SectionLabel(
+                        text = "${taskStateLabel(section.state)} · ${section.total}",
+                        modifier = if (isDone) Modifier.clickable(onClickLabel = if (folded) "Show done" else "Hide done", onClick = actions.onToggleDoneSection) else Modifier,
+                        trailing = if (isDone) {
+                            {
+                                Icon(
+                                    imageVector = LineIcons.ChevronRight,
+                                    contentDescription = null,
+                                    tint = colors.textTertiary,
+                                    modifier = Modifier
+                                        .size(12.dp)
+                                        .graphicsLayer { rotationZ = if (folded) 0f else 90f }
+                                )
+                            }
+                        } else {
+                            null
+                        }
+                    )
                 }
-            } else {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .nestedScroll(hideOnScroll),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 176.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    itemsIndexed(tasks, key = { _, task -> task.blockId }) { index, task ->
-                        val top = if (index == 0) RowOuterCorner else RowInnerCorner
-                        val bottom = if (index == tasks.lastIndex && !hasMore) RowOuterCorner else RowInnerCorner
+                if (!folded) {
+                    items(section.items, key = { "${section.state}-${it.blockId}" }) { task ->
                         TaskRow(
                             task = task,
-                            showsState = statusFilter == TaskStatusFilter.ALL,
-                            shape = RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom),
+                            isMoved = task.state != section.state,
                             actions = actions,
                             modifier = Modifier.animateItem()
                         )
                     }
-                    if (isLoadingMore) {
-                        item(key = "loading") {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 16.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                CircularProgressIndicator(color = colors.accent, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
-                            }
-                        }
-                    }
                 }
             }
         }
+    }
+        StatusPillRow(
+            counts = counts,
+            selected = statusFilter,
+            changeCount = changeCount,
+            isDockVisible = isDockVisible,
+            onSelect = actions.onSelectStatus,
+            onUndo = actions.onUndo,
+            modifier = Modifier.align(Alignment.BottomCenter)
+        )
+    }
+}
 
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(180.dp)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color.Transparent, colors.surface.copy(alpha = 0.85f), colors.surface)
-                    )
-                )
-        )
-        val pillBottom by animateDpAsState(
-            if (isDockHidden) PillAtBottom else PillAboveDock,
-            spring(dampingRatio = 0.8f, stiffness = 380f),
-            label = "statusPillBottom"
-        )
-        var isUndoVisible by remember { mutableStateOf(false) }
-        var seenChangeCount by remember { mutableIntStateOf(changeCount) }
-        LaunchedEffect(changeCount) {
-            val isNewChange = changeCount > seenChangeCount
-            seenChangeCount = changeCount
-            isUndoVisible = isNewChange
-            if (isNewChange) {
-                delay(UNDO_VISIBLE_MS)
-                isUndoVisible = false
+private val PillAboveDock = 86.dp
+private val PillAtBottom = 14.dp
+private const val UNDO_VISIBLE_MS = 8_000L
+private val PillStates = listOf(TaskMarkState.TODO, TaskMarkState.DOING, TaskMarkState.WAITING, TaskMarkState.DONE)
+
+@Composable
+private fun StatusPillRow(
+    counts: TaskCountsUi,
+    selected: TaskMarkState?,
+    changeCount: Int,
+    isDockVisible: Boolean,
+    onSelect: (TaskMarkState?) -> Unit,
+    onUndo: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = PithTheme.colors
+    val bottom by animateDpAsState(
+        if (isDockVisible) PillAboveDock else PillAtBottom,
+        spring(dampingRatio = 0.8f, stiffness = 380f),
+        label = "statusPillBottom"
+    )
+    var isUndoVisible by remember { mutableStateOf(false) }
+    var seenChangeCount by remember { mutableIntStateOf(changeCount) }
+    LaunchedEffect(changeCount) {
+        val isNewChange = changeCount > seenChangeCount
+        seenChangeCount = changeCount
+        isUndoVisible = isNewChange
+        if (isNewChange) {
+            delay(UNDO_VISIBLE_MS)
+            isUndoVisible = false
+        }
+    }
+    Row(
+        modifier = modifier
+            .navigationBarsPadding()
+            .padding(bottom = bottom),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        StatusPill(counts = counts, selected = selected, onSelect = onSelect)
+        AnimatedVisibility(
+            visible = isUndoVisible,
+            enter = fadeIn() + expandHorizontally(expandFrom = Alignment.Start),
+            exit = fadeOut() + shrinkHorizontally(shrinkTowards = Alignment.Start)
+        ) {
+            Box(
+                modifier = Modifier
+                    .padding(start = 8.dp)
+                    .size(48.dp)
+                    .shadow(10.dp, CircleShape, clip = false)
+                    .clip(CircleShape)
+                    .background(colors.surfaceContainerHigh)
+                    .clickable(onClickLabel = "Undo") {
+                        isUndoVisible = false
+                        onUndo()
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(LineIcons.Undo, contentDescription = "Undo", tint = colors.textPrimary, modifier = Modifier.size(22.dp))
             }
         }
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(bottom = pillBottom),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            StatusPill(counts = counts, selected = statusFilter, onSelect = actions.onSelectStatus)
-            AnimatedVisibility(
-                visible = isUndoVisible,
-                enter = fadeIn() + expandHorizontally(expandFrom = Alignment.Start),
-                exit = fadeOut() + shrinkHorizontally(shrinkTowards = Alignment.Start)
+    }
+}
+
+@Composable
+private fun StatusPill(
+    counts: TaskCountsUi,
+    selected: TaskMarkState?,
+    onSelect: (TaskMarkState?) -> Unit
+) {
+    val colors = PithTheme.colors
+    val haptics = LocalHapticFeedback.current
+    val bounds = remember { mutableStateMapOf<TaskMarkState, ClosedFloatingPointRange<Float>>() }
+    val currentSelected by rememberUpdatedState(selected)
+    val currentOnSelect by rememberUpdatedState(onSelect)
+    val scrubTo: (Float) -> Unit = { x ->
+        val hit = bounds.entries.firstOrNull { x in it.value }?.key
+        if (hit != null && hit != currentSelected) {
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            currentOnSelect(hit)
+        }
+    }
+    Row(
+        modifier = Modifier
+            .shadow(10.dp, RoundedCornerShape(24.dp), clip = false)
+            .clip(RoundedCornerShape(24.dp))
+            .background(colors.surfaceContainerHigh)
+            .padding(4.dp)
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { scrubTo(it.x) },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        scrubTo(change.position.x)
+                    }
+                )
+            }
+            .selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        PillStates.forEach { state ->
+            val isSelected = state == selected
+            val background by animateColorAsState(if (isSelected) colors.accentContainer else Color.Transparent, label = "statusOption")
+            Row(
+                modifier = Modifier
+                    .onGloballyPositioned { coords ->
+                        val left = coords.positionInParent().x
+                        bounds[state] = left..(left + coords.size.width)
+                    }
+                    .height(40.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(background)
+                    .selectable(selected = isSelected, role = Role.Tab, onClick = { onSelect(state) })
+                    .semantics { contentDescription = "${taskStateLabel(state)}, ${counts.of(state)}" }
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .padding(start = 8.dp)
-                        .size(48.dp)
-                        .shadow(10.dp, CircleShape, clip = false)
-                        .clip(CircleShape)
-                        .background(colors.surfaceContainerHigh)
-                        .clickable(onClickLabel = "Undo") {
-                            isUndoVisible = false
-                            actions.onUndo()
-                        }
-                        .semantics { contentDescription = "Undo" },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(LineIcons.Undo, contentDescription = null, tint = colors.textPrimary, modifier = Modifier.size(22.dp))
-                }
+                TaskMark(state = state, size = 17.dp)
+                Text(
+                    text = counts.of(state).toString(),
+                    fontFamily = InterFontFamily,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (isSelected) colors.onAccentContainer else colors.textSecondary
+                )
+            }
+        }
+        AnimatedVisibility(
+            visible = selected != null,
+            enter = fadeIn() + expandHorizontally(expandFrom = Alignment.Start),
+            exit = fadeOut() + shrinkHorizontally(shrinkTowards = Alignment.Start)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .clickable(onClickLabel = "Show all") { onSelect(null) },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(LineIcons.Close, contentDescription = "Show all", tint = colors.textSecondary, modifier = Modifier.size(18.dp))
             }
         }
     }
@@ -277,7 +331,7 @@ private fun TagChips(trackedTags: List<TrackedTagUi>, selectedTag: String?, onSe
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
             .selectableGroup()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+            .padding(horizontal = ListRowMetrics.Gutter, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         TagChip(label = "All", isSelected = selectedTag == null) { onSelect(null) }
@@ -290,38 +344,29 @@ private fun TagChips(trackedTags: List<TrackedTagUi>, selectedTag: String?, onSe
 @Composable
 private fun TagChip(label: String, isSelected: Boolean, onClick: () -> Unit) {
     val colors = PithTheme.colors
-    val corner by animateDpAsState(if (isSelected) 17.dp else 10.dp, label = "tagChipCorner")
-    val shape = RoundedCornerShape(corner)
-    Row(
+    Box(
         modifier = Modifier
-            .height(34.dp)
-            .clip(shape)
-            .background(if (isSelected) colors.accentContainer else Color.Transparent)
-            .border(1.dp, if (isSelected) colors.accentContainer else colors.outlineVariant, shape)
+            .height(32.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (isSelected) colors.accentContainer else colors.surfaceContainer)
             .selectable(selected = isSelected, role = Role.RadioButton, onClick = onClick)
-            .padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center
     ) {
-        if (isSelected) {
-            Icon(LineIcons.Check, contentDescription = null, tint = colors.onAccentContainer, modifier = Modifier.size(15.dp))
-        }
         Text(
             text = label,
             fontFamily = InterFontFamily,
-            fontSize = 14.sp,
+            fontSize = 13.sp,
             fontWeight = FontWeight.Medium,
             color = if (isSelected) colors.onAccentContainer else colors.textSecondary
         )
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TaskRow(
     task: TaskItemUi,
-    showsState: Boolean,
-    shape: RoundedCornerShape,
+    isMoved: Boolean,
     actions: TaskActions,
     modifier: Modifier = Modifier
 ) {
@@ -332,40 +377,49 @@ private fun TaskRow(
     val offset = remember(task.blockId) { Animatable(0f) }
     val thresholdPx = with(density) { SwipeThreshold.toPx() }
     val limitPx = with(density) { SwipeLimit.toPx() }
-    val isDone = task.state == TaskMarkState.DONE
     val progress = (offset.value / thresholdPx).coerceIn(0f, 1f)
+    val isClosed = task.state == TaskMarkState.DONE || task.state == TaskMarkState.CANCELED
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(if (offset.value > 0f) colors.accentContainer else colors.surfaceContainer)
+            .alpha(if (isMoved) MOVED_ALPHA else 1f)
             .semantics {
                 customActions = listOf(
-                    CustomAccessibilityAction(if (isDone) "Mark not done" else "Mark done") { actions.onToggleDone(task); true },
+                    CustomAccessibilityAction(if (task.state == TaskMarkState.DONE) "Mark not done" else "Mark done") { actions.onToggleDone(task); true },
                     CustomAccessibilityAction("Move to next status") { actions.onCycle(task); true },
                     CustomAccessibilityAction("Change status") { actions.onChooseStatus(task); true }
                 )
             }
     ) {
-        Icon(
-            imageVector = LineIcons.Cycle,
-            contentDescription = null,
-            tint = colors.onAccentContainer,
+        Box(
             modifier = Modifier
-                .align(Alignment.CenterStart)
-                .padding(start = 20.dp)
-                .size(22.dp)
-                .graphicsLayer {
-                    alpha = progress
-                    rotationZ = progress * 180f
-                }
-        )
-        Row(
+                .matchParentSize()
+                .padding(horizontal = ListRowMetrics.Gutter - ListRowMetrics.Bleed)
+                .clip(RoundedCornerShape(ListRowMetrics.Radius))
+                .background(if (offset.value > 0f) colors.accentContainer else colors.surface)
+        ) {
+            Icon(
+                imageVector = LineIcons.Cycle,
+                contentDescription = null,
+                tint = colors.onAccentContainer,
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 16.dp)
+                    .size(20.dp)
+                    .graphicsLayer {
+                        alpha = progress
+                        rotationZ = progress * 180f
+                    }
+            )
+        }
+        ListRow(
+            title = AnnotatedString(task.text),
+            meta = task.source,
+            struck = isClosed,
             modifier = Modifier
-                .fillMaxWidth()
                 .offset { IntOffset(offset.value.roundToInt(), 0) }
-                .background(colors.surfaceContainer, shape)
+                .background(colors.surface)
                 .draggable(
                     orientation = Orientation.Horizontal,
                     state = rememberDraggableState { delta ->
@@ -378,173 +432,23 @@ private fun TaskRow(
                         }
                         offset.animateTo(0f, tween(260))
                     }
-                )
-                .combinedClickable(
-                    onClick = { actions.onOpenPage(task.pageId) },
-                    onLongClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        actions.onChooseStatus(task)
-                    }
-                )
-                .padding(start = 2.dp, end = 16.dp, top = 2.dp, bottom = 2.dp),
-            verticalAlignment = Alignment.Top
-        ) {
-            DoneRing(
-                state = task.state,
-                showsState = showsState,
-                onClick = { actions.onToggleDone(task) }
-            )
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(top = 10.dp, bottom = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(1.dp)
-            ) {
-                Text(
-                    text = task.text,
-                    fontFamily = InterFontFamily,
-                    fontSize = 15.sp,
-                    lineHeight = 21.sp,
-                    color = if (isDone) colors.textTertiary else colors.textPrimary,
-                    textDecoration = if (isDone) TextDecoration.LineThrough else TextDecoration.None
-                )
-                Text(
-                    text = task.source,
-                    fontFamily = InterFontFamily,
-                    fontSize = 12.5.sp,
-                    color = colors.textTertiary
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun DoneRing(state: TaskMarkState, showsState: Boolean, onClick: () -> Unit) {
-    val colors = PithTheme.colors
-    val isDone = state == TaskMarkState.DONE
-    val markInstead = showsState && state != TaskMarkState.DONE && state != TaskMarkState.TODO
-    val ring = if (isDone) colors.done else colors.textTertiary.copy(alpha = 0.45f)
-    val tick = colors.surface
-    Box(
-        modifier = Modifier
-            .size(44.dp)
-            .clip(CircleShape)
-            .selectable(
-                selected = isDone,
-                interactionSource = null,
-                indication = ripple(bounded = false, radius = 20.dp),
-                role = Role.Checkbox,
-                onClick = onClick
-            )
-            .semantics { contentDescription = if (isDone) "Done" else "Not done" },
-        contentAlignment = Alignment.Center
-    ) {
-        if (markInstead) {
-            TaskMark(state = state, size = 20.dp)
-            return@Box
-        }
-        Box(
-            modifier = Modifier
-                .size(20.dp)
-                .drawBehind {
-                    val strokePx = 1.6.dp.toPx()
-                    if (isDone) {
-                        drawCircle(ring)
-                        val w = size.width
-                        val path = androidx.compose.ui.graphics.Path().apply {
-                            moveTo(w * 0.3f, w * 0.52f)
-                            lineTo(w * 0.45f, w * 0.66f)
-                            lineTo(w * 0.72f, w * 0.38f)
-                        }
-                        drawPath(path, tick, style = Stroke(width = 2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round))
-                    } else {
-                        drawCircle(ring, radius = (size.minDimension - strokePx) / 2f, style = Stroke(strokePx))
-                    }
+                ),
+            leading = {
+                Box(
+                    modifier = Modifier
+                        .requiredSize(40.dp)
+                        .clip(CircleShape)
+                        .clickable(onClickLabel = if (task.state == TaskMarkState.DONE) "Mark not done" else "Mark done") { actions.onToggleDone(task) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    TaskMark(state = task.state, size = 16.dp)
                 }
+            },
+            onLongClick = {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                actions.onChooseStatus(task)
+            },
+            onClick = { actions.onOpenPage(task.pageId) }
         )
-    }
-}
-
-@Composable
-private fun StatusPill(
-    counts: TaskCountsUi,
-    selected: TaskStatusFilter,
-    onSelect: (TaskStatusFilter) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val colors = PithTheme.colors
-    val haptics = LocalHapticFeedback.current
-    val bounds = remember { mutableStateMapOf<TaskStatusFilter, ClosedFloatingPointRange<Float>>() }
-    val currentSelected by rememberUpdatedState(selected)
-    val currentOnSelect by rememberUpdatedState(onSelect)
-    val pickAt: (Float) -> Unit = { x ->
-        val hit = bounds.entries.firstOrNull { x in it.value }?.key
-        if (hit != null && hit != currentSelected) {
-            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            currentOnSelect(hit)
-        }
-    }
-    Row(
-        modifier = modifier
-            .shadow(10.dp, RoundedCornerShape(24.dp), clip = false)
-            .clip(RoundedCornerShape(24.dp))
-            .background(colors.surfaceContainerHigh)
-            .padding(4.dp)
-            .pointerInput(Unit) {
-                detectHorizontalDragGestures(
-                    onDragStart = { pickAt(it.x) },
-                    onHorizontalDrag = { change, _ ->
-                        change.consume()
-                        pickAt(change.position.x)
-                    }
-                )
-            }
-            .selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        TaskStatusFilter.entries.forEach { filter ->
-            val isSelected = filter == selected
-            val count = counts.of(filter)
-            val background by animateColorAsState(
-                if (isSelected) colors.accentContainer else Color.Transparent,
-                label = "statusPillOption"
-            )
-            Row(
-                modifier = Modifier
-                    .onGloballyPositioned { coords ->
-                        val left = coords.positionInParent().x
-                        bounds[filter] = left..(left + coords.size.width)
-                    }
-                    .height(40.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(background)
-                    .selectable(selected = isSelected, role = Role.RadioButton, onClick = { onSelect(filter) })
-                    .semantics { contentDescription = "${filter.label}, $count" }
-                    .padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                val state = filter.state
-                if (state == null) {
-                    Text(
-                        text = "All",
-                        fontFamily = InterFontFamily,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (isSelected) colors.onAccentContainer else colors.textSecondary
-                    )
-                } else {
-                    TaskMark(state = state, size = 17.dp)
-                }
-                Text(
-                    text = count.toString(),
-                    fontFamily = InterFontFamily,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = if (isSelected) colors.onAccentContainer else colors.textSecondary
-                )
-            }
-        }
     }
 }

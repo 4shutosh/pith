@@ -22,7 +22,6 @@ import dev.pith.android.icons.TaskMarkState
 import dev.pith.android.model.BlockRowUi
 import dev.pith.android.model.CompletionSuggestionUi
 import dev.pith.android.model.JournalSectionUi
-import dev.pith.android.model.LibraryTab
 import dev.pith.android.model.MainTab
 import dev.pith.android.model.OpenPageUi
 import dev.pith.android.model.PageSummaryUi
@@ -32,7 +31,9 @@ import dev.pith.android.model.SyncDraft
 import dev.pith.android.model.SyncIndicatorState
 import dev.pith.android.model.TaskCountsUi
 import dev.pith.android.model.TaskItemUi
-import dev.pith.android.model.TaskStatusFilter
+import dev.pith.android.model.TaskSectionUi
+import dev.pith.android.model.TaskSections
+import dev.pith.android.model.DayQuery
 import dev.pith.android.model.TreeUi
 import dev.pith.android.model.taskStateLabel
 import dev.pith.android.model.TrackedTagUi
@@ -55,25 +56,21 @@ data class TaskSheetTarget(
 
 data class PithUiState(
     val activeTab: MainTab = MainTab.JOURNAL,
-    val libraryTab: LibraryTab = LibraryTab.JOURNALS,
     val journalSections: List<JournalSectionUi> = emptyList(),
     val openPage: OpenPageUi? = null,
     val pageSummaries: List<PageSummaryUi> = emptyList(),
-    val writtenJournalDays: Set<LocalDate> = emptySet(),
-    val selectedCalendarDate: LocalDate = LocalDate.now(),
-    val selectedDayPreview: List<String> = emptyList(),
     val trackedTags: List<TrackedTagUi> = emptyList(),
-    val tasks: List<TaskItemUi> = emptyList(),
-    val taskTotal: Int = 0,
+    val taskSections: List<TaskSectionUi> = emptyList(),
     val taskCounts: TaskCountsUi = TaskCountsUi(),
-    val isLoadingMoreTasks: Boolean = false,
+    val isDoneOpen: Boolean = false,
+    val taskStatusFilter: TaskMarkState? = null,
     val taskChangeCount: Int = 0,
     val selectedTaskTag: String? = null,
-    val taskStatusFilter: TaskStatusFilter = TaskStatusFilter.TODO,
-    val isSearchOpen: Boolean = false,
     val searchQuery: String = "",
-    val searchAutoFocusToken: Int = 0,
+    val searchDate: LocalDate? = null,
     val searchResults: List<SearchHitUi> = emptyList(),
+    val journalJumpIso: String? = null,
+    val journalJumpToken: Int = 0,
     val isEditingMode: Boolean = false,
     val focusedBlockId: String? = null,
     val taskSheetTarget: TaskSheetTarget? = null,
@@ -108,19 +105,16 @@ data class PithUiState(
         get() = selectedTaskTag
             ?.let { name -> trackedTags.firstOrNull { it.name.equals(name, ignoreCase = true) }?.counts }
             ?: taskCounts
-
-    val hasMoreTasks: Boolean
-        get() = tasks.size < taskTotal
 }
 
 private data class TaskSnapshot(
     val tags: List<TrackedTagUi>,
     val counts: TaskCountsUi,
-    val items: List<TaskItemUi>,
-    val total: Int
+    val sections: List<TaskSectionUi>
 )
 
-private const val TASK_PAGE_SIZE = 40
+private const val OPEN_TASK_LIMIT = 200
+private const val DONE_TASK_LIMIT = 50
 private const val JOINED_TREE_NAME = "Synced notes"
 
 internal fun setupErrorText(error: Throwable?): String = when {
@@ -184,9 +178,7 @@ class PithViewModel(
     private suspend fun loadInitial() {
         val journals = repository.loadJournalSections()
         val summaries = repository.loadPageSummaries()
-        val written = repository.loadWrittenJournalDays()
-        val taskSnapshot = fetchTasks(_uiState.value, 0)
-        val preview = repository.loadDayPreview(_uiState.value.selectedCalendarDate)
+        val taskSnapshot = fetchTasks(_uiState.value)
         val creds = repository.loadSyncCredentials()
         val syncConfigured = creds != null
         val syncStatus = runCatching { repository.syncStatus() }.getOrNull()
@@ -196,12 +188,9 @@ class PithViewModel(
             state.copy(
                 journalSections = journals,
                 pageSummaries = summaries,
-                writtenJournalDays = written,
-                selectedDayPreview = preview,
                 trackedTags = taskSnapshot.tags,
                 taskCounts = taskSnapshot.counts,
-                tasks = taskSnapshot.items,
-                taskTotal = taskSnapshot.total,
+                taskSections = taskSnapshot.sections,
                 isSyncConfigured = syncConfigured,
                 syncServerUrl = creds?.serverUrl,
                 syncGraphId = creds?.graphId ?: syncStatus?.graphId,
@@ -237,22 +226,17 @@ class PithViewModel(
         if (patch.reloadAll) {
             val journals = repository.loadJournalSections()
             val summaries = repository.loadPageSummaries()
-            val written = repository.loadWrittenJournalDays()
-            val taskSnapshot = fetchTasks(_uiState.value, _uiState.value.tasks.size)
+            val taskSnapshot = fetchTasks(_uiState.value)
             val currentOpen = _uiState.value.openPage
             val reloadedOpen = currentOpen?.let { repository.loadPage(it.id, it.zoomBlockId) }
-            val preview = repository.loadDayPreview(_uiState.value.selectedCalendarDate)
             _uiState.update { state ->
                 state.copy(
                     journalSections = journals,
                     openPage = reloadedOpen,
                     pageSummaries = summaries,
-                    writtenJournalDays = written,
-                    selectedDayPreview = preview,
                     trackedTags = taskSnapshot.tags,
                     taskCounts = taskSnapshot.counts,
-                    tasks = taskSnapshot.items,
-                    taskTotal = taskSnapshot.total,
+                    taskSections = TaskSections.merge(state.taskSections, taskSnapshot.sections),
                     syncSummary = summary,
                 syncPendingCount = pendingCount
                 )
@@ -286,25 +270,16 @@ class PithViewModel(
         }
 
         val nextSummaries = if (patch.pagesChanged) repository.loadPageSummaries() else currentState.pageSummaries
-        val nextWritten = if (patch.pagesChanged || journalsNeedReload) {
-            repository.loadWrittenJournalDays()
-        } else currentState.writtenJournalDays
-        val nextTasks = if (patch.tasksChanged) {
-            fetchTasks(currentState, currentState.tasks.size)
-        } else {
-            TaskSnapshot(currentState.trackedTags, currentState.taskCounts, currentState.tasks, currentState.taskTotal)
-        }
+        val nextTasks = if (patch.tasksChanged) fetchTasks(currentState) else null
 
         _uiState.update { state ->
             state.copy(
                 journalSections = nextJournals,
                 openPage = nextOpenPage,
                 pageSummaries = nextSummaries,
-                writtenJournalDays = nextWritten,
-                trackedTags = nextTasks.tags,
-                taskCounts = nextTasks.counts,
-                tasks = nextTasks.items,
-                taskTotal = nextTasks.total,
+                trackedTags = nextTasks?.tags ?: state.trackedTags,
+                taskCounts = nextTasks?.counts ?: state.taskCounts,
+                taskSections = nextTasks?.let { TaskSections.merge(state.taskSections, it.sections) } ?: state.taskSections,
                 syncSummary = summary,
                 syncPendingCount = pendingCount
             )
@@ -345,41 +320,30 @@ class PithViewModel(
             state.copy(
                 activeTab = tab,
                 openPage = null,
-                isSearchOpen = false,
                 isEditingMode = false,
                 focusedBlockId = null
             )
         }
-    }
-
-    fun pullDownToSearch() {
-        flushPendingSave()
-        _uiState.update { state ->
-            state.copy(
-                isSearchOpen = true,
-                searchAutoFocusToken = state.searchAutoFocusToken + 1
-            )
-        }
-    }
-
-    fun closeSearch() {
-        _uiState.update { it.copy(isSearchOpen = false) }
-    }
-
-    fun selectLibraryTab(tab: LibraryTab) {
-        _uiState.update { it.copy(libraryTab = tab) }
-    }
-
-    fun selectCalendarDate(date: LocalDate) {
-        _uiState.update { it.copy(selectedCalendarDate = date) }
-        treeScope.launch {
-            val preview = repository.loadDayPreview(date)
-            _uiState.update { it.copy(selectedDayPreview = preview) }
-        }
+        if (tab == MainTab.TASKS) reloadTasks()
     }
 
     fun openJournalDate(date: LocalDate) {
         flushPendingSave()
+        val iso = date.toString()
+        if (_uiState.value.journalSections.any { it.dateIso == iso && (it.isToday || it.blocks.isNotEmpty()) }) {
+            _completionSuggestions.value = emptyList()
+            _uiState.update {
+                it.copy(
+                    activeTab = MainTab.JOURNAL,
+                    openPage = null,
+                    isEditingMode = false,
+                    focusedBlockId = null,
+                    journalJumpIso = iso,
+                    journalJumpToken = it.journalJumpToken + 1
+                )
+            }
+            return
+        }
         treeScope.launch {
             val page = repository.openOrStartJournalDate(date)
             _uiState.update {
@@ -401,7 +365,6 @@ class PithViewModel(
             _uiState.update {
                 it.copy(
                     openPage = page,
-                    isSearchOpen = false,
                     isEditingMode = false,
                     focusedBlockId = null
                 )
@@ -416,7 +379,6 @@ class PithViewModel(
             _uiState.update {
                 it.copy(
                     openPage = page,
-                    isSearchOpen = false,
                     isEditingMode = false,
                     focusedBlockId = null
                 )
@@ -451,10 +413,6 @@ class PithViewModel(
             if (parent != null) openSettingsRoute(parent) else closeSettings()
             return true
         }
-        if (state.isSearchOpen) {
-            closeSearch()
-            return true
-        }
         if (state.isEditingMode || state.focusedBlockId != null) {
             exitEditMode()
             return true
@@ -480,72 +438,39 @@ class PithViewModel(
         reloadTasks()
     }
 
-    fun selectTaskStatus(filter: TaskStatusFilter) {
-        _uiState.update { it.copy(taskStatusFilter = filter) }
-        reloadTasks()
+    fun selectTaskStatus(status: TaskMarkState?) {
+        _uiState.update { it.copy(taskStatusFilter = if (it.taskStatusFilter == status) null else status) }
     }
 
-    private suspend fun fetchTasks(state: PithUiState, minCount: Int): TaskSnapshot {
+    fun toggleDoneSection() {
+        _uiState.update { it.copy(isDoneOpen = !it.isDoneOpen) }
+    }
+
+    private suspend fun fetchTasks(state: PithUiState): TaskSnapshot {
         val (tags, counts) = repository.loadTaskOverview()
         val tagId = state.selectedTaskTag?.let { name -> tags.firstOrNull { it.name.equals(name, ignoreCase = true) }?.pageId }
-        val (items, total) = repository.loadTaskPage(tagId, state.taskStatusFilter.state, 0, maxOf(TASK_PAGE_SIZE, minCount))
-        return TaskSnapshot(tags, counts, items, total)
+        val sections = TaskSections.order.map { taskState ->
+            val limit = if (taskState == TaskMarkState.DONE) DONE_TASK_LIMIT else OPEN_TASK_LIMIT
+            val (items, total) = repository.loadTaskPage(tagId, taskState, 0, limit)
+            TaskSectionUi(taskState, items, total)
+        }
+        return TaskSnapshot(tags, counts, sections)
     }
 
     private fun reloadTasks() {
         treeScope.launch {
             val requested = _uiState.value
-            val snapshot = fetchTasks(requested, 0)
+            val snapshot = fetchTasks(requested)
             _uiState.update { state ->
-                if (state.selectedTaskTag != requested.selectedTaskTag || state.taskStatusFilter != requested.taskStatusFilter) {
+                if (state.selectedTaskTag != requested.selectedTaskTag) {
                     state
                 } else {
                     state.copy(
                         trackedTags = snapshot.tags,
                         taskCounts = snapshot.counts,
-                        tasks = snapshot.items,
-                        taskTotal = snapshot.total
+                        taskSections = snapshot.sections
                     )
                 }
-            }
-        }
-    }
-
-    fun loadMoreTasks() {
-        val requested = _uiState.value
-        if (requested.isLoadingMoreTasks || !requested.hasMoreTasks) return
-        _uiState.update { it.copy(isLoadingMoreTasks = true) }
-        treeScope.launch {
-            try {
-                val tagId = requested.selectedTaskTag?.let { name ->
-                    requested.trackedTags.firstOrNull { it.name.equals(name, ignoreCase = true) }?.pageId
-                }
-                val (more, total) = repository.loadTaskPage(
-                    tagId,
-                    requested.taskStatusFilter.state,
-                    requested.tasks.size,
-                    TASK_PAGE_SIZE
-                )
-                val known = requested.tasks.mapTo(HashSet()) { it.blockId }
-                val shifted = more.any { it.blockId in known }
-                val refreshed = if (shifted) fetchTasks(requested, requested.tasks.size + more.size) else null
-                _uiState.update { state ->
-                    val sameView = state.selectedTaskTag == requested.selectedTaskTag &&
-                        state.taskStatusFilter == requested.taskStatusFilter &&
-                        state.tasks.size == requested.tasks.size
-                    when {
-                        !sameView -> state
-                        refreshed != null -> state.copy(
-                            trackedTags = refreshed.tags,
-                            taskCounts = refreshed.counts,
-                            tasks = refreshed.items,
-                            taskTotal = refreshed.total
-                        )
-                        else -> state.copy(tasks = state.tasks + more, taskTotal = total)
-                    }
-                }
-            } finally {
-                _uiState.update { it.copy(isLoadingMoreTasks = false) }
             }
         }
     }
@@ -578,7 +503,7 @@ class PithViewModel(
     }
 
     fun updateSearchQuery(query: String) {
-        _uiState.update { it.copy(searchQuery = query) }
+        _uiState.update { it.copy(searchQuery = query, searchDate = DayQuery.parse(query, LocalDate.now())) }
         searchJob?.cancel()
         searchJob = treeScope.launch {
             delay(75)
@@ -1067,12 +992,10 @@ class PithViewModel(
                 journalSections = emptyList(),
                 openPage = null,
                 pageSummaries = emptyList(),
-                writtenJournalDays = emptySet(),
                 trackedTags = emptyList(),
-                tasks = emptyList(),
-                taskTotal = 0,
+                taskSections = emptyList(),
                 taskCounts = TaskCountsUi(),
-                isLoadingMoreTasks = false,
+                taskStatusFilter = null,
                 taskChangeCount = 0,
                 selectedTaskTag = null,
                 searchResults = emptyList(),

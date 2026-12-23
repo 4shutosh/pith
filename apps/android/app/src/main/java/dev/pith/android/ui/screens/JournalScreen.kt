@@ -3,6 +3,7 @@ package dev.pith.android.ui.screens
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,9 +16,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -34,6 +35,8 @@ fun JournalScreen(
     sections: List<JournalSectionUi>,
     focusedBlockId: String?,
     isEditingMode: Boolean,
+    jumpIso: String?,
+    jumpToken: Int,
     onTapReadMode: () -> Unit,
     onDoubleTapBlock: (BlockRowUi) -> Unit,
     onFocusBlock: (BlockRowUi) -> Unit,
@@ -79,6 +82,11 @@ fun JournalScreen(
         }
     }
 
+    LaunchedEffect(jumpToken) {
+        val target = sections.indexOfFirst { it.dateIso == jumpIso }
+        if (jumpToken > 0 && target >= 0) listState.animateScrollToItem(sectionStartIndices[target])
+    }
+
     LaunchedEffect(visibleSectionIndex, sections) {
         sections.getOrNull(visibleSectionIndex)?.let(onVisibleSectionChanged)
     }
@@ -96,15 +104,26 @@ fun JournalScreen(
                         color = colors.outlineVariant.copy(alpha = 0.7f),
                         modifier = Modifier.padding(top = 24.dp, bottom = 18.dp)
                     )
-                    Text(
-                        text = section.title,
-                        fontFamily = InterFontFamily,
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = (-0.3).sp,
-                        color = colors.textStrong,
-                        modifier = Modifier.padding(bottom = 10.dp)
-                    )
+                    Column(modifier = Modifier.padding(start = 4.dp, bottom = 10.dp)) {
+                        Text(
+                            text = section.title,
+                            fontFamily = InterFontFamily,
+                            fontSize = 20.sp,
+                            lineHeight = 26.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.3).sp,
+                            color = colors.textStrong
+                        )
+                        if (section.subtitle.isNotEmpty()) {
+                            Text(
+                                text = section.subtitle,
+                                fontFamily = InterFontFamily,
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp,
+                                color = colors.textTertiary
+                            )
+                        }
+                    }
                 }
             }
 
@@ -114,10 +133,10 @@ fun JournalScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable(onClick = onAppendToday)
-                            .padding(vertical = 20.dp)
+                            .padding(start = 32.dp, top = 12.dp, bottom = 12.dp)
                     ) {
                         Text(
-                            text = "Tap the pen to start writing today…",
+                            text = "Tap to write",
                             fontFamily = InterFontFamily,
                             fontSize = 15.sp,
                             color = colors.textTertiary

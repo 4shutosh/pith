@@ -36,13 +36,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -60,11 +60,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.pith.android.icons.JournalEditorialIcon
-import dev.pith.android.icons.LibraryEditorialIcon
 import dev.pith.android.icons.LineIcons
 import dev.pith.android.icons.PenEditorialIcon
-import dev.pith.android.icons.TasksEditorialIcon
 import dev.pith.android.model.MainTab
 import dev.pith.android.model.SyncIndicatorState
 import dev.pith.android.theme.InterFontFamily
@@ -76,10 +73,12 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-private val CollapsedSlotWidth = 66.dp
-private val ExpandedSlotWidth = 136.dp
-private val DockPadding = 6.dp
-private val DockHeight = 68.dp
+private val CollapsedSlotWidth = 60.dp
+private val ExpandedSlotWidth = 124.dp
+private val DockPadding = 5.dp
+private val DockHeight = 60.dp
+private val FabSize = 60.dp
+private val TabIconSize = 22.dp
 
 @Composable
 fun FloatingDockCluster(
@@ -156,7 +155,7 @@ fun FloatingDockCluster(
             modifier = Modifier
                 .width(totalWidthDp)
                 .height(DockHeight)
-                .shadow(elevation = 14.dp, shape = CircleShape, clip = false)
+                .shadow(elevation = 10.dp, shape = CircleShape, clip = false)
                 .clip(CircleShape)
                 .background(colors.dockBackground)
                 .pointerInput(collapsedPx, expandedPx) {
@@ -229,7 +228,6 @@ fun FloatingDockCluster(
                     val labelAlpha = ((weight - 0.35f) / 0.65f).coerceIn(0f, 1f)
                     val tint = lerp(colors.textTertiary, colors.onAccentContainer, weight)
                     val iconScale = 0.96f + 0.10f * weight
-                    val isActiveVisual = weight > 0.5f
 
                     Row(
                         modifier = Modifier
@@ -244,11 +242,16 @@ fun FloatingDockCluster(
                                 scaleY = iconScale
                             }
                         ) {
-                            when (tab) {
-                                MainTab.JOURNAL -> JournalEditorialIcon(active = isActiveVisual, tint = tint, size = 23.dp)
-                                MainTab.TASKS -> TasksEditorialIcon(active = isActiveVisual, tint = tint, size = 23.dp)
-                                MainTab.LIBRARY -> LibraryEditorialIcon(active = isActiveVisual, tint = tint, size = 23.dp)
-                            }
+                            Icon(
+                                imageVector = when (tab) {
+                                    MainTab.JOURNAL -> LineIcons.Journal
+                                    MainTab.TASKS -> LineIcons.Tasks
+                                    MainTab.FIND -> LineIcons.Search
+                                },
+                                contentDescription = tab.label,
+                                tint = tint,
+                                modifier = Modifier.size(TabIconSize)
+                            )
                             if (tab == MainTab.TASKS && hasInProgressTasks && weight < 0.3f) {
                                 Box(
                                     modifier = Modifier
@@ -275,11 +278,11 @@ fun FloatingDockCluster(
                                 }
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Spacer(modifier = Modifier.width(8.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = tab.label,
                                     fontFamily = InterFontFamily,
-                                    fontSize = 15.sp,
+                                    fontSize = 14.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = tint,
                                     maxLines = 1,
@@ -293,7 +296,7 @@ fun FloatingDockCluster(
             }
         }
 
-        Spacer(modifier = Modifier.width(10.dp))
+        Spacer(modifier = Modifier.width(8.dp))
 
         CircleMorphWriteFab(
             syncState = syncState,
@@ -351,7 +354,7 @@ fun CircleMorphWriteFab(
     }
 
     val baseCorner by animateDpAsState(
-        targetValue = if (pressed) 20.dp else 34.dp,
+        targetValue = if (pressed) 18.dp else FabSize / 2,
         animationSpec = spring(dampingRatio = 0.68f, stiffness = 400f),
         label = "fabBaseCorner"
     )
@@ -359,10 +362,10 @@ fun CircleMorphWriteFab(
     val driftA = (sin(phase) * 9f * syncWeight).dp
     val driftB = (cos(phase) * 8f * syncWeight).dp
     val shape = RoundedCornerShape(
-        topStart = (baseCorner + driftA).coerceIn(16.dp, 46.dp),
-        topEnd = (baseCorner - driftA).coerceIn(16.dp, 46.dp),
-        bottomEnd = (baseCorner + driftB).coerceIn(16.dp, 46.dp),
-        bottomStart = (baseCorner - driftB).coerceIn(16.dp, 46.dp)
+        topStart = (baseCorner + driftA).coerceIn(14.dp, 40.dp),
+        topEnd = (baseCorner - driftA).coerceIn(14.dp, 40.dp),
+        bottomEnd = (baseCorner + driftB).coerceIn(14.dp, 40.dp),
+        bottomStart = (baseCorner - driftB).coerceIn(14.dp, 40.dp)
     )
 
     val targetBg = if (isError) colors.surfaceContainerHighest else colors.accent
@@ -385,12 +388,12 @@ fun CircleMorphWriteFab(
 
     Box(
         modifier = modifier
-            .size(68.dp)
+            .size(FabSize)
             .graphicsLayer {
                 scaleX = baseScale
                 scaleY = baseScale
             }
-            .shadow(elevation = 12.dp, shape = shape, clip = false)
+            .shadow(elevation = 10.dp, shape = shape, clip = false)
             .clip(shape)
             .background(fabBackground)
             .clickable(
@@ -406,7 +409,7 @@ fun CircleMorphWriteFab(
                     imageVector = LineIcons.Plus,
                     contentDescription = "New task",
                     tint = iconTint,
-                    modifier = Modifier.size(26.dp)
+                    modifier = Modifier.size(24.dp)
                 )
             } else {
                 PenEditorialIcon(

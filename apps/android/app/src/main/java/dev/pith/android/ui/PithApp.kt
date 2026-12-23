@@ -3,16 +3,10 @@ package dev.pith.android.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutLinearInEasing
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -22,94 +16,100 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Snackbar
-import dev.pith.android.ui.screens.TaskActions
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import dev.pith.android.ui.components.TreeBadge
-import dev.pith.android.model.TreeUi
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.pith.android.icons.BackChevronIcon
-import dev.pith.android.icons.MoreDotsIcon
 import dev.pith.android.icons.LineIcons
-import androidx.compose.material3.Icon
-import dev.pith.android.icons.SearchEditorialIcon
+import dev.pith.android.model.JournalDayText
 import dev.pith.android.model.MainTab
+import dev.pith.android.model.TreeUi
 import dev.pith.android.theme.InterFontFamily
 import dev.pith.android.theme.PithTheme
+import dev.pith.android.ui.components.BackBar
+import dev.pith.android.ui.components.CircleMorphWriteFab
 import dev.pith.android.ui.components.EditorAccessoryBar
 import dev.pith.android.ui.components.FloatingDockCluster
+import dev.pith.android.ui.components.HeaderIconButton
+import dev.pith.android.ui.components.HeaderMetrics
 import dev.pith.android.ui.components.PageActionsBottomSheet
+import dev.pith.android.ui.components.ScreenHeader
 import dev.pith.android.ui.components.TaskStatusBottomSheet
+import dev.pith.android.ui.components.TreeBadge
+import dev.pith.android.ui.screens.FindActions
+import dev.pith.android.ui.screens.FindScreen
 import dev.pith.android.ui.screens.JournalScreen
-import dev.pith.android.ui.screens.LibraryScreen
 import dev.pith.android.ui.screens.PageScreen
-import dev.pith.android.ui.screens.SearchScreen
+import dev.pith.android.ui.screens.TaskActions
+import dev.pith.android.ui.screens.TasksScreen
 import dev.pith.android.ui.screens.settings.SettingsActions
 import dev.pith.android.ui.screens.settings.SettingsScreen
 import dev.pith.android.ui.screens.settings.SyncUi
 import dev.pith.android.ui.screens.settings.settingsPageTransition
-import dev.pith.android.ui.screens.TasksScreen
 import dev.pith.android.viewmodel.PithViewModel
+import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
+
+private val TreeSwipeDistance = 24.dp
+private val DockClearance = 82.dp
+private const val DOCK_HIDE_SCROLL_PX = 6f
+private val BareClearance = 64.dp
+private val TasksDockClearance = 142.dp
+private val TasksBareClearance = 70.dp
 
 @Composable
 fun PithApp(viewModel: PithViewModel) {
@@ -132,18 +132,38 @@ fun PithApp(viewModel: PithViewModel) {
             onDeleteTree = viewModel::deleteTree
         )
     }
+    val taskActions = remember(viewModel) {
+        TaskActions(
+            onSelectTag = viewModel::selectTaskTag,
+            onSelectStatus = viewModel::selectTaskStatus,
+            onUndo = viewModel::undoLast,
+            onToggleDone = viewModel::toggleTaskItemDone,
+            onCycle = viewModel::cycleTaskItem,
+            onChooseStatus = viewModel::openTaskStatusSheetFromTaskItem,
+            onOpenPage = { viewModel.openPageById(it) },
+            onToggleDoneSection = viewModel::toggleDoneSection
+        )
+    }
+    val findActions = remember(viewModel) {
+        FindActions(
+            onQueryChange = viewModel::updateSearchQuery,
+            onOpenPage = { viewModel.openPageById(it) },
+            onOpenTag = viewModel::openTagTasks,
+            onOpenDate = viewModel::openJournalDate,
+            onCreatePage = viewModel::openPageByTitle
+        )
+    }
     val completions by viewModel.completionSuggestions.collectAsStateWithLifecycle()
     val colors = PithTheme.colors
     val snackbarHostState = remember { SnackbarHostState() }
     val snackbarScope = rememberCoroutineScope()
     val keyboardController = LocalSoftwareKeyboardController.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    var isDatePickerOpen by remember { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.onAppResumed()
-            }
+            if (event == Lifecycle.Event.ON_RESUME) viewModel.onAppResumed()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -164,159 +184,81 @@ fun PithApp(viewModel: PithViewModel) {
         }
     }
 
-    val canHandleBack = state.isSettingsOpen || state.isSearchOpen || state.isEditingMode || state.openPage != null || state.activeTab != MainTab.JOURNAL
+    val canHandleBack = state.isSettingsOpen || state.isEditingMode || state.openPage != null || state.activeTab != MainTab.JOURNAL
     BackHandler(enabled = canHandleBack) {
-        if (state.isEditingMode) {
-            keyboardController?.hide()
-        }
+        if (state.isEditingMode) keyboardController?.hide()
         viewModel.navigateBack()
     }
 
-    var pullOffsetPx by remember { mutableFloatStateOf(0f) }
-    val pullThresholdPx = 150f
-
-    val pullToSearchConnection = remember(state.isSearchOpen, state.isEditingMode, state.openPage) {
+    var isDockScrolledAway by remember { mutableStateOf(false) }
+    LaunchedEffect(state.activeTab, state.openPage?.id, state.isSettingsOpen) { isDockScrolledAway = false }
+    val hideDockOnScroll = remember {
         object : NestedScrollConnection {
-            override fun onPostScroll(
-                consumed: Offset,
-                available: Offset,
-                source: NestedScrollSource
-            ): Offset {
-                val eligible = !state.isSettingsOpen &&
-                    !state.isEditingMode &&
-                    state.openPage == null &&
-                    !state.isSearchOpen
-                if (eligible && source == NestedScrollSource.UserInput && available.y > 0f) {
-                    pullOffsetPx = (pullOffsetPx + available.y * 0.55f).coerceAtMost(pullThresholdPx * 1.4f)
-                    return Offset(0f, available.y)
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput) {
+                    when {
+                        available.y < -DOCK_HIDE_SCROLL_PX -> isDockScrolledAway = true
+                        available.y > DOCK_HIDE_SCROLL_PX -> isDockScrolledAway = false
+                    }
                 }
                 return Offset.Zero
             }
-
-            override suspend fun onPreFling(available: Velocity): Velocity {
-                if (pullOffsetPx >= pullThresholdPx) {
-                    viewModel.pullDownToSearch()
-                }
-                pullOffsetPx = 0f
-                return Velocity.Zero
-            }
         }
     }
-
-    val pullIndicatorHeight by animateDpAsState(
-        targetValue = (pullOffsetPx / 3f).dp.coerceIn(0.dp, 46.dp),
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
-        label = "pullSearchHeight"
-    )
-
-    val showFloatingDock = !state.isSettingsOpen && !state.isSearchOpen && !state.isEditingMode && state.focusedBlockId == null && state.openPage == null
-    var tasksDockHidden by remember { mutableStateOf(false) }
-    var tasksScrolled by remember { mutableStateOf(false) }
-    LaunchedEffect(state.activeTab) {
-        tasksDockHidden = false
-        tasksScrolled = false
-    }
-    val isTasksTab = state.activeTab == MainTab.TASKS && state.openPage == null && !state.isSearchOpen
-    val dockVisible = showFloatingDock && !(isTasksTab && tasksDockHidden)
-    val taskActions = remember(viewModel) {
-        TaskActions(
-            onSelectTag = viewModel::selectTaskTag,
-            onSelectStatus = viewModel::selectTaskStatus,
-            onToggleDone = viewModel::toggleTaskItemDone,
-            onCycle = viewModel::cycleTaskItem,
-            onChooseStatus = viewModel::openTaskStatusSheetFromTaskItem,
-            onOpenPage = viewModel::openPageById,
-            onLoadMore = viewModel::loadMoreTasks,
-            onUndo = viewModel::undoLast,
-            onDockHiddenChange = { tasksDockHidden = it },
-            onScrolledChange = { tasksScrolled = it }
+    val isTasksScreen = state.activeTab == MainTab.TASKS && state.openPage == null && !state.isSettingsOpen
+    val showDock = !state.isSettingsOpen && !state.isEditingMode && state.focusedBlockId == null && state.openPage == null && !isDockScrolledAway
+    var activeJournalDateIso by remember { mutableStateOf<String?>(null) }
+    val today = LocalDate.now()
+    val journalDate = state.journalSections.firstOrNull { it.dateIso == activeJournalDateIso }?.date ?: today
+    val activeTree = state.trees.takeIf { it.size > 1 }?.firstOrNull { it.isActive }
+    val activeTreeIndex = state.trees.indexOfFirst { it.isActive }.coerceAtLeast(0)
+    val settingsButton: @Composable () -> Unit = {
+        SettingsButton(
+            activeTree = activeTree,
+            activeTreeIndex = activeTreeIndex,
+            onOpen = { viewModel.openSettings() },
+            onNextTree = { viewModel.switchToNextTree() }
         )
     }
-    val todaySection = state.journalSections.firstOrNull()
-    var activeJournalDateIso by remember { mutableStateOf<String?>(null) }
-    val activeJournalSection = state.journalSections.firstOrNull { it.dateIso == activeJournalDateIso } ?: todaySection
-    val activeJournalIndex = state.journalSections.indexOfFirst { it.dateIso == activeJournalSection?.dateIso }.coerceAtLeast(0)
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (state.isSettingsOpen || isTasksTab) colors.surface else colors.surfaceContainerLow)
-            .nestedScroll(pullToSearchConnection)
+            .background(colors.surface)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
         ) {
-            if (pullIndicatorHeight > 2.dp) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(pullIndicatorHeight)
-                        .alpha((pullOffsetPx / pullThresholdPx).coerceIn(0f, 1f)),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    SearchEditorialIcon(active = true, tint = colors.accent, size = 15.dp)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = if (pullOffsetPx >= pullThresholdPx) "Release to search" else "Pull to search",
-                        fontFamily = InterFontFamily,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = colors.accent
-                    )
-                }
-            }
-
             val openPage = state.openPage
-            if (!state.isSettingsOpen) {
-                PithInlineHeader(
-                    activeTab = state.activeTab,
-                    journalTitle = activeJournalSection?.title ?: "Today",
-                    journalSubtitle = activeJournalSection?.subtitle ?: "",
-                    journalSectionIndex = activeJournalIndex,
-                    openTaskCount = state.openTaskCount,
-                    pageCount = state.pageSummaries.size,
-                    openPageTitle = when {
-                        state.isSearchOpen -> "Search"
-                        else -> openPage?.takeIf { it.zoomBlockId != null }?.title
-                    },
-                    isSubpage = state.isSettingsOpen || state.isSearchOpen || openPage != null,
-                    showMoreButton = !state.isSettingsOpen && !state.isSearchOpen,
-                    onBack = { viewModel.navigateBack() },
-                    onMoreClick = {
-                        if (openPage != null) viewModel.openPageActionsSheet()
-                        else viewModel.openSettings()
-                    },
-                    isCompact = isTasksTab && tasksScrolled,
-                    onSearchClick = { viewModel.pullDownToSearch() },
-                    activeTree = state.trees.takeIf { it.size > 1 }?.firstOrNull { it.isActive },
-                    activeTreeIndex = state.trees.indexOfFirst { it.isActive }.coerceAtLeast(0),
-                    onNextTree = { viewModel.switchToNextTree() }
-                )
-
-                if (!isTasksTab) {
-                    HorizontalDivider(
-                        thickness = 1.dp,
-                        color = colors.outlineVariant
-                    )
+            when {
+                state.isSettingsOpen -> Unit
+                openPage != null -> BackBar(onBack = { viewModel.navigateBack() }) {
+                    HeaderIconButton(icon = LineIcons.More, label = "Page actions", onClick = { viewModel.openPageActionsSheet() })
                 }
+                state.activeTab == MainTab.JOURNAL -> ScreenHeader(
+                    title = JournalDayText.title(journalDate, today),
+                    subtitle = JournalDayText.subtitle(journalDate, today),
+                    onTitleClick = { isDatePickerOpen = true }
+                ) {
+                    HeaderIconButton(icon = LineIcons.Calendar, label = "Go to date", onClick = { isDatePickerOpen = true })
+                    settingsButton()
+                }
+                else -> ScreenHeader(title = state.activeTab.label) { settingsButton() }
             }
 
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .background(colors.surface)
+                    .nestedScroll(hideDockOnScroll)
             ) {
                 val contentKey = when {
                     state.isSettingsOpen -> "settings"
-                    state.isSearchOpen -> "search"
                     openPage != null -> "page:${openPage.id}:${openPage.zoomBlockId}"
                     else -> "tab:${state.activeTab.name}"
                 }
-
                 val density = LocalDensity.current
                 val xNudgePx = with(density) { 26.dp.roundToPx() }
                 val dialOutEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
@@ -326,12 +268,12 @@ fun PithApp(viewModel: PithViewModel) {
                 AnimatedContent(
                     targetState = contentKey,
                     transitionSpec = {
-                        val isOverlayTarget = targetState == "settings" || targetState == "search" || targetState.startsWith("page:")
-                        val isOverlayInitial = initialState == "settings" || initialState == "search" || initialState.startsWith("page:")
+                        val isPageTarget = targetState.startsWith("page:")
+                        val isPageInitial = initialState.startsWith("page:")
                         when {
                             targetState == "settings" -> settingsPageTransition(isForward = true)
                             initialState == "settings" -> settingsPageTransition(isForward = false)
-                            isOverlayTarget || isOverlayInitial ->
+                            isPageTarget || isPageInitial ->
                                 fadeIn(tween(160, delayMillis = 60, easing = dialOutEasing)) togetherWith
                                     fadeOut(tween(80, easing = FastOutLinearInEasing))
                             else -> {
@@ -348,14 +290,10 @@ fun PithApp(viewModel: PithViewModel) {
                     label = "mainContent"
                 ) { targetKey ->
                     val targetTab = MainTab.entries.firstOrNull { "tab:${it.name}" == targetKey } ?: state.activeTab
-                    val isTargetSettings = targetKey == "settings"
-                    val isTargetSearch = targetKey == "search"
-                    val isTargetPage = targetKey.startsWith("page:")
                     val targetOpenPage = state.openPage
-
                     Box(modifier = Modifier.fillMaxSize()) {
-                        if (isTargetSettings) {
-                            SettingsScreen(
+                        when {
+                            targetKey == "settings" -> SettingsScreen(
                                 route = state.settingsRoute,
                                 preferences = state.preferences,
                                 sync = SyncUi(
@@ -376,18 +314,7 @@ fun PithApp(viewModel: PithViewModel) {
                                 onBack = { viewModel.navigateBack() },
                                 trees = state.trees
                             )
-                        } else if (isTargetSearch) {
-                            SearchScreen(
-                                query = state.searchQuery,
-                                autoFocusToken = state.searchAutoFocusToken,
-                                results = state.searchResults,
-                                recentPages = state.pageSummaries,
-                                onQueryChange = { viewModel.updateSearchQuery(it) },
-                                onOpenPage = { viewModel.openPageById(it) },
-                                onCreatePage = { viewModel.openPageByTitle(it) }
-                            )
-                        } else if (isTargetPage && targetOpenPage != null) {
-                            PageScreen(
+                            targetKey.startsWith("page:") && targetOpenPage != null -> PageScreen(
                                 page = targetOpenPage,
                                 focusedBlockId = state.focusedBlockId,
                                 isEditingMode = state.isEditingMode,
@@ -404,12 +331,13 @@ fun PithApp(viewModel: PithViewModel) {
                                 onOpenPageId = { viewModel.openPageById(it) },
                                 onAppendBlock = { viewModel.onWriteFabClick() }
                             )
-                        } else {
-                            when (targetTab) {
+                            else -> when (targetTab) {
                                 MainTab.JOURNAL -> JournalScreen(
                                     sections = state.journalSections,
                                     focusedBlockId = state.focusedBlockId,
                                     isEditingMode = state.isEditingMode,
+                                    jumpIso = state.journalJumpIso,
+                                    jumpToken = state.journalJumpToken,
                                     onTapReadMode = { viewModel.onTapBlockInReadMode() },
                                     onDoubleTapBlock = { viewModel.focusBlockForEdit(it) },
                                     onFocusBlock = { viewModel.focusBlockForEdit(it) },
@@ -425,28 +353,22 @@ fun PithApp(viewModel: PithViewModel) {
                                 )
                                 MainTab.TASKS -> TasksScreen(
                                     trackedTags = state.trackedTags,
-                                    tasks = state.tasks,
-                                    counts = state.selectedTagCounts,
+                                    sections = state.taskSections,
                                     selectedTag = state.selectedTaskTag,
+                                    isDoneOpen = state.isDoneOpen,
                                     statusFilter = state.taskStatusFilter,
-                                    hasMore = state.hasMoreTasks,
-                                    isLoadingMore = state.isLoadingMoreTasks,
-                                    isDockHidden = !dockVisible,
+                                    counts = state.selectedTagCounts,
                                     changeCount = state.taskChangeCount,
+                                    isDockVisible = showDock,
                                     actions = taskActions
                                 )
-                                MainTab.LIBRARY -> LibraryScreen(
-                                    subTab = state.libraryTab,
-                                    onSelectSubTab = { viewModel.selectLibraryTab(it) },
-                                    writtenDays = state.writtenJournalDays,
-                                    selectedDate = state.selectedCalendarDate,
-                                    selectedDayPreview = state.selectedDayPreview,
+                                MainTab.FIND -> FindScreen(
+                                    query = state.searchQuery,
+                                    date = state.searchDate,
+                                    results = state.searchResults,
                                     pages = state.pageSummaries,
                                     trackedTags = state.trackedTags,
-                                    onSelectDate = { viewModel.selectCalendarDate(it) },
-                                    onOpenJournalDate = { viewModel.openJournalDate(it) },
-                                    onOpenPage = { viewModel.openPageById(it) },
-                                    onOpenTag = { viewModel.openTagTasks(it) }
+                                    actions = findActions
                                 )
                             }
                         }
@@ -455,12 +377,16 @@ fun PithApp(viewModel: PithViewModel) {
             }
         }
 
-        if (dockVisible) {
+        AnimatedVisibility(
+            visible = showDock,
+            enter = fadeIn(tween(200)),
+            exit = fadeOut(tween(150)),
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .height(104.dp)
+                    .height(96.dp)
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
@@ -474,16 +400,15 @@ fun PithApp(viewModel: PithViewModel) {
         }
 
         AnimatedVisibility(
-            visible = dockVisible,
-            enter = fadeIn(tween(200)) + slideInVertically(
-                animationSpec = spring(dampingRatio = 0.76f, stiffness = 360f)
-            ) { it },
+            visible = showDock,
+            enter = fadeIn(tween(200)) + slideInVertically(animationSpec = spring(dampingRatio = 0.76f, stiffness = 360f)) { it },
             exit = fadeOut(tween(150)) + slideOutVertically(tween(200)) { it },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
                 .padding(bottom = 14.dp)
         ) {
+            val isTasksTab = state.activeTab == MainTab.TASKS
             FloatingDockCluster(
                 activeTab = state.activeTab,
                 hasInProgressTasks = state.hasInProgressTasks,
@@ -492,6 +417,18 @@ fun PithApp(viewModel: PithViewModel) {
                 onWriteClick = { if (isTasksTab) viewModel.onAddTaskClick() else viewModel.onWriteFabClick() },
                 isAddTask = isTasksTab
             )
+        }
+
+        AnimatedVisibility(
+            visible = state.openPage != null && !state.isSettingsOpen && !state.isEditingMode && state.focusedBlockId == null && !isDockScrolledAway,
+            enter = fadeIn(tween(200)) + slideInVertically(animationSpec = spring(dampingRatio = 0.76f, stiffness = 360f)) { it },
+            exit = fadeOut(tween(150)) + slideOutVertically(tween(200)) { it },
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
+                .padding(end = 20.dp, bottom = 14.dp)
+        ) {
+            CircleMorphWriteFab(syncState = state.syncState, onClick = { viewModel.onWriteFabClick() })
         }
 
         AnimatedVisibility(
@@ -526,33 +463,40 @@ fun PithApp(viewModel: PithViewModel) {
                 .padding(horizontal = 20.dp)
                 .padding(
                     bottom = when {
-                        isTasksTab && dockVisible -> 146.dp
-                        isTasksTab -> 70.dp
-                        showFloatingDock -> 86.dp
-                        else -> 64.dp
+                        isTasksScreen && showDock -> TasksDockClearance
+                        isTasksScreen -> TasksBareClearance
+                        showDock -> DockClearance
+                        else -> BareClearance
                     }
                 )
         ) { data ->
             Snackbar(
                 containerColor = colors.textStrong,
                 contentColor = colors.surface,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(12.dp),
                 action = data.visuals.actionLabel?.let { label ->
                     {
                         TextButton(onClick = { data.performAction() }) {
-                            Text(label, fontFamily = InterFontFamily, fontWeight = FontWeight.Bold, color = colors.surface)
+                            Text(label, fontFamily = InterFontFamily, fontWeight = FontWeight.SemiBold, color = colors.surface)
                         }
                     }
                 }
             ) {
-                Text(
-                    text = data.visuals.message,
-                    fontFamily = InterFontFamily,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Medium
-                )
+                Text(text = data.visuals.message, fontFamily = InterFontFamily, fontSize = 13.sp, fontWeight = FontWeight.Medium)
             }
         }
+    }
+
+    if (isDatePickerOpen) {
+        JournalDatePicker(
+            initial = journalDate,
+            today = today,
+            onPick = { date ->
+                isDatePickerOpen = false
+                viewModel.openJournalDate(date)
+            },
+            onDismiss = { isDatePickerOpen = false }
+        )
     }
 
     val taskTarget = state.taskSheetTarget
@@ -573,218 +517,83 @@ fun PithApp(viewModel: PithViewModel) {
             isJournal = openPage.isJournal,
             onToggleFavorite = { viewModel.toggleOpenPageFavorite() },
             onToggleDocumentMode = { viewModel.toggleOpenPageDocumentMode() },
-            onEnterEditMode = { viewModel.enterEditOnOpenPage() },
             onDismiss = { viewModel.dismissPageActionsSheet() }
         )
     }
 }
 
-private val TreeSwipeDistance = 24.dp
-
-private data class HeaderTitleState(
-    val tab: MainTab,
-    val title: String,
-    val journalSectionIndex: Int
-)
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun JournalDatePicker(
+    initial: LocalDate,
+    today: LocalDate,
+    onPick: (LocalDate) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val lastSelectable = today.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+    val pickerState = rememberDatePickerState(
+        initialSelectedDateMillis = initial.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+        yearRange = 2000..today.year,
+        selectableDates = object : SelectableDates {
+            override fun isSelectableDate(utcTimeMillis: Long): Boolean = utcTimeMillis <= lastSelectable
+            override fun isSelectableYear(year: Int): Boolean = year <= today.year
+        }
+    )
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(onClick = {
+                val millis = pickerState.selectedDateMillis
+                if (millis != null) onPick(Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()) else onDismiss()
+            }) { Text("OK") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    ) {
+        DatePicker(state = pickerState)
+    }
+}
 
 @Composable
-private fun PithInlineHeader(
-    activeTab: MainTab,
-    journalTitle: String,
-    journalSubtitle: String,
-    journalSectionIndex: Int,
-    openTaskCount: Int,
-    pageCount: Int,
-    openPageTitle: String?,
-    isSubpage: Boolean,
-    showMoreButton: Boolean,
-    onBack: () -> Unit,
-    onMoreClick: () -> Unit,
-    isCompact: Boolean = false,
-    onSearchClick: () -> Unit = {},
-    activeTree: TreeUi? = null,
-    activeTreeIndex: Int = 0,
-    onNextTree: () -> Unit = {}
+private fun SettingsButton(
+    activeTree: TreeUi?,
+    activeTreeIndex: Int,
+    onOpen: () -> Unit,
+    onNextTree: () -> Unit
 ) {
-    val colors = PithTheme.colors
-
-    if (isSubpage) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(50.dp)
-                .padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onBack),
-                    contentAlignment = Alignment.Center
-                ) {
-                    BackChevronIcon(tint = colors.textSecondary)
-                }
-                if (openPageTitle != null) {
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = openPageTitle,
-                        fontFamily = InterFontFamily,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = colors.textSecondary
-                    )
-                }
-            }
-
-            if (showMoreButton) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .clickable(onClick = onMoreClick),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        MoreDotsIcon(tint = colors.textSecondary)
-                    }
-                }
-            }
-        }
+    if (activeTree == null) {
+        HeaderIconButton(icon = LineIcons.Settings, label = "Settings", onClick = onOpen)
         return
     }
-
-    val (title, subtitle) = when (activeTab) {
-        MainTab.JOURNAL -> journalTitle to journalSubtitle
-        MainTab.TASKS -> "Tasks" to ""
-        MainTab.LIBRARY -> "Library" to "$pageCount pages"
-    }
-    val headerState = HeaderTitleState(
-        tab = activeTab,
-        title = title,
-        journalSectionIndex = journalSectionIndex
-    )
-    val scrollEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
-    val titleSize by animateFloatAsState(if (isCompact) 20f else 28f, tween(220, easing = scrollEasing), label = "headerTitleSize")
-    val verticalPadding by animateDpAsState(if (isCompact) 4.dp else 12.dp, tween(220, easing = scrollEasing), label = "headerPadding")
-
-    Row(
+    val swipeThreshold = with(LocalDensity.current) { TreeSwipeDistance.toPx() }
+    val currentOnNext by rememberUpdatedState(onNextTree)
+    Box(
         modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 20.dp, end = 12.dp, top = verticalPadding, bottom = verticalPadding),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+            .size(HeaderMetrics.ActionSize)
+            .clip(CircleShape)
+            .pointerInput(Unit) {
+                var dragged = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { dragged = 0f },
+                    onVerticalDrag = { change, amount ->
+                        change.consume()
+                        dragged += amount
+                    },
+                    onDragEnd = { if (dragged > swipeThreshold) currentOnNext() }
+                )
+            }
+            .clickable(onClickLabel = "Settings", onClick = onOpen)
+            .semantics {
+                contentDescription = "Settings. Tree: ${activeTree.name}"
+                customActions = listOf(CustomAccessibilityAction("Switch to next tree") { currentOnNext(); true })
+            },
+        contentAlignment = Alignment.Center
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            AnimatedContent(
-                targetState = headerState,
-                transitionSpec = {
-                    val isJournalDateScroll = initialState.tab == MainTab.JOURNAL &&
-                        targetState.tab == MainTab.JOURNAL &&
-                        initialState.title != targetState.title
-                    if (isJournalDateScroll) {
-                        fadeIn(tween(150, easing = scrollEasing)) togetherWith
-                            fadeOut(tween(110, easing = FastOutLinearInEasing))
-                    } else {
-                        EnterTransition.None togetherWith ExitTransition.None
-                    }
-                },
-                label = "headerTitle"
-            ) { target ->
-                Text(
-                    text = target.title,
-                    fontFamily = InterFontFamily,
-                    fontSize = titleSize.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = (-0.5).sp,
-                    lineHeight = (titleSize + 4f).sp,
-                    color = colors.textStrong
-                )
-            }
-            if (subtitle.isNotEmpty()) {
-                Text(
-                    text = subtitle,
-                    fontFamily = InterFontFamily,
-                    fontSize = 13.sp,
-                    color = colors.textTertiary,
-                    modifier = Modifier.padding(top = 2.dp)
-                )
-            }
-        }
-
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (activeTab == MainTab.TASKS) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .clickable(onClickLabel = "Search", onClick = onSearchClick),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = LineIcons.Search,
-                        contentDescription = "Search",
-                        tint = colors.textSecondary,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-            }
-            if (activeTree != null) {
-                val swipeThreshold = with(LocalDensity.current) { TreeSwipeDistance.toPx() }
-                val currentOnNext by rememberUpdatedState(onNextTree)
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .pointerInput(Unit) {
-                            var dragged = 0f
-                            detectVerticalDragGestures(
-                                onDragStart = { dragged = 0f },
-                                onVerticalDrag = { change, amount ->
-                                    change.consume()
-                                    dragged += amount
-                                },
-                                onDragEnd = { if (dragged > swipeThreshold) currentOnNext() }
-                            )
-                        }
-                        .clickable(onClickLabel = "Settings", onClick = onMoreClick)
-                        .semantics {
-                            contentDescription = "Settings. Tree: ${activeTree.name}"
-                            customActions = listOf(CustomAccessibilityAction("Switch to next tree") { currentOnNext(); true })
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    AnimatedContent(
-                        targetState = activeTree.id to activeTree.initial,
-                        transitionSpec = {
-                            (slideInVertically { -it } + fadeIn()) togetherWith (slideOutVertically { it } + fadeOut())
-                        },
-                        label = "treeBadge"
-                    ) { (_, initial) ->
-                        TreeBadge(initial = initial, index = activeTreeIndex, size = 30.dp)
-                    }
-                }
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .clickable(onClickLabel = "Settings", onClick = onMoreClick),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = LineIcons.Settings,
-                        contentDescription = "Settings",
-                        tint = colors.textSecondary,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-            }
+        AnimatedContent(
+            targetState = activeTree.id to activeTree.initial,
+            transitionSpec = { (slideInVertically { -it } + fadeIn()) togetherWith (slideOutVertically { it } + fadeOut()) },
+            label = "treeBadge"
+        ) { (_, initial) ->
+            TreeBadge(initial = initial, index = activeTreeIndex, size = 28.dp)
         }
     }
 }

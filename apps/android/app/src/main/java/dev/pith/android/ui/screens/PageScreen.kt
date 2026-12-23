@@ -64,10 +64,10 @@ fun PageScreen(
                 Text(
                     text = page.zoomTitle ?: page.title,
                     fontFamily = InterFontFamily,
-                    fontSize = if (page.zoomBlockId != null) 22.sp else 26.sp,
+                    fontSize = if (page.zoomBlockId != null) 20.sp else 28.sp,
                     fontWeight = FontWeight.SemiBold,
-                    letterSpacing = (-0.4).sp,
-                    lineHeight = 31.sp,
+                    letterSpacing = if (page.zoomBlockId != null) (-0.3).sp else (-0.5).sp,
+                    lineHeight = if (page.zoomBlockId != null) 26.sp else 34.sp,
                     color = colors.textStrong
                 )
                 Text(
@@ -75,7 +75,7 @@ fun PageScreen(
                     fontFamily = InterFontFamily,
                     fontSize = 13.sp,
                     color = colors.textTertiary,
-                    modifier = Modifier.padding(top = 3.dp)
+                    modifier = Modifier.padding(top = 2.dp)
                 )
             }
         }
@@ -119,7 +119,7 @@ fun PageScreen(
                 Text(
                     text = page.documentText,
                     fontFamily = InterFontFamily,
-                    fontSize = 15.5.sp,
+                    fontSize = 15.sp,
                     lineHeight = 26.sp,
                     color = colors.textPrimary,
                     modifier = Modifier.fillMaxWidth()
@@ -132,14 +132,10 @@ fun PageScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable(onClick = onAppendBlock)
-                            .padding(horizontal = 4.dp, vertical = 14.dp)
+                            .padding(start = 32.dp, top = 12.dp, bottom = 12.dp)
                     ) {
                         Text(
-                            text = if (page.zoomBlockId != null) {
-                                "Tap here to add notes under this block…"
-                            } else {
-                                "Tap here to start writing…"
-                            },
+                            text = "Tap to write",
                             fontFamily = InterFontFamily,
                             fontSize = 15.sp,
                             color = colors.textTertiary
@@ -181,10 +177,10 @@ fun PageScreen(
                 Text(
                     text = "Linked references · ${page.linkedRefs.size}",
                     fontFamily = InterFontFamily,
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
                     color = colors.textTertiary,
-                    modifier = Modifier.padding(top = 24.dp, bottom = 10.dp)
+                    modifier = Modifier.padding(start = 4.dp, top = 24.dp, bottom = 8.dp)
                 )
             }
 
@@ -193,15 +189,15 @@ fun PageScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = 10.dp)
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .background(colors.surfaceContainer)
                         .clickable { onOpenPageId(ref.sourcePageId) }
-                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
                     Text(
                         text = ref.sourcePageTitle,
                         fontFamily = InterFontFamily,
-                        fontSize = 13.5.sp,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = colors.textStrong,
                         modifier = Modifier.padding(bottom = 4.dp)
@@ -209,8 +205,8 @@ fun PageScreen(
                     Text(
                         text = ref.snippet,
                         fontFamily = InterFontFamily,
-                        fontSize = 14.sp,
-                        lineHeight = 21.sp,
+                        fontSize = 15.sp,
+                        lineHeight = 22.sp,
                         color = colors.textSecondary
                     )
                 }

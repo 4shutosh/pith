@@ -3,33 +3,18 @@ package dev.pith.android.model
 import androidx.compose.runtime.Immutable
 import dev.pith.android.icons.TaskMarkState
 import java.time.LocalDate
-import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 enum class MainTab(val label: String) {
     JOURNAL("Journal"),
     TASKS("Tasks"),
-    LIBRARY("Library")
-}
-
-enum class LibraryTab(val label: String) {
-    JOURNALS("Journals"),
-    PAGES("Pages"),
-    TAGS("Tags")
-}
-
-enum class TaskStatusFilter(val label: String, val state: TaskMarkState?) {
-    ALL("All", null),
-    TODO("To do", TaskMarkState.TODO),
-    DOING("Doing", TaskMarkState.DOING),
-    WAITING("Waiting", TaskMarkState.WAITING),
-    DONE("Done", TaskMarkState.DONE)
+    FIND("Find")
 }
 
 fun taskStateLabel(state: TaskMarkState?): String = when (state) {
     TaskMarkState.TODO -> "To do"
-    TaskMarkState.DOING -> "Doing"
+    TaskMarkState.DOING -> "In progress"
     TaskMarkState.WAITING -> "Waiting"
     TaskMarkState.DONE -> "Done"
     TaskMarkState.CANCELED -> "Canceled"
@@ -55,12 +40,12 @@ data class TaskCountsUi(
 ) {
     val open: Int get() = todo + doing + waiting
 
-    fun of(filter: TaskStatusFilter): Int = when (filter) {
-        TaskStatusFilter.ALL -> todo + doing + waiting + done + canceled
-        TaskStatusFilter.TODO -> todo
-        TaskStatusFilter.DOING -> doing
-        TaskStatusFilter.WAITING -> waiting
-        TaskStatusFilter.DONE -> done
+    fun of(state: TaskMarkState): Int = when (state) {
+        TaskMarkState.TODO -> todo
+        TaskMarkState.DOING -> doing
+        TaskMarkState.WAITING -> waiting
+        TaskMarkState.DONE -> done
+        TaskMarkState.CANCELED -> canceled
     }
 }
 
@@ -119,6 +104,7 @@ data class BlockRowUi(
 data class JournalSectionUi(
     val pageId: String?,
     val dateIso: String,
+    val date: LocalDate?,
     val title: String,
     val subtitle: String,
     val isToday: Boolean,
@@ -220,14 +206,6 @@ data class CompletionSuggestionUi(
     val isTag: Boolean
 )
 
-data class CalendarCellUi(
-    val date: LocalDate?,
-    val dayOfMonth: Int?,
-    val isWritten: Boolean,
-    val isToday: Boolean,
-    val isFuture: Boolean
-)
-
 @Immutable
 data class GraphPatchUi(
     val reloadAll: Boolean,
@@ -238,44 +216,87 @@ data class GraphPatchUi(
 )
 
 object CalendarLayout {
-    fun buildMonthCells(
-        month: YearMonth,
-        writtenDays: Set<LocalDate>,
-        today: LocalDate
-    ): List<CalendarCellUi> {
-        val firstDay = month.atDay(1)
-        val leadingBlanks = firstDay.dayOfWeek.value - 1
-        val cells = mutableListOf<CalendarCellUi>()
-        repeat(leadingBlanks) {
-            cells += CalendarCellUi(
-                date = null,
-                dayOfMonth = null,
-                isWritten = false,
-                isToday = false,
-                isFuture = false
-            )
-        }
-        for (day in 1..month.lengthOfMonth()) {
-            val date = month.atDay(day)
-            cells += CalendarCellUi(
-                date = date,
-                dayOfMonth = day,
-                isWritten = date in writtenDays,
-                isToday = date == today,
-                isFuture = date.isAfter(today)
-            )
-        }
-        return cells
-    }
-
     fun formatDaySubtitle(date: LocalDate): String {
         val formatter = DateTimeFormatter.ofPattern("EEEE, MMM d", Locale.US)
         return date.format(formatter)
     }
+}
 
-    fun formatMonthHeader(month: YearMonth): String {
-        val formatter = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.US)
-        return month.atDay(1).format(formatter)
+object JournalDayText {
+    private const val RECENT_DAYS = 7L
+    private val weekday = DateTimeFormatter.ofPattern("EEEE", Locale.US)
+    private val shortWeekdayDate = DateTimeFormatter.ofPattern("EEE, MMM d", Locale.US)
+    private val monthDay = DateTimeFormatter.ofPattern("MMM d", Locale.US)
+
+    fun title(date: LocalDate, today: LocalDate): String = when {
+        date == today -> "Today"
+        date == today.minusDays(1) -> "Yesterday"
+        isRecent(date, today) -> date.format(weekday)
+        else -> date.format(monthDay)
+    }
+
+    fun subtitle(date: LocalDate, today: LocalDate): String {
+        val base = when {
+            date == today || date == today.minusDays(1) -> date.format(shortWeekdayDate)
+            isRecent(date, today) -> date.format(monthDay)
+            else -> date.format(weekday)
+        }
+        return if (date.year != today.year) "$base, ${date.year}" else base
+    }
+
+    private fun isRecent(date: LocalDate, today: LocalDate): Boolean =
+        date.isAfter(today.minusDays(RECENT_DAYS)) && !date.isAfter(today)
+}
+
+object DayQuery {
+    private val months = listOf("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+    private val weekdays = listOf("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+    private val monthThenDay = Regex("^([a-z]{3,9})\\.?\\s+(\\d{1,2})$")
+    private val dayThenMonth = Regex("^(\\d{1,2})\\s+([a-z]{3,9})\\.?$")
+    private val weekdayName = Regex("^(last\\s+)?([a-z]{3,9})$")
+
+    fun parse(query: String, today: LocalDate): LocalDate? {
+        val q = query.trim().lowercase(Locale.US)
+        if (q == "today") return today
+        if (q == "yesterday") return today.minusDays(1)
+        weekdayName.matchEntire(q)?.let { match -> lastWeekday(match.groupValues[2], today)?.let { return it } }
+        val (monthWord, dayText) = monthThenDay.matchEntire(q)?.let { it.groupValues[1] to it.groupValues[2] }
+            ?: dayThenMonth.matchEntire(q)?.let { it.groupValues[2] to it.groupValues[1] }
+            ?: return null
+        val month = months.indexOfFirst { monthWord.startsWith(it) } + 1
+        if (month == 0) return null
+        val day = dayText.toInt()
+        val thisYear = runCatching { LocalDate.of(today.year, month, day) }.getOrNull() ?: return null
+        return if (thisYear.isAfter(today)) runCatching { LocalDate.of(today.year - 1, month, day) }.getOrNull() else thisYear
+    }
+
+    private fun lastWeekday(word: String, today: LocalDate): LocalDate? {
+        val index = weekdays.indexOfFirst { it.startsWith(word) }
+        if (index < 0) return null
+        val back = (today.dayOfWeek.value - 1 - index + 7) % 7
+        return today.minusDays(if (back == 0) 7L else back.toLong())
     }
 }
 
+@Immutable
+data class TaskSectionUi(
+    val state: TaskMarkState,
+    val items: List<TaskItemUi>,
+    val total: Int
+)
+
+object TaskSections {
+    val order = listOf(TaskMarkState.DOING, TaskMarkState.TODO, TaskMarkState.WAITING, TaskMarkState.DONE)
+
+    fun merge(shown: List<TaskSectionUi>, fresh: List<TaskSectionUi>): List<TaskSectionUi> {
+        val freshById = fresh.flatMap { it.items }.associateBy { it.blockId }
+        val shownIds = shown.flatMap { it.items }.mapTo(HashSet()) { it.blockId }
+        return order.map { state ->
+            val before = shown.firstOrNull { it.state == state }
+            val after = fresh.firstOrNull { it.state == state }
+            val kept = before?.items.orEmpty().mapNotNull { freshById[it.blockId] }
+            val added = after?.items.orEmpty().filter { it.blockId !in shownIds }
+            TaskSectionUi(state = state, items = kept + added, total = after?.total ?: before?.total ?: 0)
+        }
+    }
+}

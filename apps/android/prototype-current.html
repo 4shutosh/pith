@@ -1,0 +1,994 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>pith Android — current UI</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:ital,wght@0,400;0,500;0,600;0,700;1,400&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+:root{
+  --sans:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,Menlo,monospace;
+  --status-h:32px;
+  --nav-h:20px;
+  --studio:#0f0f10;--studio-panel:#18181a;--studio-line:#2a2a2d;--studio-text:#d8d6d2;--studio-muted:#8b8985;--studio-hi:#f4f2ee;
+  --issue:#ff5c7a;
+}
+html,body{height:100%}
+body{background:var(--studio);color:var(--studio-text);font-family:var(--sans);display:flex;gap:40px;justify-content:center;align-items:flex-start;padding:32px 24px;min-height:100vh}
+
+.stage{position:sticky;top:32px;display:flex;flex-direction:column;align-items:center;gap:12px}
+.device{width:436px;height:916px;border-radius:52px;background:#050505;padding:12px;box-shadow:0 0 0 1.5px #2c2c2e,0 40px 80px -20px rgba(0,0,0,.6)}
+.screen{position:relative;width:412px;height:892px;border-radius:40px;overflow:hidden;font-family:var(--sans);color:var(--tp);background:var(--surface);-webkit-font-smoothing:antialiased;user-select:none}
+.caption{font-size:12px;color:var(--studio-muted)}
+
+/* ---------- app shell ---------- */
+.app{position:absolute;inset:0;display:flex;flex-direction:column}
+.statusbar{height:var(--status-h);flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 26px 0 30px;font-size:13px;font-weight:500;color:var(--ts)}
+.statusbar .cam{position:absolute;left:50%;top:10px;width:12px;height:12px;border-radius:50%;background:#000;transform:translateX(-50%)}
+.statusbar .sys{display:flex;gap:6px;align-items:center}
+.navbar{position:absolute;left:0;right:0;bottom:0;height:var(--nav-h);display:flex;align-items:center;justify-content:center;pointer-events:none;z-index:90}
+.navbar i{width:108px;height:4px;border-radius:2px;background:var(--ts);opacity:.55}
+
+.pull{display:flex;align-items:center;justify-content:center;gap:6px;height:0;overflow:hidden;font-size:12.5px;font-weight:500;color:var(--accent);flex:none}
+
+.hdr{display:flex;align-items:center;justify-content:space-between;padding:12px 12px 12px 20px;flex:none;transition:padding 220ms cubic-bezier(.22,1,.36,1)}
+.hdr-title{font-size:28px;line-height:32px;font-weight:600;letter-spacing:-.5px;color:var(--ts);transition:font-size 220ms cubic-bezier(.22,1,.36,1),line-height 220ms cubic-bezier(.22,1,.36,1)}
+.hdr-sub{font-size:13px;color:var(--t3);margin-top:2px}
+.hdr.compact{padding-top:4px;padding-bottom:4px}
+.hdr.compact .hdr-title{font-size:20px;line-height:24px}
+.hdr-actions{display:flex;gap:4px;align-items:center}
+.ibtn{width:40px;height:40px;border-radius:50%;display:flex;align-items:center;justify-content:center;cursor:pointer;color:var(--t2)}
+.ibtn:active{background:var(--ch)}
+.sub-hdr{height:50px;padding:0 10px;display:flex;align-items:center;justify-content:space-between;flex:none}
+.sub-hdr .l{display:flex;align-items:center;flex:1;min-width:0}
+.sub-hdr .t{margin-left:4px;font-size:15px;font-weight:500;color:var(--t2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.divider{height:1px;background:var(--outline);flex:none}
+
+.content{position:relative;flex:1;min-height:0;background:var(--surface)}
+.scroll{position:absolute;inset:0;overflow-y:auto;scrollbar-width:none}
+.scroll::-webkit-scrollbar{display:none}
+
+/* ---------- blocks ---------- */
+.blocks{padding:12px 16px 136px;display:flex;flex-direction:column;gap:2px}
+.block{display:flex;align-items:stretch;padding:4px;border-radius:10px}
+.block.focused{background:var(--c)}
+.guide{width:20px;flex:none;position:relative}
+.guide::after{content:"";position:absolute;left:9.5px;top:-6px;bottom:-6px;width:1px;background:var(--guide)}
+.bul{width:20px;height:24px;flex:none;display:flex;align-items:center;justify-content:center;border-radius:50%;cursor:pointer;position:relative}
+.dot{width:5px;height:5px;border-radius:50%;background:var(--bullet)}
+.dot.parent{background:var(--t2)}
+.dot.collapsed{background:var(--accent);transform:scale(1.25)}
+.halo{position:absolute;width:13px;height:13px;border-radius:50%;background:var(--ch)}
+.btext{flex:1;min-width:0;margin-left:8px;font-size:15.5px;line-height:24px;color:var(--tp);cursor:text;word-wrap:break-word}
+.btext.heading{font-size:17.5px;font-weight:600;color:var(--ts)}
+.btext.closed{color:var(--t3);text-decoration:line-through}
+.btext .lnk{color:var(--link);cursor:pointer}
+.btext .tag{color:var(--tag);font-weight:500;cursor:pointer}
+.btext code{font-family:var(--mono);font-size:13px;color:var(--code);background:var(--code-bg)}
+.btext mark{background:var(--acc-c);color:inherit}
+.btext .count{font-size:11.5px;font-weight:500;color:var(--t3);text-decoration:none;display:inline-block}
+.editor{flex:1;margin-left:8px;font:inherit;font-size:15.5px;line-height:24px;color:var(--ts);background:transparent;border:0;outline:0;resize:none;caret-color:var(--accent);overflow:hidden;padding:0;min-height:24px}
+.editor.heading{font-size:17.5px;font-weight:600}
+
+.daysep{height:1px;background:var(--outline);opacity:.7;margin:24px 0 18px}
+.daytitle{font-size:19px;font-weight:600;letter-spacing:-.3px;color:var(--ts);margin-bottom:10px}
+.hint{font-size:15px;color:var(--t3);padding:20px 0;cursor:pointer}
+
+/* ---------- page ---------- */
+.page{padding:4px 16px 136px;display:flex;flex-direction:column;gap:2px}
+.ptitle{padding:0 4px 16px}
+.ptitle h1{font-size:26px;line-height:31px;font-weight:600;letter-spacing:-.4px;color:var(--ts)}
+.ptitle.zoom h1{font-size:22px}
+.ptitle p{font-size:13px;color:var(--t3);margin-top:3px}
+.props{display:flex;flex-wrap:wrap;gap:8px;padding-bottom:16px}
+.prop{border-radius:8px;background:var(--c);padding:5px 10px;font-size:12px}
+.prop .k{color:var(--t3)} .prop .v{color:var(--ts);font-weight:500}
+.prose{font-size:15.5px;line-height:26px;color:var(--tp);white-space:pre-wrap}
+.reflabel{font-size:12px;font-weight:500;color:var(--t3);padding:24px 0 10px}
+.refcard{border-radius:16px;background:var(--c);padding:14px 16px;margin-bottom:10px;cursor:pointer}
+.refcard b{display:block;font-size:13.5px;font-weight:600;color:var(--ts);margin-bottom:4px}
+.refcard span{font-size:14px;line-height:21px;color:var(--t2)}
+
+/* ---------- tasks ---------- */
+.chips{display:flex;gap:8px;padding:6px 16px;overflow-x:auto;scrollbar-width:none;flex:none}
+.chip{height:34px;padding:0 14px;border-radius:10px;border:1px solid var(--outline);display:flex;align-items:center;gap:6px;font-size:14px;font-weight:500;color:var(--t2);white-space:nowrap;cursor:pointer;transition:border-radius 200ms}
+.chip.on{background:var(--acc-c);border-color:var(--acc-c);color:var(--on-acc-c);border-radius:17px}
+.tasks{position:absolute;inset:0;display:flex;flex-direction:column}
+.tasks .wrap{position:relative;flex:1;min-height:0}
+.tlist{padding:6px 16px 176px;display:flex;flex-direction:column;gap:2px}
+.trow{position:relative;border-radius:6px;background:var(--c);overflow:hidden}
+.trow.first{border-top-left-radius:20px;border-top-right-radius:20px}
+.trow.last{border-bottom-left-radius:20px;border-bottom-right-radius:20px}
+.trow .under{position:absolute;inset:0;background:var(--acc-c);display:flex;align-items:center;padding-left:20px;color:var(--on-acc-c);opacity:0}
+.trow .fg{position:relative;display:flex;align-items:flex-start;padding:2px 16px 2px 2px;background:var(--c);cursor:pointer;touch-action:pan-y}
+.ring{width:44px;height:44px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;cursor:pointer}
+.tcol{flex:1;min-width:0;padding:10px 0 8px;display:flex;flex-direction:column;gap:1px}
+.tcol .tt{font-size:15px;line-height:21px;color:var(--tp)}
+.tcol .tt.done{color:var(--t3);text-decoration:line-through}
+.tcol .ts{font-size:12.5px;color:var(--t3)}
+.tgrad{position:absolute;left:0;right:0;bottom:0;height:180px;pointer-events:none;background:linear-gradient(to bottom,transparent,color-mix(in srgb,var(--surface) 85%,transparent),var(--surface))}
+.pillrow{position:absolute;left:0;right:0;display:flex;justify-content:center;align-items:center;transition:bottom 320ms cubic-bezier(.3,1.3,.5,1);z-index:5}
+.spill{display:flex;gap:2px;padding:4px;border-radius:24px;background:var(--ch);box-shadow:0 6px 18px rgba(0,0,0,.28)}
+.sopt{height:40px;padding:0 12px;border-radius:20px;display:flex;align-items:center;gap:6px;font-size:13px;font-weight:500;color:var(--t2);cursor:pointer;transition:background 160ms}
+.sopt .all{font-weight:600}
+.sopt.on{background:var(--acc-c);color:var(--on-acc-c)}
+.undo{margin-left:8px;width:48px;height:48px;border-radius:50%;background:var(--ch);display:flex;align-items:center;justify-content:center;color:var(--tp);box-shadow:0 6px 16px rgba(0,0,0,.28);cursor:pointer}
+.empty-center{padding-top:72px;text-align:center;font-size:15px;color:var(--t3)}
+
+/* ---------- library ---------- */
+.lib{position:absolute;inset:0;display:flex;flex-direction:column}
+.gtabs{padding:4px 20px;flex:none}
+.gtabs .row{position:relative;display:flex;gap:22px}
+.gtab{font-size:13.5px;font-weight:500;color:var(--t3);padding:6px 0 11px;cursor:pointer}
+.gtab.on{color:var(--ts)}
+.gind{position:absolute;bottom:0;height:2.5px;border-radius:3px 3px 0 0;background:var(--accent);transition:left 260ms cubic-bezier(.3,1.25,.5,1),width 260ms cubic-bezier(.3,1.25,.5,1)}
+.gtabs .line{height:1px;background:var(--outline)}
+.cal{padding:12px 20px 132px}
+.calhead{display:flex;justify-content:space-between;align-items:center;padding-bottom:12px}
+.calhead b{font-size:14.5px;font-weight:600;color:var(--ts)}
+.calhead span{font-size:13px;font-weight:500;color:var(--accent);padding:4px 10px;border-radius:99px;cursor:pointer}
+.dows,.week{display:grid;grid-template-columns:repeat(7,1fr)}
+.dows{padding-bottom:6px}
+.dows span{font-size:11px;color:var(--t3);text-align:center}
+.week{padding:2px 0}
+.cell{height:38px;display:flex;align-items:center;justify-content:center}
+.day{position:relative;width:36px;height:36px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:13px;color:var(--t3);cursor:pointer}
+.day.w{font-weight:600;color:var(--ts)}
+.day.sel{background:var(--acc-c);color:var(--on-acc-c);font-weight:600}
+.day.fut{opacity:.36}
+.day .today{position:absolute;bottom:4px;width:4px;height:4px;border-radius:50%;background:var(--accent)}
+.preview{margin-top:16px;border-radius:16px;background:var(--c);padding:14px 16px;cursor:pointer}
+.preview b{display:block;font-size:14px;font-weight:600;color:var(--ts);margin-bottom:6px}
+.preview p{font-size:14px;line-height:21px;color:var(--t2);overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.preview .none{font-size:13.5px;color:var(--t3)}
+.lrows{padding:8px 20px 132px}
+.lrow{height:52px;padding:0 8px;border-radius:12px;display:flex;align-items:center;justify-content:space-between;cursor:pointer}
+.lrow:active{background:var(--c)}
+.lrow .n{font-size:15px;font-weight:500;color:var(--ts);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;flex:1;display:flex;align-items:center;gap:12px}
+.lrow .m{font-size:12.5px;color:var(--t3);margin-left:12px}
+.lrow .m.acc{color:var(--accent)}
+
+/* ---------- search ---------- */
+.sfield{margin:6px 20px;height:48px;border-radius:24px;background:var(--c);padding:0 16px;display:flex;align-items:center;gap:12px;flex:none}
+.sfield input{flex:1;background:none;border:0;outline:0;font:inherit;font-size:15.5px;color:var(--ts);caret-color:var(--accent)}
+.sfield input::placeholder{color:var(--t3)}
+.sfield .x{font-size:20px;color:var(--t2);padding:0 6px;cursor:pointer}
+.sres{padding:8px 20px 132px;display:flex;flex-direction:column;gap:2px}
+.slabel{font-size:12px;font-weight:500;color:var(--t3);padding:6px 0}
+.srow{display:flex;align-items:center;gap:12px;padding:11px 8px;border-radius:12px;font-size:15px;color:var(--ts);cursor:pointer}
+.srow:active,.hit:active{background:var(--c)}
+.hit{display:flex;align-items:flex-start;padding:10px 8px;border-radius:12px;cursor:pointer}
+.hit .ic{width:18px;height:18px;margin-top:3px;display:flex;align-items:center;justify-content:center;flex:none}
+.hit .bd{margin-left:10px;flex:1;min-width:0}
+.hit .tx{font-size:15px;line-height:21px;color:var(--tp)}
+.hit .tx em{font-style:normal;color:var(--accent);font-weight:600}
+.hit .sb{font-size:12px;color:var(--t3);margin-top:2px}
+.create{padding:12px 8px;border-radius:12px;font-size:15px;font-weight:500;color:var(--accent);cursor:pointer}
+
+/* ---------- settings ---------- */
+.settings{position:absolute;inset:0;display:flex;flex-direction:column;background:var(--surface)}
+.appbar{flex:none;position:relative;height:calc(152px - 88px * var(--p,0));background:color-mix(in srgb,var(--c) calc(var(--p,0) * 100%),var(--surface))}
+.appbar .nav{position:absolute;left:4px;top:8px;width:48px;height:48px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:var(--ts);cursor:pointer}
+.appbar .ttl{position:absolute;left:calc(16px + 40px * var(--p,0));bottom:calc(28px - 8px * var(--p,0));font-size:calc(28px - 6px * var(--p,0));line-height:1.2;font-weight:600;letter-spacing:-.5px;color:var(--ts);white-space:nowrap}
+.sbody{flex:1;min-height:0;position:relative}
+.spage{padding:8px 0 32px}
+.slab{font-size:14px;font-weight:600;color:var(--accent);padding:0 16px 8px 32px}
+.group{padding:0 16px;display:flex;flex-direction:column;gap:2px}
+.gitem{background:var(--c);border-radius:6px;overflow:hidden;cursor:pointer;transition:border-radius 300ms cubic-bezier(.3,1.4,.5,1)}
+.gitem.first{border-top-left-radius:24px;border-top-right-radius:24px}
+.gitem.last{border-bottom-left-radius:24px;border-bottom-right-radius:24px}
+.gitem:active{border-radius:24px}
+.gitem.active-tree{background:color-mix(in srgb,var(--acc-c) 45%,transparent)}
+.li{display:flex;align-items:center;gap:16px;min-height:56px;padding:8px 24px 8px 16px}
+.li.two{min-height:72px}
+.li .body{flex:1;min-width:0}
+.li .h{font-size:16px;font-weight:500;color:var(--ts)}
+.li .d{font-size:14px;line-height:21px;color:var(--t2);display:flex;align-items:center;gap:6px}
+.li .d.mono{font-family:var(--mono);font-size:13px}
+.badge{width:40px;height:40px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex:none;background:var(--ch);color:var(--tp)}
+.badge.acc{background:var(--acc-c);color:var(--accent)}
+.badge.dan{background:color-mix(in srgb,var(--danger) 12%,transparent);color:var(--danger)}
+.sdot{width:8px;height:8px;border-radius:50%;flex:none}
+.gap24{height:24px}
+.ttoggle{display:flex;gap:2px;padding:3px;border-radius:22px;background:var(--ch)}
+.ttoggle span{width:44px;height:36px;border-radius:12px;display:flex;align-items:center;justify-content:center;color:var(--t2);cursor:pointer;transition:border-radius 300ms,background 200ms}
+.ttoggle span.on{background:var(--acc-c);color:var(--accent);border-radius:18px}
+.switch{width:52px;height:32px;border-radius:16px;border:2px solid var(--t3);background:var(--ch);position:relative;flex:none;transition:background 160ms}
+.switch i{position:absolute;top:6px;left:6px;width:16px;height:16px;border-radius:50%;background:var(--t3);transition:all 160ms}
+.switch.on{background:var(--accent);border-color:var(--accent)}
+.switch.on i{left:22px;top:2px;width:24px;height:24px;background:var(--surface)}
+.accent{padding:16px;display:flex;flex-direction:column;gap:14px;cursor:default}
+.accent .top{display:flex;align-items:center}
+.accent .top b{flex:1;font-size:16px;font-weight:500;color:var(--ts)}
+.accent .top span{font-size:14px;color:var(--t2)}
+.swatches{display:flex;justify-content:space-between}
+.sw{width:40px;height:40px;border-radius:50%;border:2px solid transparent;display:flex;align-items:center;justify-content:center;cursor:pointer}
+.sw i{width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:var(--surface)}
+.footer{font-size:13px;color:var(--t3);text-align:center;padding:8px 0 16px}
+.flow{padding:8px 16px}
+.flowbody{font-size:15px;line-height:22px;color:var(--t2)}
+.hero{height:160px;border-radius:28px;background:var(--acc-c);display:flex;align-items:center;justify-content:center;margin:24px 0}
+.hero i{width:72px;height:72px;border-radius:50%;background:var(--accent);display:flex;align-items:center;justify-content:center;color:var(--surface)}
+.choice{display:flex;align-items:center;gap:16px;padding:18px 16px}
+.choice b{display:block;font-size:16px;font-weight:600;color:var(--ts)}
+.choice span{font-size:13px;color:var(--t2)}
+.choice.primary b,.choice.primary span,.choice.primary svg{color:var(--surface)}
+.gitem.primary{background:var(--accent)}
+.textbtn{display:block;margin:16px auto 0;font-size:14px;font-weight:600;color:var(--accent);padding:14px 12px;text-align:center;cursor:pointer}
+.statuscard{margin:0 16px;border-radius:28px;background:var(--acc-c);padding:20px 16px;display:flex;flex-direction:column;gap:16px}
+.statuscard .r{display:flex;align-items:center;gap:14px}
+.statuscard .c{width:48px;height:48px;border-radius:50%;background:var(--accent);color:var(--surface);display:flex;align-items:center;justify-content:center}
+.statuscard b{display:block;font-size:20px;font-weight:600;color:var(--ts)}
+.statuscard span{font-size:14px;line-height:20px;color:var(--t2)}
+.pbtn{height:48px;border-radius:24px;background:var(--accent);color:var(--surface);font-size:16px;font-weight:600;display:flex;align-items:center;justify-content:center;cursor:pointer;transition:border-radius 300ms}
+.pbtn:active{border-radius:14px}
+
+/* ---------- dock ---------- */
+.dockgrad{position:absolute;left:0;right:0;bottom:0;height:104px;pointer-events:none;background:linear-gradient(to bottom,transparent,color-mix(in srgb,var(--surface) 72%,transparent),color-mix(in srgb,var(--surface) 96%,transparent));transition:opacity 200ms;z-index:10}
+.dockwrap{position:absolute;left:16px;right:16px;bottom:calc(var(--nav-h) + 14px);display:flex;justify-content:center;align-items:center;gap:10px;z-index:11;transition:transform 260ms cubic-bezier(.3,1.25,.5,1),opacity 200ms}
+.dockwrap.hidden{transform:translateY(120px);opacity:0;pointer-events:none}
+.dock{position:relative;width:280px;height:68px;border-radius:34px;background:var(--dock);padding:6px;box-shadow:0 10px 28px rgba(0,0,0,.35);display:flex}
+.dock .pillbg{position:absolute;top:6px;left:6px;width:136px;height:56px;border-radius:28px;background:var(--acc-c);transition:transform 220ms cubic-bezier(.4,0,.2,1)}
+.dslot{position:relative;width:66px;height:56px;display:flex;align-items:center;justify-content:center;color:var(--t3);cursor:pointer;transition:width 220ms cubic-bezier(.4,0,.2,1),color 220ms}
+.dslot.on{width:136px;color:var(--on-acc-c)}
+.dslot .lbl{max-width:0;opacity:0;overflow:hidden;white-space:nowrap;font-size:15px;font-weight:500;transition:max-width 220ms cubic-bezier(.4,0,.2,1),opacity 200ms,margin 220ms}
+.dslot.on .lbl{max-width:80px;opacity:1;margin-left:8px}
+.dslot .pip{position:absolute;top:13px;right:20px;width:6px;height:6px;border-radius:50%;background:var(--accent)}
+.fab{width:68px;height:68px;border-radius:34px;background:var(--accent);color:var(--surface);display:flex;align-items:center;justify-content:center;box-shadow:0 8px 24px rgba(0,0,0,.35);cursor:pointer;transition:border-radius 300ms cubic-bezier(.3,1.5,.5,1),transform 200ms;flex:none}
+.fab:active{border-radius:20px;transform:scale(.9)}
+
+/* ---------- editing ---------- */
+.ime{position:absolute;left:0;right:0;bottom:0;z-index:30;display:flex;flex-direction:column}
+.sugg{display:flex;gap:8px;padding:8px 12px;background:var(--c);overflow-x:auto;scrollbar-width:none}
+.sugg span{padding:6px 12px;border-radius:99px;background:var(--chh);font-size:13px;font-weight:500;color:var(--link);white-space:nowrap;cursor:pointer}
+.sugg span.t{color:var(--tag)}
+.acc-bar{background:var(--low);border-top:1px solid var(--outline);height:49px;padding:0 8px;display:flex;align-items:center}
+.acc-bar .tools{flex:1;display:flex;gap:2px;align-items:center;overflow-x:auto;scrollbar-width:none}
+.abtn{width:38px;height:38px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:var(--t2);cursor:pointer;flex:none}
+.abtn:active{background:var(--ch)}
+.atxt{height:36px;padding:0 10px;border-radius:18px;display:flex;align-items:center;font-family:var(--mono);font-size:13.5px;font-weight:500;color:var(--t2);cursor:pointer}
+.done-btn{margin-left:6px;padding:7px 14px;border-radius:99px;background:var(--acc-c);color:var(--on-acc-c);font-size:13px;font-weight:600;cursor:pointer}
+.kbd{height:262px;padding:8px 4px calc(var(--nav-h) + 6px);display:flex;flex-direction:column;gap:9px;background:var(--kbd-bg)}
+.kbd .kr{display:flex;gap:5px;justify-content:center;flex:1}
+.kbd .k{flex:1;max-width:36px;border-radius:6px;background:var(--kbd-key);display:flex;align-items:center;justify-content:center;font-size:18px;color:var(--kbd-text)}
+.kbd .k.w{max-width:none;flex:5}
+.kbd .k.m{max-width:54px;flex:1.5;background:var(--kbd-mod);font-size:13px}
+
+/* ---------- snackbar, sheets, dialogs ---------- */
+.snack{position:absolute;left:20px;right:20px;z-index:60;min-height:48px;border-radius:14px;background:var(--ts);color:var(--surface);display:flex;align-items:center;justify-content:space-between;padding:6px 8px 6px 16px;font-size:13.5px;font-weight:500;box-shadow:0 6px 18px rgba(0,0,0,.3);animation:snackin 200ms ease-out}
+.snack b{padding:8px 12px;font-weight:700;cursor:pointer}
+@keyframes snackin{from{opacity:0;transform:translateY(8px)}}
+.scrim{position:absolute;inset:0;background:rgba(0,0,0,.32);z-index:70}
+.scrim.enter{animation:fade 200ms}
+@keyframes fade{from{opacity:0}}
+.sheet{position:absolute;left:0;right:0;bottom:0;z-index:71;border-radius:28px 28px 0 0;background:var(--c);padding-bottom:var(--nav-h)}
+.sheet.high{background:var(--ch)}
+.sheet.enter{animation:sheetin 300ms cubic-bezier(.2,.9,.3,1)}
+@keyframes sheetin{from{transform:translateY(100%)}}
+.handle{padding:22px 0;display:flex;justify-content:center}
+.handle i{width:32px;height:4px;border-radius:2px;background:var(--t2);opacity:.4}
+.sheet .in{padding:0 20px 24px}
+.sheet .st{font-size:16px;font-weight:600;color:var(--ts);margin-bottom:10px}
+.sheet .st.big{font-size:20px;font-weight:400;padding-left:16px;margin-bottom:12px}
+.sheet .in.g{padding:0 16px 24px}
+.srow2{height:50px;padding:0 10px;border-radius:14px;display:flex;align-items:center;justify-content:space-between;font-size:15px;color:var(--ts);cursor:pointer}
+.srow2:active{background:var(--ch)}
+.srow2 .l{display:flex;align-items:center;gap:14px}
+.srow2 .tr{font-size:13px;color:var(--accent)}
+.srow2.danger{color:var(--danger)}
+.dialog{position:absolute;left:44px;right:44px;top:50%;transform:translateY(-50%);z-index:71;border-radius:28px;background:var(--ch);padding:24px;text-align:center}
+.dialog.enter{animation:fade 200ms}
+.dialog .di{color:var(--danger);display:flex;justify-content:center;margin-bottom:16px}
+.dialog h3{font-size:24px;font-weight:400;color:var(--ts);margin-bottom:16px}
+.dialog p{font-size:14px;line-height:20px;color:var(--t2)}
+.dialog .btns{display:flex;justify-content:flex-end;gap:8px;margin-top:24px}
+.dialog .btns span{padding:10px 12px;font-size:14px;font-weight:600;cursor:pointer}
+
+/* ---------- audit ---------- */
+.audit{position:absolute;inset:0;pointer-events:none;z-index:200}
+.audit .box{position:absolute;border:1.5px dashed var(--issue);border-radius:4px;transition:opacity 150ms}
+.audit .num{position:absolute;min-width:18px;height:18px;padding:0 4px;border-radius:9px;background:var(--issue);color:#fff;font:600 11px/18px var(--sans);text-align:center;transform:translate(-6px,-9px);box-shadow:0 1px 3px rgba(0,0,0,.4)}
+.audit.focus .box:not(.hl),.audit.focus .num:not(.hl){opacity:.12}
+
+/* ---------- studio panel ---------- */
+.panel{width:380px;flex:none;display:flex;flex-direction:column;gap:24px;padding-top:4px}
+.panel h1{font-size:20px;font-weight:600;color:var(--studio-hi);letter-spacing:-.3px}
+.panel .lede{font-size:13px;line-height:19px;color:var(--studio-muted);margin-top:6px}
+.panel h2{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--studio-muted);margin-bottom:10px}
+.pgrid{display:flex;flex-wrap:wrap;gap:6px}
+.pbtn2{padding:6px 10px;border-radius:7px;border:1px solid var(--studio-line);background:var(--studio-panel);font-size:12.5px;color:var(--studio-text);cursor:pointer}
+.pbtn2:hover{border-color:#44444a}
+.pbtn2.on{background:var(--studio-hi);color:#111;border-color:var(--studio-hi)}
+.seg{display:inline-flex;border:1px solid var(--studio-line);border-radius:8px;overflow:hidden}
+.seg span{padding:6px 12px;font-size:12.5px;cursor:pointer;background:var(--studio-panel)}
+.seg span.on{background:var(--studio-hi);color:#111}
+.prow{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px;font-size:13px}
+.pswatches{display:flex;gap:8px}
+.pswatches i{width:22px;height:22px;border-radius:50%;cursor:pointer;box-shadow:0 0 0 2px transparent}
+.pswatches i.on{box-shadow:0 0 0 2px var(--studio), 0 0 0 4px var(--studio-hi)}
+.issues{display:flex;flex-direction:column;gap:2px;margin:0;padding:0;list-style:none}
+.issues li{display:flex;gap:10px;padding:8px 8px;border-radius:8px;font-size:12.5px;line-height:18px;color:var(--studio-text);cursor:default}
+.issues li:hover{background:var(--studio-panel)}
+.issues li .n{flex:none;width:20px;height:20px;border-radius:10px;background:var(--issue);color:#fff;font-size:11px;font-weight:600;display:flex;align-items:center;justify-content:center}
+.issues li.off .n{background:#3a3a3e;color:var(--studio-muted)}
+.issues li b{color:var(--studio-hi);font-weight:600}
+.issues li small{display:block;color:var(--studio-muted);font-size:11.5px;margin-top:2px}
+.toggle{display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-size:13px}
+.toggle i{width:30px;height:18px;border-radius:9px;background:#3a3a3e;position:relative;transition:background 150ms}
+.toggle i::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;transition:left 150ms}
+.toggle.on i{background:var(--issue)}
+.toggle.on i::after{left:14px}
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="device"><div class="screen" id="screen"></div></div>
+  <div class="caption" id="caption"></div>
+</div>
+<aside class="panel" id="panel"></aside>
+
+<script>
+const PALETTES = {
+  AMBER:{label:'Amber',dA:'#E4A762',dC:'#3B2B1A',dOC:'#F7D9B4',lA:'#A6520F',lL:'#9C4B0C',lC:'#F6E5D3',lOC:'#4E2504',dT:'#7FB89C',lT:'#2E7254'},
+  TERRACOTTA:{label:'Vermilion',dA:'#F08A6C',dC:'#42251D',dOC:'#FAD0C3',lA:'#B83E21',lL:'#B0391D',lC:'#F7DDD6',lOC:'#5C1B0C',dT:'#84B59F',lT:'#3C7A5E'},
+  SAGE:{label:'Jade',dA:'#68C7A1',dC:'#1D3B30',dOC:'#C5EFE0',lA:'#1D7554',lL:'#196B4C',lC:'#D5EFE4',lOC:'#0C3B29',dT:'#D6B89A',lT:'#8A5528'},
+  COBALT:{label:'Indigo',dA:'#94A8FA',dC:'#242B4A',dOC:'#DAE1FF',lA:'#3D52C4',lL:'#364AB8',lC:'#DFE5FF',lOC:'#182366',dT:'#84B59F',lT:'#3C7A5E'},
+  PLUM:{label:'Rose',dA:'#EB94B4',dC:'#422430',dOC:'#FAD4E2',lA:'#AD3964',lL:'#A3335D',lC:'#F7DAE4',lOC:'#591630',dT:'#84B59F',lT:'#3C7A5E'},
+  MONOCHROME:{label:'Mono',dA:'#F2EFE9',dC:'#2E2C28',dOC:'#F2EFE9',lA:'#111111',lL:'#111111',lC:'#E6E3DC',lOC:'#1B1916',dT:'#B8B4AC',lT:'#4A4844'}
+};
+const WALLPAPER = {label:'Wallpaper',dA:'#A6D0B4',dC:'#294D38',dOC:'#C1ECCF',lA:'#3B6B4F',lL:'#3B6B4F',lC:'#BDEDCF',lOC:'#002112',dT:'#A3CDDB',lT:'#3D6470'};
+
+function surfaces(dark, warm){
+  if(dark&&warm) return {surface:'#171614',low:'#100F0D',c:'#1F1D1A',ch:'#262420',chh:'#312E29',outline:'#292622',guide:'#282521','code-bg':'#22201C',dock:'#262420'};
+  if(dark) return {surface:'#0C0C0C',low:'#000000',c:'#141414',ch:'#1B1B1B',chh:'#262626',outline:'#1F1F1F',guide:'#1E1E1E','code-bg':'#161616',dock:'#1B1B1B'};
+  if(warm) return {surface:'#FCFBF8',low:'#EFECE5',c:'#F4F1EA',ch:'#EAE5DC',chh:'#E1DBD0',outline:'#E4DFD6',guide:'#E6E1D8','code-bg':'#F2EFE8',dock:'#FFFFFF'};
+  return {surface:'#FFFFFF',low:'#F2F2F2',c:'#F5F5F5',ch:'#EAEAEA',chh:'#DFDFDF',outline:'#E5E5E5',guide:'#E7E7E7','code-bg':'#F3F3F3',dock:'#FFFFFF'};
+}
+function themeVars(){
+  const dark = S.theme==='dark', p = S.wallpaper ? WALLPAPER : PALETTES[S.accent];
+  const v = surfaces(dark, S.surface==='warm');
+  Object.assign(v,{
+    ts:dark?'#F4F0E8':'#171512', tp:dark?'#E2DDD4':'#272420', tb:dark?'#CEC9BF':'#38342E',
+    t2:dark?'#A8A298':'#5A544B', t3:dark?'#8C867C':'#736C62', bullet:dark?'#666159':'#9B9489',
+    accent:dark?p.dA:p.lA, 'acc-c':dark?p.dC:p.lC, 'on-acc-c':dark?p.dOC:p.lOC, link:dark?p.dA:p.lL, tag:dark?p.dT:p.lT,
+    code:dark?'#DAB996':'#8C4D1E', done:dark?'#73AD8F':'#2E7352', danger:dark?'#D96B6B':'#BF4540',
+    'kbd-bg':dark?'#1B1B1D':'#E3E5E8','kbd-key':dark?'#3A3A3D':'#FFFFFF','kbd-mod':dark?'#2A2A2D':'#C9CDD3','kbd-text':dark?'#E8E8EA':'#202124'
+  });
+  return v;
+}
+
+/* ---------- icons ---------- */
+const sv = (size, vb, body, extra='') => `<svg width="${size}" height="${size}" viewBox="0 0 ${vb} ${vb}" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" ${extra}>${body}</svg>`;
+const line = (paths, size=22, sw=1.8) => sv(size, 24, paths.map(d=>`<path d="${d}"/>`).join(''), `stroke-width="${sw}"`);
+const CLOUD = 'M7 18a5 5 0 1 1 1-9.9A6 6 0 0 1 19.5 10 4 4 0 0 1 18 18H7z';
+function gear(){
+  const pts=[];const step=45;
+  for(let t=0;t<8;t++){const c=t*step;[[c-step*.2,9.6],[c+step*.2,9.6],[c+step*.32,7.4],[c+step*.68,7.4]].forEach(([d,r])=>{const a=d*Math.PI/180;pts.push([12+r*Math.cos(a),12+r*Math.sin(a)])})}
+  return pts.map((p,i)=>(i?'L':'M')+p[0].toFixed(2)+' '+p[1].toFixed(2)).join(' ')+'Z';
+}
+const I = {
+  settings:(s=22)=>line([gear(),'M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6z'],s),
+  search:(s=22)=>line(['M11 4.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13z','M16 16l4 4'],s),
+  plus:(s=26)=>line(['M12 5v14M5 12h14'],s,2.2),
+  check:(s=15)=>line(['M5 12.5l4.5 4.5L19 7.5'],s,2.4),
+  cycle:(s=22)=>line(['M5 12a7 7 0 0 1 12-4.9M19 5v4h-4','M19 12a7 7 0 0 1-12 4.9M5 19v-4h4'],s,2),
+  undo:(s=22)=>line(['M9 14L4 9l5-5','M4 9h10.5a5.5 5.5 0 0 1 0 11H11'],s,2),
+  back:(s=24)=>line(['M19 12H5M11 18l-6-6 6-6'],s,2),
+  chevron:(s=20)=>line(['M9 6l6 6-6 6'],s,2),
+  cloud:(s=22)=>line([CLOUD],s), cloudCheck:(s=22)=>line([CLOUD,'M10 13.5l1.6 1.6L15 11.7'],s),
+  theme:(s=22)=>line(['M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16z','M12 4v16','M12 8h3.5M12 12h8M12 16h3.5'],s),
+  themeAuto:(s=20)=>line(['M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16z','M12 4v16','M12 9h4.5M12 12h8M12 15h4.5'],s),
+  sun:(s=20)=>line(['M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8z','M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4l1.4-1.4M18 6l1.4-1.4'],s),
+  moon:(s=20)=>line(['M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z'],s),
+  surface:(s=22)=>line(['M8 4h8a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4z','M4 14h16'],s),
+  wallpaper:(s=16)=>line(['M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z','M4 16l4.5-4.5 3.5 3.5 2.5-2.5L20 18','M15.5 7a1.5 1.5 0 1 0 0 3a1.5 1.5 0 1 0 0-3z'],s),
+  lock:(s=22)=>line(['M8 11V8a4 4 0 0 1 8 0v3','M7.5 11h9A2.5 2.5 0 0 1 19 13.5v5a2.5 2.5 0 0 1-2.5 2.5h-9A2.5 2.5 0 0 1 5 18.5v-5A2.5 2.5 0 0 1 7.5 11z'],s),
+  scan:(s=26)=>line(['M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3','M8 8h3v3H8z','M13 13h3v3h-3z','M13 8h3v2M8 13v3h2'],s),
+  plusCircle:(s=26)=>line(['M12 3.5a8.5 8.5 0 1 0 0 17a8.5 8.5 0 1 0 0-17z','M12 8v8M8 12h8'],s),
+  power:(s=22)=>line(['M12 3v8M7 6.5a7 7 0 1 0 10 0'],s),
+  qr:(s=22)=>line(['M5 4h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z','M15 4h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z','M5 14h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1z','M14 14h2v2h-2zM18 18h2v2h-2zM14 18h2M18 14h2'],s),
+  copy:(s=22)=>line(['M10.5 8h7A2.5 2.5 0 0 1 20 10.5v7a2.5 2.5 0 0 1-2.5 2.5h-7A2.5 2.5 0 0 1 8 17.5v-7A2.5 2.5 0 0 1 10.5 8z','M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2'],s,2),
+  backChevron:(s=20)=>sv(s,20,'<path d="M12.5 4.5L7 10l5.5 5.5"/>','stroke-width="1.65"'),
+  more:(s=20)=>sv(s,20,'<circle cx="10" cy="4.8" r="1.35" fill="currentColor" stroke="none"/><circle cx="10" cy="10" r="1.35" fill="currentColor" stroke="none"/><circle cx="10" cy="15.2" r="1.35" fill="currentColor" stroke="none"/>'),
+  journal:(a,s=23)=>sv(s,20,`<path d="M6 13.8A4 4 0 0 1 14 13.8Z" fill="currentColor" fill-opacity="${a?.3:0}"/><path d="M3.2 13.8H16.8M10 4.2V6.3M5.1 6.7L6.5 8.1M14.9 6.7L13.5 8.1"/>`,'stroke-width="1.5"'),
+  tasks:(a,s=23)=>sv(s,20,`<circle cx="10" cy="10" r="6.8" fill="currentColor" fill-opacity="${a?.26:0}" stroke-opacity="${a?.45:.32}" stroke-width="1.45"/><path d="M10 3.2A6.8 6.8 0 1 1 3.695 12.547" stroke-width="1.7"/><path d="M7.2 10.2L9.1 12.1L12.9 8.1" stroke-width="1.55"/>`),
+  library:(a,s=23)=>sv(s,20,`<rect x="3.8" y="5.4" width="10.2" height="11.2" rx="2.4" fill="currentColor" fill-opacity="${a?.28:0}" stroke-width="1.5"/><path d="M7 5.4V4.3Q7 2.5 8.8 2.5H14.3Q16.1 2.5 16.1 4.3V13.3Q16.1 15.1 14.3 15.1H14" stroke-width="1.4"/>`),
+  searchEd:(a,s=18)=>sv(s,20,`<circle cx="9" cy="9" r="5.6" fill="currentColor" fill-opacity="${a?.24:0}" stroke-width="1.55"/><path d="M13.4 13.4L17 17" stroke-width="1.6"/>`),
+  pen:(s=24)=>sv(s,22,`<path d="M14.8 3.8L17.6 6.6L8.8 15.4L4.9 16.5L6 12.6Z" fill="currentColor" fill-opacity=".22" stroke-width="1.75"/><path d="M12.9 5.7L15.7 8.5" stroke-width="1.6"/><path d="M11.2 18.6H18.8" stroke-width="1.7"/>`),
+  indent:(out,s=18)=>sv(s,16,`<path d="M6 4H13.5M8 8H13.5M6 12H13.5"/><path d="${out?'M4.5 5.5L2 8L4.5 10.5':'M2 5.5L4.5 8L2 10.5'}"/>`,'stroke-width="1.4"'),
+  arrow:(up,s=17)=>sv(s,16,`<path d="M8 3.5V12.5"/><path d="${up?'M4.5 7L8 3.5L11.5 7':'M4.5 9L8 12.5L11.5 9'}"/>`,'stroke-width="1.45"'),
+  undoSmall:(s=17)=>sv(s,16,'<path d="M4.5 6.5H10A3 3 0 0 1 10 12.5H7.5"/><path d="M6.5 4L4 6.5L6.5 9"/>','stroke-width="1.4"'),
+};
+function arcPath(cx,cy,r,start,sweep){
+  if(sweep>=359.9) return `M${cx} ${cy-r}A${r} ${r} 0 1 1 ${cx-0.001} ${cy-r}`;
+  const a0=start*Math.PI/180,a1=(start+sweep)*Math.PI/180;
+  return `M${cx+r*Math.cos(a0)} ${cy+r*Math.sin(a0)}A${r} ${r} 0 ${sweep>180?1:0} 1 ${cx+r*Math.cos(a1)} ${cy+r*Math.sin(a1)}`;
+}
+function taskMark(state, size=16, progress=.5){
+  let b='';
+  if(state==='TODO') b=`<circle cx="8" cy="8" r="6.2" stroke="var(--t2)" stroke-width="1.4"/>`;
+  if(state==='DOING') b=`<circle cx="8" cy="8" r="6.2" stroke="var(--accent)" stroke-opacity=".28" stroke-width="1.6"/><path d="${arcPath(8,8,6.2,-90,360*Math.max(.12,Math.min(1,progress)))}" stroke="var(--accent)" stroke-width="1.8"/>`;
+  if(state==='WAITING') b=`<circle cx="8" cy="8" r="6.2" stroke="var(--t2)" stroke-width="1.35" stroke-dasharray="2.3 2.1"/><path d="M6.2 5.8V10.2M9.8 5.8V10.2" stroke="var(--t2)" stroke-width="1.35"/>`;
+  if(state==='DONE') b=`<circle cx="8" cy="8" r="6.8" fill="var(--done)"/><path d="M5 8.2L7.1 10.3L11.2 5.9" stroke="var(--surface)" stroke-width="1.8"/>`;
+  if(state==='CANCELED') b=`<circle cx="8" cy="8" r="6.2" stroke="var(--t3)" stroke-width="1.35"/><path d="M5.4 10.6L10.6 5.4" stroke="var(--t3)" stroke-width="1.35"/>`;
+  return `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" stroke-linecap="round" stroke-linejoin="round">${b}</svg>`;
+}
+function doneRing(state){
+  if(state==='DONE') return `<svg width="20" height="20" viewBox="0 0 20 20"><circle cx="10" cy="10" r="10" fill="var(--done)"/><path d="M6 10.4L9 13.2L14.4 7.6" stroke="var(--surface)" stroke-width="2" fill="none" stroke-linecap="round"/></svg>`;
+  return `<svg width="20" height="20" viewBox="0 0 20 20"><circle cx="10" cy="10" r="9.2" fill="none" stroke="var(--t3)" stroke-opacity=".45" stroke-width="1.6"/></svg>`;
+}
+
+/* ---------- data ---------- */
+const TODAY = new Date(2026,11,21);
+const iso = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+const fmtDay = d => d.toLocaleDateString('en-US',{weekday:'long',month:'short',day:'numeric'});
+const addDays = (d,n) => new Date(d.getFullYear(),d.getMonth(),d.getDate()+n);
+let uid = 1000;
+const B = (depth,text,task=null,extra={}) => ({id:'b'+(uid++),depth,text,task,collapsed:false,heading:false,...extra});
+
+const PAGES = [
+  {id:'j21',title:'Dec 21st, 2026',journal:iso(TODAY),blocks:[
+    B(0,'Morning pages — slept badly, but the [[Pith]] sync fix landed'),
+    B(0,'Ship Android settings redesign #pith','DOING'),
+    B(1,'Audit current screens','DONE'),
+    B(1,'Prototype a minimal version','DOING'),
+    B(1,'Port tokens to Compose','TODO'),
+    B(0,'Reading **Seeing Like a State** — ch. 3 on legibility'),
+    B(1,'Maps simplify to make things governable; same trap with ==dashboards=='),
+    B(0,'Call dentist about Thursday #errands','TODO'),
+    B(0,'Idea: `task_page` cursor could also drive the calendar view'),
+  ]},
+  {id:'j20',title:'Dec 20th, 2026',journal:iso(addDays(TODAY,-1)),blocks:[
+    B(0,'Long walk along the river, 9 km'),
+    B(0,'Water plants #home','DONE'),
+    B(0,'Notes from [[Weekly review]]'),
+    B(1,'Too many open loops on #work'),
+    B(1,'Hear back from Priya on the API contract #work','WAITING'),
+  ]},
+  {id:'j19',title:'Dec 19th, 2026',journal:iso(addDays(TODAY,-2)),blocks:[
+    B(0,'Fed the [[Sourdough]] starter, doubled in 6 h'),
+    B(0,'Book climbing gym #errands','CANCELED'),
+    B(0,'Started [[Reading list]] cleanup'),
+  ]},
+  {id:'pith',title:'Pith',props:[['type','project'],['status','active']],blocks:[
+    B(0,'Local-first block outliner. Rust core, native shells.'),
+    B(0,'Android',null,{heading:true}),
+    B(1,'Settings redesign #pith','DOING'),
+    B(1,'Port tokens to Compose #pith','TODO'),
+    B(1,'Keep the dock? Feels heavy next to the pen'),
+    B(0,'Sync',null,{heading:true}),
+    B(1,'Guided macOS sync setup #pith','DONE'),
+    B(1,'Invite links carry the server password when present'),
+  ],refs:[['j21','Dec 21st, 2026','Morning pages — slept badly, but the Pith sync fix landed'],['ideas','Ideas','Pith could export a weekly digest as Markdown']]},
+  {id:'weekly',title:'Weekly review',blocks:[
+    B(0,'Inbox to zero'),B(0,'Review [[Pith]] roadmap'),B(1,'Android parity with macOS by end of Jan'),B(0,'Plan next week',null,{collapsed:true}),B(1,'Mon: settings'),B(1,'Tue: tasks screen'),
+  ]},
+  {id:'sour',title:'Sourdough',blocks:[B(0,'Starter: 50 g flour, 50 g water, daily'),B(0,'Bake on Saturday #home','TODO'),B(0,'Hydration 72% felt right')]},
+  {id:'reading',title:'Reading list',doc:true,blocks:[B(0,'Seeing Like a State — James C. Scott'),B(0,'The Timeless Way of Building'),B(0,'A Pattern Language'),B(0,'Notes on the Synthesis of Form')]},
+  {id:'ideas',title:'Ideas',blocks:[B(0,'[[Pith]] could export a weekly digest as Markdown'),B(0,'Calendar heatmap? Probably not — no streaks'),B(0,'Draft a talk on local-first #work','TODO')]},
+  {id:'travel',title:'Travel 2027',blocks:[B(0,'Lisbon in April'),B(0,'Renew passport #errands','TODO')]},
+];
+const TAGS = ['pith','work','errands','home'];
+const WRITTEN = [1,2,4,8,9,10,14,15,16,17,19,20,21];
+const OTHER_PREVIEW = ['Standup notes, nothing blocking','Fixed the flaky sync test','Grocery run #home'];
+
+const S = {
+  theme:'dark', surface:'warm', accent:'AMBER', wallpaper:false,
+  tab:'JOURNAL', lib:'JOURNALS', overlay:null, pageId:null, zoomId:null, settings:'MAIN',
+  syncOn:true, trees:2, editing:false, focusId:null, sheet:null, sheetTarget:null,
+  tag:null, filter:'ALL', search:'', cal:iso(TODAY), audit:false, history:[], snack:null,
+  undoVisible:false, lastChange:null, dockHidden:false
+};
+
+const pageById = id => PAGES.find(p=>p.id===id);
+const pageByTitle = t => PAGES.find(p=>p.title.toLowerCase()===t.toLowerCase());
+const journalPages = () => PAGES.filter(p=>p.journal).sort((a,b)=>b.journal.localeCompare(a.journal));
+function findBlock(id){for(const p of PAGES){const i=p.blocks.findIndex(b=>b.id===id);if(i>=0)return {page:p,i,block:p.blocks[i]}}return null}
+function hasChildren(blocks,i){return i+1<blocks.length&&blocks[i+1].depth>blocks[i].depth}
+function descendants(blocks,i){const out=[];for(let j=i+1;j<blocks.length&&blocks[j].depth>blocks[i].depth;j++)out.push(blocks[j]);return out}
+function visibleBlocks(blocks){const out=[];let hideBelow=null;blocks.forEach((b,i)=>{if(hideBelow!==null){if(b.depth>hideBelow)return;hideBelow=null}out.push({b,i});if(b.collapsed&&hasChildren(blocks,i))hideBelow=b.depth});return out}
+function tagsOf(blocks,i){const tags=new Set();let d=blocks[i].depth;(blocks[i].text.match(/#(\w+)/g)||[]).forEach(t=>tags.add(t.slice(1)));for(let j=i-1;j>=0&&d>0;j--){if(blocks[j].depth<d){(blocks[j].text.match(/#(\w+)/g)||[]).forEach(t=>tags.add(t.slice(1)));d=blocks[j].depth}}return tags}
+function plain(text){return text.replace(/\[\[([^\]]+)\]\]/g,'$1').replace(/\*\*([^*]+)\*\*/g,'$1').replace(/==([^=]+)==/g,'$1').replace(/`([^`]+)`/g,'$1')}
+const esc = s => s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+
+function runs(text){
+  let h = esc(text);
+  h = h.replace(/`([^`]+)`/g,'<code>$1</code>');
+  h = h.replace(/\*\*([^*]+)\*\*/g,'<b style="font-weight:600">$1</b>');
+  h = h.replace(/==([^=]+)==/g,'<mark>$1</mark>');
+  h = h.replace(/\[\[([^\]]+)\]\]/g,(m,t)=>`<span class="lnk" data-act="link" data-v="${t}">[[${t}]]</span>`);
+  h = h.replace(/(^|\s)#(\w+)/g,(m,s,t)=>`${s}<span class="tag" data-act="tag" data-v="${t}">#${t}</span>`);
+  return h;
+}
+
+function allTasks(){
+  const out=[];
+  for(const p of PAGES) p.blocks.forEach((b,i)=>{ if(b.task) out.push({b,p,tags:tagsOf(p.blocks,i),source:p.journal?fmtDay(new Date(p.journal+'T00:00')).replace(/^\w+, /,''):p.title}) });
+  return out;
+}
+function tagCounts(tag){
+  const c={TODO:0,DOING:0,WAITING:0,DONE:0,CANCELED:0};
+  allTasks().filter(t=>!tag||t.tags.has(tag)).forEach(t=>c[t.b.task]++);
+  return c;
+}
+
+/* ---------- navigation ---------- */
+function snapshot(){return {overlay:S.overlay,pageId:S.pageId,zoomId:S.zoomId,tab:S.tab}}
+function go(next){S.history.push(snapshot());Object.assign(S,next);S.editing=false;S.focusId=null;render()}
+function back(){
+  if(S.sheet){S.sheet=null;return render()}
+  if(S.editing){S.editing=false;S.focusId=null;return render()}
+  if(S.overlay==='settings'&&S.settings!=='MAIN'){S.settings=PARENT[S.settings];return render()}
+  if(S.history.length){Object.assign(S,S.history.pop());return render()}
+  if(S.tab!=='JOURNAL'){S.tab='JOURNAL';return render()}
+}
+const PARENT={SYNC:'MAIN',MAIN:'MAIN'};
+function openPageTitle(t){let p=pageByTitle(t);if(!p){p={id:'p'+(uid++),title:t,blocks:[]};PAGES.push(p)}go({overlay:'page',pageId:p.id,zoomId:null})}
+function snack(msg,undo=false){S.snack={msg,undo,key:Date.now()};render();clearTimeout(snack.t);snack.t=setTimeout(()=>{S.snack=null;render()},3200)}
+
+/* ---------- render: chrome ---------- */
+function statusBar(){
+  return `<div class="statusbar"><span>12:30</span><i class="cam"></i><span class="sys">
+  <svg width="16" height="12" viewBox="0 0 16 12" fill="currentColor"><path d="M8 11.5L.5 3.6a10.6 10.6 0 0 1 15 0z"/></svg>
+  <svg width="16" height="12" viewBox="0 0 16 12" fill="currentColor"><path d="M15 .5v11H.5z"/></svg>
+  <svg width="22" height="12" viewBox="0 0 22 12"><rect x=".5" y=".5" width="18" height="11" rx="3" fill="none" stroke="currentColor" opacity=".5"/><rect x="2" y="2" width="12" height="8" rx="1.6" fill="currentColor"/><rect x="19.5" y="4" width="1.6" height="4" rx=".8" fill="currentColor" opacity=".5"/></svg></span></div>`;
+}
+function treeBadge(initial,index,size){
+  const keys=['AMBER','TERRACOTTA','SAGE','COBALT','PLUM'];const p=PALETTES[keys[index%5]];const dark=S.theme==='dark';
+  return `<span style="width:${size}px;height:${size}px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:${dark?p.dC:p.lC};color:${dark?p.dOC:p.lOC};font-weight:600;font-size:${Math.round(size*.46)}px">${initial}</span>`;
+}
+function mainHeader(){
+  const isTasks=S.tab==='TASKS';
+  let title, sub='';
+  if(S.tab==='JOURNAL'){title='Today';sub=fmtDay(TODAY)}
+  if(isTasks) title='Tasks';
+  if(S.tab==='LIBRARY'){title='Library';sub=`${PAGES.length} pages`}
+  const right = `${isTasks?`<span class="ibtn" data-act="search">${I.search()}</span>`:''}${S.trees>1?`<span class="ibtn" data-act="settings">${treeBadge('M',0,30)}</span>`:`<span class="ibtn" data-act="settings" data-issue="14">${I.settings()}</span>`}`;
+  return `<div class="hdr" id="hdr" data-issue="1"><div><div class="hdr-title" id="hdrTitle" data-issue="${isTasks?'':'3'}">${title}</div>${sub?`<div class="hdr-sub" id="hdrSub">${sub}</div>`:''}</div><div class="hdr-actions">${right}</div></div>${isTasks?'':'<div class="divider"></div>'}`;
+}
+function subHeader(title){
+  return `<div class="sub-hdr" data-issue="2"><div class="l"><span class="ibtn" data-act="back">${I.backChevron()}</span>${title?`<span class="t">${esc(title)}</span>`:''}</div>${S.overlay==='search'?'':`<span class="ibtn" data-act="pagemore">${I.more()}</span>`}</div><div class="divider"></div>`;
+}
+
+/* ---------- render: blocks ---------- */
+function blockRow(p,i,b,depthOffset=0){
+  const blocks=p.blocks, kids=hasChildren(blocks,i), focused=S.focusId===b.id;
+  const depth=b.depth-depthOffset;
+  let guides=''; for(let d=0;d<Math.min(depth,8);d++) guides+='<span class="guide"></span>';
+  let mark;
+  if(b.task){const ds=descendants(blocks,i).filter(x=>x.task);const prog=ds.length?ds.filter(x=>x.task==='DONE').length/ds.length:(b.task==='DOING'?.5:b.task==='DONE'?1:0);mark=taskMark(b.task,16,prog)}
+  else{const col=b.collapsed&&kids;mark=`${col?'<i class="halo"></i>':''}<i class="dot ${col?'collapsed':kids?'parent':''}" style="position:relative"></i>`}
+  let count='';
+  if(b.task){const ds=descendants(blocks,i).filter(x=>x.task);if(ds.length)count=`  <span class="count">${ds.filter(x=>x.task==='DONE').length}/${ds.length}</span>`}
+  const closed=b.task==='DONE'||b.task==='CANCELED';
+  const text = focused
+    ? `<textarea class="editor ${b.heading?'heading':''}" rows="1" data-edit="${b.id}">${esc(b.text)}</textarea>`
+    : `<div class="btext ${b.heading?'heading':''} ${closed?'closed':''}" data-act="blocktext" data-id="${b.id}">${runs(b.text)}${count}</div>`;
+  return `<div class="block ${focused?'focused':''}" data-block="${b.id}">${guides}<span class="bul" data-act="bullet" data-id="${b.id}">${mark}</span>${text}</div>`;
+}
+function journalScreen(){
+  const days = journalPages();
+  let h = `<div class="scroll" data-scroll="journal" id="jscroll"><div class="blocks">`;
+  days.forEach((p,k)=>{
+    const d=new Date(p.journal+'T00:00');
+    if(k>0){const t=k===1?'Yesterday':fmtDay(d);h+=`<div data-day="${k}" data-title="${t}" data-sub="${fmtDay(d)}"><div class="daysep"></div><div class="daytitle" data-issue="3">${t}</div></div>`}
+    if(k===0&&!p.blocks.length) h+=`<div class="hint" data-act="write" data-issue="13">Tap the pen to start writing today…</div>`;
+    visibleBlocks(p.blocks).forEach(({b,i})=>h+=blockRow(p,i,b));
+    if(k===0) h+=`<div style="height:52px" data-act="${S.editing?'write':''}"></div>`;
+  });
+  return h+`</div></div>`;
+}
+function pageScreen(){
+  const p=pageById(S.pageId);
+  let blocks=p.blocks.map((b,i)=>({b,i})), zoomBlock=null, offset=0;
+  if(S.zoomId){const zi=p.blocks.findIndex(b=>b.id===S.zoomId);zoomBlock=p.blocks[zi];offset=zoomBlock.depth+1;blocks=descendants(p.blocks,zi).map(b=>({b,i:p.blocks.indexOf(b)}))}
+  let h=`<div class="scroll" data-scroll="page-${p.id}"><div class="page">`;
+  h+=`<div class="ptitle ${zoomBlock?'zoom':''}"><h1 data-issue="3">${esc(zoomBlock?plain(zoomBlock.text):p.title)}</h1><p>${zoomBlock?'Zoomed block':p.journal?fmtDay(new Date(p.journal+'T00:00')):`${p.blocks.length} blocks`}</p></div>`;
+  if(!zoomBlock&&p.props) h+=`<div class="props">${p.props.map(([k,v])=>`<span class="prop"><span class="k">${k}:: </span><span class="v">${v}</span></span>`).join('')}</div>`;
+  if(p.doc&&!zoomBlock){h+=`<div class="prose">${esc(p.blocks.map(b=>plain(b.text)).join('\n'))}</div>`}
+  else{
+    if(!blocks.length) h+=`<div class="hint" style="padding:14px 4px" data-act="write" data-issue="13">${zoomBlock?'Tap here to add notes under this block…':'Tap here to start writing…'}</div>`;
+    const vis=new Set(visibleBlocks(p.blocks).map(x=>x.b.id));
+    blocks.filter(x=>vis.has(x.b.id)||zoomBlock).forEach(({b,i})=>h+=blockRow(p,i,b,offset));
+    h+=`<div style="height:48px"></div>`;
+  }
+  if(!zoomBlock&&p.refs){h+=`<div class="reflabel" data-issue="7">Linked references · ${p.refs.length}</div>`;p.refs.forEach(([id,t,s])=>h+=`<div class="refcard" data-act="open" data-v="${id}" data-issue="4"><b>${t}</b><span>${esc(s)}</span></div>`)}
+  return h+`</div></div>`;
+}
+
+/* ---------- render: tasks ---------- */
+function tasksScreen(){
+  const counts=tagCounts(S.tag);
+  let list=allTasks().filter(t=>!S.tag||t.tags.has(S.tag));
+  if(S.filter!=='ALL') list=list.filter(t=>t.b.task===S.filter);
+  let h=`<div class="tasks"><div class="chips" data-issue="6">`;
+  h+=`<span class="chip ${!S.tag?'on':''}" data-act="tagchip" data-v="">${!S.tag?I.check():''}All</span>`;
+  TAGS.forEach(t=>h+=`<span class="chip ${S.tag===t?'on':''}" data-act="tagchip" data-v="${t}">${S.tag===t?I.check():''}#${t}</span>`);
+  h+=`</div><div class="wrap">`;
+  if(!list.length) h+=`<div class="empty-center" data-issue="13">Nothing here</div>`;
+  else{
+    h+=`<div class="scroll" data-scroll="tasks" id="tscroll"><div class="tlist">`;
+    list.forEach((t,k)=>{
+      const st=t.b.task, done=st==='DONE', markInstead=S.filter==='ALL'&&st!=='DONE'&&st!=='TODO';
+      h+=`<div class="trow ${k===0?'first':''} ${k===list.length-1?'last':''}" ${k===0?'data-issue="9"':''}><div class="under">${I.cycle()}</div>
+      <div class="fg" data-act="taskrow" data-id="${t.b.id}" data-page="${t.p.id}"><span class="ring" data-act="ring" data-id="${t.b.id}">${markInstead?taskMark(st,20):doneRing(st)}</span>
+      <div class="tcol"><span class="tt ${done?'done':''}">${esc(plain(t.b.text))}</span><span class="ts">${esc(t.source)}</span></div></div></div>`;
+    });
+    h+=`</div></div>`;
+  }
+  const opts=[['ALL',null],['TODO','TODO'],['DOING','DOING'],['WAITING','WAITING'],['DONE','DONE']];
+  const total=Object.values(counts).reduce((a,b)=>a+b,0);
+  h+=`<div class="tgrad"></div><div class="pillrow" id="pillrow" style="bottom:calc(var(--nav-h) + ${S.dockHidden?14:92}px)"><div class="spill" data-issue="6">`;
+  opts.forEach(([f,st])=>h+=`<span class="sopt ${S.filter===f?'on':''}" data-act="filter" data-v="${f}">${st?taskMark(st,17):'<span class="all">All</span>'}<span>${st?counts[st]:total}</span></span>`);
+  h+=`</div>${S.undoVisible?`<span class="undo" data-act="undo" data-issue="11">${I.undo()}</span>`:''}</div></div></div>`;
+  return h;
+}
+
+/* ---------- render: library ---------- */
+function libraryScreen(){
+  const tabs=[['JOURNALS','Journals'],['PAGES','Pages'],['TAGS','Tags']];
+  let h=`<div class="lib"><div class="gtabs" data-issue="6"><div class="row" id="gtabs">${tabs.map(([k,l])=>`<span class="gtab ${S.lib===k?'on':''}" data-act="lib" data-v="${k}">${l}</span>`).join('')}<i class="gind" id="gind"></i></div><div class="line"></div></div><div style="position:relative;flex:1">`;
+  if(S.lib==='JOURNALS'){
+    const sel=new Date(S.cal+'T00:00');const y=sel.getFullYear(),m=sel.getMonth();
+    const first=new Date(y,m,1);const lead=(first.getDay()+6)%7;const len=new Date(y,m+1,0).getDate();
+    const cells=[];for(let i=0;i<lead;i++)cells.push(null);for(let d=1;d<=len;d++)cells.push(new Date(y,m,d));
+    h+=`<div class="scroll" data-scroll="cal"><div class="cal"><div class="calhead"><b>${first.toLocaleDateString('en-US',{month:'long',year:'numeric'})}</b>${S.cal!==iso(TODAY)?'<span data-act="caltoday">Today</span>':''}</div>`;
+    h+=`<div class="dows">${['M','T','W','T','F','S','S'].map(d=>`<span>${d}</span>`).join('')}</div>`;
+    for(let r=0;r<cells.length;r+=7){
+      h+=`<div class="week">`;
+      for(let c=0;c<7;c++){const d=cells[r+c];
+        if(!d){h+=`<div class="cell"></div>`;continue}
+        const key=iso(d),selD=key===S.cal,w=d.getMonth()===11&&WRITTEN.includes(d.getDate()),fut=d>TODAY,today=key===iso(TODAY);
+        h+=`<div class="cell"><span class="day ${w?'w':''} ${selD?'sel':''} ${fut?'fut':''}" data-act="calday" data-v="${key}" ${selD?'data-issue="8"':''}>${d.getDate()}${today?'<i class="today"></i>':''}</span></div>`;
+      }
+      h+=`</div>`;
+    }
+    const jp=PAGES.find(p=>p.journal===S.cal);
+    let lines=jp?jp.blocks.filter(b=>b.depth===0).map(b=>plain(b.text)):(WRITTEN.includes(sel.getDate())&&sel<=TODAY?OTHER_PREVIEW:[]);
+    h+=`<div class="preview" data-act="calopen" data-issue="4"><b>${fmtDay(sel)}</b>${lines.length?lines.slice(0,3).map(l=>`<p>• ${esc(l)}</p>`).join(''):'<div class="none">No notes yet. Tap to open.</div>'}</div></div></div>`;
+  }
+  if(S.lib==='PAGES'){
+    h+=`<div class="scroll"><div class="lrows">${PAGES.filter(p=>!p.journal).map((p,k)=>`<div class="lrow" data-act="open" data-v="${p.id}" ${k===0?'data-issue="9"':''}><span class="n">${esc(p.title)}</span><span class="m">${p.blocks.length}</span></div>`).join('')}</div></div>`;
+  }
+  if(S.lib==='TAGS'){
+    h+=`<div class="scroll"><div class="lrows">${TAGS.map(t=>{const c=tagCounts(t);const open=c.TODO+c.DOING+c.WAITING;const tot=open+c.DONE;return `<div class="lrow" data-act="tag" data-v="${t}"><span class="n">${taskMark(open?'DOING':'DONE',16,tot?c.DONE/tot:0)}#${t}</span><span class="m ${c.DOING?'acc':''}">${open} open</span></div>`}).join('')}</div></div>`;
+  }
+  return h+`</div></div>`;
+}
+
+/* ---------- render: search ---------- */
+function searchScreen(){
+  const q=S.search.trim();
+  let h=`<div style="position:absolute;inset:0;display:flex;flex-direction:column"><div class="sfield">${'<span style="color:var(--t3);display:flex">'+I.searchEd(false)+'</span>'}<input id="sinput" placeholder="Pages, blocks, #tags…" value="${esc(S.search)}" />${q?'<span class="x" data-act="sclear">×</span>':''}</div><div style="position:relative;flex:1"><div class="scroll"><div class="sres">`;
+  if(!q){
+    h+=`<div class="slabel" data-issue="7">Recent</div>`;
+    PAGES.slice(0,12).forEach((p,k)=>h+=`<div class="srow" data-act="open" data-v="${p.id}" ${k===0?'data-issue="9"':''}><span style="color:var(--t3);display:flex">${p.journal?I.journal(false,16):I.library(false,16)}</span>${esc(p.title)}</div>`);
+  } else {
+    const re=new RegExp(`(${q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')})`,'ig');
+    const hl=s=>esc(s).replace(re,'<em>$1</em>');
+    PAGES.filter(p=>p.title.toLowerCase().includes(q.toLowerCase())).forEach(p=>h+=`<div class="hit" data-act="open" data-v="${p.id}"><span class="ic" style="color:var(--t3)">${p.journal?I.journal(false,15):I.library(false,15)}</span><div class="bd"><div class="tx">${hl(p.title)}</div>${p.refs?`<div class="sb">${p.refs.length} backlinks</div>`:''}</div></div>`);
+    PAGES.forEach(p=>p.blocks.filter(b=>plain(b.text).toLowerCase().includes(q.toLowerCase())).slice(0,3).forEach(b=>h+=`<div class="hit" data-act="open" data-v="${p.id}"><span class="ic"><i class="dot"></i></span><div class="bd"><div class="tx">${hl(plain(b.text))}</div><div class="sb">${esc(p.title)}</div></div></div>`));
+    h+=`<div class="create" data-act="create">Create "${esc(q)}"</div>`;
+  }
+  return h+`</div></div></div></div>`;
+}
+
+/* ---------- render: settings ---------- */
+function gi(pos,inner,attrs=''){return `<div class="gitem ${pos}" ${attrs}>${inner}</div>`}
+function pos(i,n){return n===1?'first last':i===0?'first':i===n-1?'last':''}
+function li({title,detail,icon,iconStyle='',trailing='',dot,mono,titleColor}){
+  return `<div class="li ${detail?'two':''}">${icon?`<span class="badge ${iconStyle}" data-issue="8">${icon}</span>`:''}<div class="body"><div class="h" ${titleColor?`style="color:${titleColor}"`:''}>${title}</div>${detail?`<div class="d ${mono?'mono':''}">${dot?`<i class="sdot" style="background:${dot}"></i>`:''}${detail}</div>`:''}</div>${trailing}</div>`;
+}
+function settingsScreen(){
+  const titles={MAIN:'Settings',SYNC:S.syncOn?'Sync':'Sync your notes'};
+  let body='';
+  if(S.settings==='MAIN'){
+    const trees=S.trees>1?[['My notes','On this phone',true],['Work','Synced',false]]:[['My notes',S.syncOn?'Synced':'On this phone',true]];
+    body+=`<div class="spage"><div class="slab" data-issue="7">Trees</div><div class="group">`;
+    trees.forEach(([n,d,a],k)=>body+=gi(pos(k,trees.length+1)+(a?' active-tree':''),`<div class="li two">${treeBadge(n[0],k,40)}<div class="body"><div class="h">${n}</div><div class="d">${d}</div></div>${a?`<span style="color:var(--accent);display:flex">${I.check(22)}</span>`:''}</div>`,`data-act="tree"`));
+    body+=gi('last',li({title:'Add a tree',icon:I.plus(22)}),'data-act="addtree"');
+    body+=`</div><div class="gap24"></div><div class="slab">Sync</div><div class="group">`;
+    body+=gi('first last',li({title:'Sync',detail:S.syncOn?'Synced 2 min ago':'Off',dot:S.syncOn?'var(--done)':'var(--t3)',icon:S.syncOn?I.cloudCheck():I.cloud(),iconStyle:'acc',trailing:`<span style="color:var(--t3);display:flex">${I.chevron()}</span>`}),'data-act="sroute" data-v="SYNC" data-issue="9"');
+    body+=`</div><div class="gap24"></div><div class="slab">Appearance</div><div class="group">`;
+    body+=gi('first',li({title:'Theme',icon:I.theme(),trailing:`<span class="ttoggle" data-issue="6">${[['system',I.themeAuto()],['light',I.sun()],['dark',I.moon()]].map(([m,ic])=>`<span class="${S.theme===m?'on':''}" data-act="theme" data-v="${m}">${ic}</span>`).join('')}</span>`}));
+    body+=gi('',li({title:'Warm tones',icon:I.surface(),trailing:`<span class="switch ${S.surface==='warm'?'on':''}"><i></i></span>`}),'data-act="warm"');
+    const sw=Object.entries(PALETTES).map(([k,p])=>{const on=!S.wallpaper&&S.accent===k;const c=S.theme==='dark'?p.dA:p.lA;return `<span class="sw" data-act="accent" data-v="${k}" style="border-color:${on?c:'transparent'}"><i style="background:${c}">${on?I.check():''}</i></span>`}).join('');
+    const wc=S.theme==='dark'?WALLPAPER.dA:WALLPAPER.lA;
+    body+=gi('last',`<div class="accent"><div class="top"><b>Accent</b><span>${S.wallpaper?'Wallpaper':PALETTES[S.accent].label}</span></div><div class="swatches"><span class="sw" data-act="wallpaper" style="border-color:${S.wallpaper?wc:'transparent'}"><i style="background:${wc}">${I.wallpaper()}</i></span>${sw}</div></div>`);
+    body+=`</div></div><div class="footer">pith 0.4.0</div>`;
+  }
+  if(S.settings==='SYNC'&&!S.syncOn){
+    body+=`<div class="flow"><div class="flowbody">Encrypted on your phone. Your server can't read them.</div><div class="hero" data-issue="8"><i>${I.lock(32)}</i></div><div class="group" style="padding:0">`;
+    body+=gi('first primary',`<div class="choice primary">${I.scan()}<div><b>Scan QR code</b><span>From a device that already syncs</span></div></div>`,'data-act="syncon"');
+    body+=gi('last',`<div class="choice"><span style="color:var(--accent);display:flex">${I.plusCircle()}</span><div><b>Set up sync</b><span>This is my first device</span></div></div>`,'data-act="syncon"');
+    body+=`</div><span class="textbtn">Enter manually</span></div>`;
+  }
+  if(S.settings==='SYNC'&&S.syncOn){
+    body+=`<div class="spage"><div class="statuscard" data-issue="4"><div class="r"><span class="c">${I.cloudCheck(26)}</span><div><b>Up to date</b><span>Synced 2 min ago</span></div></div><div class="pbtn" data-act="syncnow">Sync now</div></div>`;
+    body+=`<div class="gap24"></div><div class="slab">Devices</div><div class="group">${gi('first',li({title:'Add a device',icon:I.qr(),iconStyle:'acc'}))}${gi('last',li({title:'Pixel 9',detail:'This phone'}))}</div>`;
+    body+=`<div class="gap24"></div><div class="slab">Connection</div><div class="group">${gi('first',li({title:'Server',detail:'sync.example.com'}))}${gi('',li({title:'Recovery key',detail:'Tap to show',trailing:`<span style="color:var(--t2);display:flex">${I.lock()}</span>`}))}${gi('last',li({title:'Graph ID',detail:'g_7f3a9c21e4',mono:true}))}</div>`;
+    body+=`<div class="gap24"></div><div class="group">${gi('first last',li({title:'Turn off sync',icon:I.power(),iconStyle:'dan',titleColor:'var(--danger)'}),'data-act="turnoff"')}</div></div>`;
+  }
+  return `<div class="settings"><div class="appbar" id="appbar" data-issue="2"><span class="nav" data-act="back">${I.back()}</span><span class="ttl" data-issue="3">${titles[S.settings]}</span></div><div class="sbody"><div class="scroll" id="sscroll" data-scroll="settings-${S.settings}">${body}</div></div></div>`;
+}
+
+/* ---------- render: overlays ---------- */
+function dockHtml(){
+  const tabs=[['JOURNAL','Journal','journal'],['TASKS','Tasks','tasks'],['LIBRARY','Library','library']];
+  const idx=tabs.findIndex(t=>t[0]===S.tab);
+  const counts=tagCounts(null);
+  return `<div class="dock" data-issue="6"><i class="pillbg" style="transform:translateX(${idx*66}px)"></i>${tabs.map(([k,l,ic])=>`<span class="dslot ${S.tab===k?'on':''}" data-act="tab" data-v="${k}">${I[ic](S.tab===k)}<span class="lbl">${l}</span>${k==='TASKS'&&counts.DOING&&S.tab!=='TASKS'?'<i class="pip"></i>':''}</span>`).join('')}</div><span class="fab" data-act="${S.tab==='TASKS'?'addtask':'write'}" data-issue="11">${S.tab==='TASKS'?I.plus():I.pen()}</span>`;
+}
+function imeHtml(){
+  const f=findBlock(S.focusId);const text=f?f.block.text:'';
+  return `<div class="ime"><div class="sugg" id="sugg" style="display:none"></div><div class="acc-bar"><div class="tools">
+  <span class="abtn" data-act="outdent">${I.indent(true)}</span><span class="abtn" data-act="indent">${I.indent(false)}</span>
+  <span class="abtn" data-act="up">${I.arrow(true)}</span><span class="abtn" data-act="down">${I.arrow(false)}</span>
+  <span class="abtn" data-act="toggletask">${taskMark('TODO',16)}</span><span class="atxt" data-act="ins" data-v="[[">[[</span><span class="atxt" data-act="ins" data-v="#">#</span>
+  <span class="abtn" data-act="noop">${I.undoSmall()}</span></div><span class="done-btn" data-act="donediting">Done</span></div>
+  <div class="kbd">${['qwertyuiop','asdfghjkl','⇧zxcvbnm⌫'].map(r=>`<div class="kr">${[...r].map(c=>`<span class="k ${'⇧⌫'.includes(c)?'m':''}">${c}</span>`).join('')}</div>`).join('')}<div class="kr"><span class="k m">?123</span><span class="k">,</span><span class="k w"></span><span class="k">.</span><span class="k m">↵</span></div></div></div>`;
+}
+let lastSheetKey=null;
+function sheetHtml(){
+  if(!S.sheet){lastSheetKey=null;return ''}
+  const key=S.sheet+(S.sheetTarget||'');const enter=key!==lastSheetKey?'enter':'';lastSheetKey=key;
+  if(S.sheet==='turnoff') return `<div class="scrim ${enter}" data-act="closesheet"></div><div class="dialog ${enter}"><div class="di">${I.power()}</div><h3>Turn off sync?</h3><p>Your notes stay on this phone. Other devices keep syncing.</p><div class="btns"><span style="color:var(--accent)" data-act="closesheet">Cancel</span><span style="color:var(--danger)" data-act="syncoff">Turn off</span></div></div>`;
+  let inner='';
+  if(S.sheet==='task'){
+    const f=findBlock(S.sheetTarget);const cur=f&&f.block.task;
+    inner=`<div class="in"><div class="st" data-issue="12">Task status</div>${[['TODO','To do'],['DOING','In progress'],['WAITING','Waiting'],['DONE','Done'],['CANCELED','Canceled']].map(([s,l],k)=>`<div class="srow2" data-act="setstatus" data-v="${s}" ${k===0?'data-issue="9"':''}><span class="l">${taskMark(s,18)}${l}</span>${cur===s?'<span class="tr">Active</span>':''}</div>`).join('')}<div class="srow2 danger" data-act="setstatus" data-v="">Clear task</div></div>`;
+  }
+  if(S.sheet==='page'){
+    const p=pageById(S.pageId);
+    inner=`<div class="in"><div class="st" data-issue="12">${esc(p.title)}</div><div class="srow2" data-act="editpage">Edit page</div><div class="srow2" data-act="fav">${p.fav?'Remove from Favorites':'Add to Favorites'}</div>${p.journal?'':`<div class="srow2" data-act="docmode">${p.doc?'Switch to Outline view':'Switch to Document view'}</div>`}</div>`;
+  }
+  if(S.sheet==='addtree'){
+    inner=`<div class="in g"><div class="st big" data-issue="12">Add a tree</div><div class="group" style="padding:0">${gi('first',li({title:'Join a synced tree',detail:'Scan a QR code',icon:I.scan(22),iconStyle:'acc'}))}${gi('last',li({title:'New tree',detail:'Start empty',icon:I.plus(22)}))}</div></div>`;
+    return `<div class="scrim ${enter}" data-act="closesheet"></div><div class="sheet high ${enter}"><div class="handle"><i></i></div>${inner}</div>`;
+  }
+  return `<div class="scrim ${enter}" data-act="closesheet"></div><div class="sheet ${enter}"><div class="handle"><i></i></div>${inner}</div>`;
+}
+function snackHtml(){
+  if(!S.snack) return '';
+  const isTasks=S.tab==='TASKS'&&!S.overlay, dock=showDock();
+  const b=isTasks&&dock?146:isTasks?70:dock?86:64;
+  return `<div class="snack" style="bottom:calc(var(--nav-h) + ${b}px)" data-issue="11"><span>${esc(S.snack.msg)}</span>${S.snack.undo?'<b data-act="undo">Undo</b>':''}</div>`;
+}
+const showDock=()=>!S.overlay&&!S.editing&&!S.focusId;
+
+/* ---------- render ---------- */
+const screen=document.getElementById('screen');
+function saveScroll(){const m={};screen.querySelectorAll('[data-scroll]').forEach(e=>m[e.dataset.scroll]=e.scrollTop);return m}
+function render(){
+  const scrolls=saveScroll();
+  const v=themeVars();Object.entries(v).forEach(([k,val])=>screen.style.setProperty('--'+k,val));
+  const isTasks=S.tab==='TASKS'&&!S.overlay;
+  const rootBg=(S.overlay==='settings'||isTasks)?'surface':'low';
+  let content='';
+  if(S.overlay==='settings') content=settingsScreen();
+  else if(S.overlay==='search') content=searchScreen();
+  else if(S.overlay==='page') content=pageScreen();
+  else content={JOURNAL:journalScreen,TASKS:tasksScreen,LIBRARY:libraryScreen}[S.tab]();
+  let header='';
+  if(S.overlay!=='settings'){
+    if(S.overlay==='search') header=subHeader('Search');
+    else if(S.overlay==='page') header=subHeader(S.zoomId?pageById(S.pageId).title:null);
+    else header=mainHeader();
+  }
+  const dock=showDock()&&!(isTasks&&S.dockHidden);
+  screen.innerHTML=`<div class="app" style="background:var(--${rootBg})">${statusBar()}<div class="pull" id="pull">${I.searchEd(true,15)}<span id="pulltxt">Pull to search</span></div>${header}<div class="content">${content}</div></div>
+  <div class="dockgrad" style="opacity:${dock?1:0}"></div><div class="dockwrap ${dock?'':'hidden'}" id="dockwrap">${dockHtml()}</div>
+  ${S.editing&&S.focusId?imeHtml():''}${snackHtml()}${sheetHtml()}<div class="navbar"><i></i></div><div class="audit" id="audit"></div>`;
+  screen.querySelectorAll('[data-scroll]').forEach(e=>{if(scrolls[e.dataset.scroll]!=null)e.scrollTop=scrolls[e.dataset.scroll]});
+  afterRender();
+  renderPanel();
+}
+function afterRender(){
+  const gind=document.getElementById('gind');
+  if(gind){const on=screen.querySelector('.gtab.on');gind.style.left=on.offsetLeft+'px';gind.style.width=on.offsetWidth+'px'}
+  const js=document.getElementById('jscroll');
+  if(js){js.addEventListener('scroll',()=>{const top=js.getBoundingClientRect().top;let t='Today',s=fmtDay(TODAY);js.querySelectorAll('[data-day]').forEach(d=>{if(d.getBoundingClientRect().top-top<0){t=d.dataset.title;s=d.dataset.sub}});const ht=document.getElementById('hdrTitle'),hs=document.getElementById('hdrSub');if(ht&&ht.textContent!==t){ht.textContent=t;hs.textContent=s}placeAudit()})}
+  const ts=document.getElementById('tscroll');
+  if(ts){let last=ts.scrollTop;const hdr=document.getElementById('hdr');if(ts.scrollTop>8)hdr.classList.add('compact');ts.addEventListener('scroll',()=>{hdr.classList.toggle('compact',ts.scrollTop>8);const d=ts.scrollTop-last;last=ts.scrollTop;if(Math.abs(d)>6){const hide=d>0;if(hide!==S.dockHidden){S.dockHidden=hide;document.getElementById('dockwrap').classList.toggle('hidden',hide);screen.querySelector('.dockgrad').style.opacity=hide?0:1;document.getElementById('pillrow').style.bottom=`calc(var(--nav-h) + ${hide?14:92}px)`}}placeAudit()})}
+  const ss=document.getElementById('sscroll');
+  if(ss){const ab=document.getElementById('appbar');const upd=()=>{ab.style.setProperty('--p',Math.min(1,ss.scrollTop/88))};upd();ss.addEventListener('scroll',()=>{upd();placeAudit()})}
+  const si=document.getElementById('sinput');
+  if(si){si.addEventListener('input',()=>{S.search=si.value;render();const n=document.getElementById('sinput');n.focus();n.setSelectionRange(n.value.length,n.value.length)});if(!S.search)setTimeout(()=>si.focus(),50)}
+  const ed=screen.querySelector('textarea[data-edit]');
+  if(ed){const fit=()=>{ed.style.height='0';ed.style.height=ed.scrollHeight+'px'};fit();ed.focus();const c=S.caret??ed.value.length;ed.setSelectionRange(c,c);S.caret=null;
+    ed.scrollIntoView({block:'nearest'});const sc=ed.closest('.scroll');if(sc){const bottom=ed.getBoundingClientRect().bottom,limit=screen.getBoundingClientRect().bottom-262-49-40;if(bottom>limit)sc.scrollTop+=bottom-limit}
+    ed.addEventListener('input',()=>{findBlock(ed.dataset.edit).block.text=ed.value;fit();suggest(ed)});
+    ed.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();split(ed)}if(e.key==='Backspace'&&ed.selectionStart===0&&ed.selectionEnd===0){e.preventDefault();mergeUp(ed)}if(e.key==='Escape'){S.editing=false;S.focusId=null;render()}});
+    suggest(ed)}
+  bindPull();
+  placeAudit();
+}
+
+/* ---------- editing ---------- */
+function suggest(ed){
+  const box=document.getElementById('sugg');if(!box)return;
+  const before=ed.value.slice(0,ed.selectionStart);let m,items=[];
+  if((m=before.match(/\[\[([^\]]*)$/))) items=PAGES.filter(p=>!p.journal&&p.title.toLowerCase().includes(m[1].toLowerCase())).slice(0,6).map(p=>({label:p.title,ins:`[[${p.title}]]`,start:before.length-m[0].length}));
+  else if((m=before.match(/(^|\s)#(\w*)$/))) items=TAGS.filter(t=>t.startsWith(m[2].toLowerCase())).map(t=>({label:'#'+t,ins:`#${t} `,tag:true,start:before.length-m[2].length-1}));
+  box.style.display=items.length?'flex':'none';
+  box.innerHTML=items.map((it,k)=>`<span class="${it.tag?'t':''}" data-k="${k}">${esc(it.label)}</span>`).join('');
+  box.onclick=e=>{const k=e.target.dataset.k;if(k==null)return;const it=items[k];const f=findBlock(ed.dataset.edit);const after=ed.value.slice(ed.selectionStart).replace(/^\]\]/,'');f.block.text=ed.value.slice(0,it.start)+it.ins+after;S.caret=it.start+it.ins.length;render()};
+}
+function split(ed){const f=findBlock(ed.dataset.edit);const c=ed.selectionStart;const rest=ed.value.slice(c);f.block.text=ed.value.slice(0,c);const nb=B(f.block.depth,rest);f.page.blocks.splice(f.i+1+descendants(f.page.blocks,f.i).length*0,0,nb);S.focusId=nb.id;S.caret=0;render()}
+function mergeUp(ed){const f=findBlock(ed.dataset.edit);if(f.i===0)return;const prev=f.page.blocks[f.i-1];S.caret=prev.text.length;prev.text+=f.block.text;f.page.blocks.splice(f.i,1);S.focusId=prev.id;render()}
+function appendTo(page,task=null){const nb=B(0,'',task);page.blocks.push(nb);S.editing=true;S.focusId=nb.id;render()}
+
+/* ---------- pull to search ---------- */
+function bindPull(){
+  const sc=screen.querySelector('#jscroll')||screen.querySelector('.lib .scroll');
+  if(!sc||S.overlay||S.editing)return;
+  const pull=document.getElementById('pull'),txt=document.getElementById('pulltxt');let acc=0,timer;
+  const set=v=>{acc=Math.max(0,Math.min(210,v));pull.style.height=Math.min(46,acc/3)+'px';pull.style.opacity=Math.min(1,acc/150);txt.textContent=acc>=150?'Release to search':'Pull to search'};
+  const release=()=>{if(acc>=150){S.history.push(snapshot());S.overlay='search';S.search='';render()}else set(0)};
+  sc.addEventListener('wheel',e=>{if(sc.scrollTop<=0&&e.deltaY<0){e.preventDefault();set(acc-e.deltaY*.55);clearTimeout(timer);timer=setTimeout(release,220)}else if(acc){set(0)}},{passive:false});
+  let y0=null;sc.addEventListener('pointerdown',e=>{if(sc.scrollTop<=0)y0=e.clientY});sc.addEventListener('pointermove',e=>{if(y0!=null&&e.buttons)set((e.clientY-y0)*.55)});window.addEventListener('pointerup',()=>{if(y0!=null){y0=null;release()}},{once:true});
+}
+
+/* ---------- task swipe ---------- */
+let swipe=null;
+screen.addEventListener('pointerdown',e=>{const fg=e.target.closest('.trow .fg');if(!fg||e.target.closest('.ring'))return;swipe={fg,x0:e.clientX,dx:0,id:fg.dataset.id,moved:false,t:Date.now()};swipe.lp=setTimeout(()=>{if(!swipe.moved){S.sheet='task';S.sheetTarget=swipe.id;swipe=null;render()}},500)});
+window.addEventListener('pointermove',e=>{if(!swipe)return;const dx=Math.max(0,Math.min(160,e.clientX-swipe.x0));if(Math.abs(e.clientX-swipe.x0)>8){swipe.moved=true;clearTimeout(swipe.lp)}swipe.dx=dx;swipe.fg.style.transform=`translateX(${dx}px)`;const u=swipe.fg.previousElementSibling;const p=Math.min(1,dx/88);u.style.opacity=p;u.firstElementChild.style.transform=`rotate(${p*180}deg)`;u.parentElement.style.background=dx>0?'var(--acc-c)':''});
+window.addEventListener('pointerup',()=>{if(!swipe)return;clearTimeout(swipe.lp);const s=swipe;swipe=null;s.fg.style.transition='transform 260ms';s.fg.style.transform='';if(s.dx>=88){setTimeout(()=>{cycle(s.id)},260)}else if(!s.moved&&Date.now()-s.t<500){s.fg.dataset.tap='1'}});
+function setTask(id,state){const f=findBlock(id);S.lastChange={id,prev:f.block.task};f.block.task=state||null;S.undoVisible=true;clearTimeout(setTask.t);setTask.t=setTimeout(()=>{S.undoVisible=false;render()},8000)}
+function cycle(id){const f=findBlock(id);const next={TODO:'DOING',DOING:'DONE',DONE:'TODO',WAITING:'DOING',CANCELED:'TODO'}[f.block.task];setTask(id,next);render()}
+
+/* ---------- events ---------- */
+let tapTimer=null;
+screen.addEventListener('click',e=>{
+  const el=e.target.closest('[data-act]');if(!el)return;
+  const a=el.dataset.act,v=el.dataset.v,id=el.dataset.id;
+  switch(a){
+    case 'tab': if(S.tab!==v){S.tab=v;S.dockHidden=false;S.history=[];render()} break;
+    case 'settings': go({overlay:'settings'});S.settings='MAIN';render(); break;
+    case 'search': go({overlay:'search'});S.search=''; render(); break;
+    case 'back': back(); break;
+    case 'pagemore': S.sheet='page';render(); break;
+    case 'write':
+      if(S.overlay==='page'){const p=pageById(S.pageId);if(S.zoomId){const zi=p.blocks.findIndex(b=>b.id===S.zoomId);const nb=B(p.blocks[zi].depth+1,'');p.blocks.splice(zi+1+descendants(p.blocks,zi).length,0,nb);S.editing=true;S.focusId=nb.id;render()}else appendTo(p)}
+      else{S.tab='JOURNAL';appendTo(journalPages()[0])} break;
+    case 'addtask': S.tab='JOURNAL';S.overlay=null;appendTo(journalPages()[0],'TODO'); break;
+    case 'blocktext':
+      if(e.target.closest('.lnk,.tag'))break;
+      if(S.editing){S.focusId=id;render();break}
+      clearTimeout(tapTimer);tapTimer=setTimeout(()=>snack('Double-tap block or tap the pen to edit'),260); break;
+    case 'bullet':{const f=findBlock(id);if(f.block.task){S.sheet='task';S.sheetTarget=id;render()}else if(hasChildren(f.page.blocks,f.i)){f.block.collapsed=!f.block.collapsed;render()}else go({overlay:'page',pageId:f.page.id,zoomId:id});break}
+    case 'link': openPageTitle(v); break;
+    case 'tag': go({overlay:null,tab:'TASKS'});S.tag=v;S.filter='ALL';render(); break;
+    case 'open': go({overlay:'page',pageId:v,zoomId:null}); break;
+    case 'create': openPageTitle(S.search.trim()); break;
+    case 'sclear': S.search='';render(); break;
+    case 'tagchip': S.tag=v||null;render(); break;
+    case 'filter': S.filter=v;render(); break;
+    case 'ring':{const f=findBlock(id);setTask(id,f.block.task==='DONE'?'TODO':'DONE');render();break}
+    case 'taskrow': if(el.dataset.tap){delete el.dataset.tap;go({overlay:'page',pageId:el.dataset.page,zoomId:null})} break;
+    case 'undo': if(S.lastChange){findBlock(S.lastChange.id).block.task=S.lastChange.prev;S.lastChange=null}S.undoVisible=false;S.snack=null;render(); break;
+    case 'lib': S.lib=v;render(); break;
+    case 'calday': S.cal=v;render(); break;
+    case 'caltoday': S.cal=iso(TODAY);render(); break;
+    case 'calopen':{const p=PAGES.find(p=>p.journal===S.cal);if(p)go({overlay:'page',pageId:p.id,zoomId:null});else snack('Opens as a pending journal');break}
+    case 'closesheet': S.sheet=null;render(); break;
+    case 'setstatus': setTask(S.sheetTarget,v);S.sheet=null;render(); break;
+    case 'editpage':{S.sheet=null;const p=pageById(S.pageId);if(p.blocks.length){S.editing=true;S.focusId=p.blocks[0].id;render()}else appendTo(p);break}
+    case 'fav':{const p=pageById(S.pageId);p.fav=!p.fav;S.sheet=null;render();break}
+    case 'docmode':{const p=pageById(S.pageId);p.doc=!p.doc;S.sheet=null;render();break}
+    case 'sroute': S.settings=v;render(); break;
+    case 'theme': S.theme=v==='system'?'dark':v;render(); break;
+    case 'warm': S.surface=S.surface==='warm'?'pure':'warm';render(); break;
+    case 'accent': S.accent=v;S.wallpaper=false;render(); break;
+    case 'wallpaper': S.wallpaper=true;render(); break;
+    case 'syncon': S.syncOn=true;render(); break;
+    case 'syncoff': S.syncOn=false;S.sheet=null;render(); break;
+    case 'turnoff': S.sheet='turnoff';render(); break;
+    case 'addtree': S.sheet='addtree';render(); break;
+    case 'tree': break;
+    case 'syncnow': snack('Up to date'); break;
+    case 'donediting': S.editing=false;S.focusId=null;render(); break;
+    case 'indent': case 'outdent':{const f=findBlock(S.focusId);const max=f.i>0?f.page.blocks[f.i-1].depth+1:0;f.block.depth=Math.max(0,Math.min(max,f.block.depth+(a==='indent'?1:-1)));render();break}
+    case 'up': case 'down':{const f=findBlock(S.focusId);const j=f.i+(a==='up'?-1:1);if(j>=0&&j<f.page.blocks.length){const bs=f.page.blocks;[bs[f.i],bs[j]]=[bs[j],bs[f.i]]}render();break}
+    case 'toggletask':{const f=findBlock(S.focusId);f.block.task=f.block.task?null:'TODO';render();break}
+    case 'ins':{const f=findBlock(S.focusId);const ed=screen.querySelector('textarea[data-edit]');const c=ed.selectionStart;f.block.text=f.block.text.slice(0,c)+(v==='[['?'[[]]':v)+f.block.text.slice(c);S.caret=c+v.length;render();break}
+  }
+});
+screen.addEventListener('dblclick',e=>{const el=e.target.closest('[data-act="blocktext"]');if(!el)return;clearTimeout(tapTimer);S.snack=null;S.editing=true;S.focusId=el.dataset.id;render()});
+screen.addEventListener('mousedown',e=>{if(e.target.closest('.acc-bar,.sugg'))e.preventDefault()});
+
+/* ---------- audit ---------- */
+const ISSUES = [
+  ['Header surface changes per tab','Journal, Library and pages put the header on the darker surfaceContainerLow with a divider. Tasks and Settings put it on surface with no divider.'],
+  ['Three header systems','A custom inline header (28 → 20), a 50 dp sub-page bar with a chevron, and Material LargeTopAppBar in Settings with a different back arrow.'],
+  ['Title sizes drift','Screen titles are 28, page titles 26, zoomed blocks 22, journal days 19, sheet titles 16 or 20. The same role gets a different size on each screen.'],
+  ['Corner radii: 12 values','6, 8, 10, 12, 14, 16, 17, 20, 22, 24 and 28, plus full pills. Cards are 16 in the Library and 28 in Sync.'],
+  ['Type off the scale','The app uses 11, 11.5, 12, 12.5, 13, 13.5, 14, 14.5, 15, 15.5, 16, 17.5, 19, 20, 22, 24, 26 and 28. DESIGN.md allows 9 steps.'],
+  ['Five selection controls','Dock pill, bordered tag chips, a floating status pill, underline tabs and a segmented theme toggle. Each has its own height (34 / 36 / 40 / 56 / 68), shape and fill.'],
+  ['Section labels disagree','Settings labels are 14 semibold in the accent colour. Elsewhere they are 12 medium tertiary (Recent, Linked references), and the Library has none.'],
+  ['Accent used as decoration','Settings labels, icon badges, the sync hero, the calendar selection and the dock pill are all accent. DESIGN.md keeps the accent for links, the caret and in-progress items.'],
+  ['Five list-row styles','Library rows are 52 dp and transparent, search rows are about 46 dp, task rows are filled cards, settings rows are 56–72 dp with 40 dp badges, and sheet rows are 50 dp with radius 14.'],
+  ['No shared left edge','Text starts at 20 (header), 28 (library), 32 (settings labels), 48 (blocks), 56 (search), 62 (tasks) and 88 (settings rows).'],
+  ['Heavy bottom chrome','A 68 dp dock beside a 68 dp FAB. On Tasks a status pill floats above both, with an undo bubble next to it. The snackbar offset changes per screen (64 / 70 / 86 / 146).'],
+  ['Sheets differ','Task and page sheets use surfaceContainer with a 16 semibold title. The tree sheet uses surfaceContainerHigh with a 20 regular title and inset groups.'],
+  ['Empty states differ','"Tap the pen to start writing today…" (15, left), "Tap here to start writing…" (15, inset 4), "Nothing here" (15, centred at 72), "No pages yet" (14, left at 40).'],
+  ['Two icon families','Filled editorial canvas icons (dock, search, pen) sit next to 1.8-stroke line icons (gear, back, settings) at sizes from 15 to 32.'],
+];
+let hoverIssue=null;
+function placeAudit(){
+  const layer=document.getElementById('audit');if(!layer)return;
+  if(!S.audit){layer.innerHTML='';return}
+  const r0=screen.getBoundingClientRect();const seen={};let h='';
+  screen.querySelectorAll('[data-issue]').forEach(el=>{
+    const n=el.dataset.issue;if(!n)return;const r=el.getBoundingClientRect();
+    if(r.width===0||r.bottom<r0.top||r.top>r0.bottom)return;
+    const hl=hoverIssue===n?'hl':'';
+    h+=`<div class="box ${hl}" style="left:${r.left-r0.left}px;top:${r.top-r0.top}px;width:${r.width}px;height:${r.height}px"></div>`;
+    if(!seen[n]){seen[n]=1;h+=`<div class="num ${hl}" style="left:${r.left-r0.left}px;top:${r.top-r0.top}px">${n}</div>`}
+  });
+  layer.className='audit'+(hoverIssue?' focus':'');layer.innerHTML=h;
+  document.querySelectorAll('.issues li').forEach(li=>li.classList.toggle('off',!seen[li.dataset.n]&&!['5','10'].includes(li.dataset.n)));
+}
+
+/* ---------- studio panel ---------- */
+const PRESETS = [
+  ['Journal',()=>reset({})],
+  ['Journal · editing',()=>{reset({});S.editing=true;S.focusId=PAGES[0].blocks[8].id}],
+  ['Tasks',()=>reset({tab:'TASKS'})],
+  ['Tasks · #pith',()=>reset({tab:'TASKS',tag:'pith'})],
+  ['Library · Journals',()=>reset({tab:'LIBRARY',lib:'JOURNALS'})],
+  ['Library · Pages',()=>reset({tab:'LIBRARY',lib:'PAGES'})],
+  ['Library · Tags',()=>reset({tab:'LIBRARY',lib:'TAGS'})],
+  ['Page',()=>reset({overlay:'page',pageId:'pith'})],
+  ['Zoomed block',()=>reset({overlay:'page',pageId:'j21',zoomId:PAGES[0].blocks[1].id})],
+  ['Document view',()=>reset({overlay:'page',pageId:'reading'})],
+  ['Empty page',()=>{const p=PAGES.find(p=>p.title==='Untitled')||(PAGES.push({id:'untitled',title:'Untitled',blocks:[]}),PAGES.at(-1));reset({overlay:'page',pageId:p.id})}],
+  ['Search',()=>reset({overlay:'search'})],
+  ['Search · results',()=>reset({overlay:'search',search:'sync'})],
+  ['Settings',()=>reset({overlay:'settings'})],
+  ['Sync · off',()=>reset({overlay:'settings',settings:'SYNC',syncOn:false})],
+  ['Sync · on',()=>reset({overlay:'settings',settings:'SYNC',syncOn:true})],
+  ['Task status sheet',()=>reset({sheet:'task',sheetTarget:PAGES[0].blocks[1].id})],
+  ['Page actions sheet',()=>reset({overlay:'page',pageId:'pith',sheet:'page'})],
+  ['Add tree sheet',()=>reset({overlay:'settings',sheet:'addtree'})],
+  ['Turn off sync dialog',()=>reset({overlay:'settings',settings:'SYNC',syncOn:true,sheet:'turnoff'})],
+];
+let preset='Journal';
+function reset(o){Object.assign(S,{tab:'JOURNAL',lib:'JOURNALS',overlay:null,pageId:null,zoomId:null,settings:'MAIN',editing:false,focusId:null,sheet:null,sheetTarget:null,tag:null,filter:'ALL',search:'',history:[],snack:null,dockHidden:false,undoVisible:false},o);if(o.overlay)S.history=[{overlay:null,pageId:null,zoomId:null,tab:o.tab||'JOURNAL'}]}
+function renderPanel(){
+  const p=document.getElementById('panel');
+  const accentDots=Object.entries(PALETTES).map(([k,v])=>`<i class="${!S.wallpaper&&S.accent===k?'on':''}" style="background:${S.theme==='dark'?v.dA:v.lA}" data-p="accent" data-v="${k}" title="${v.label}"></i>`).join('')+`<i class="${S.wallpaper?'on':''}" style="background:${S.theme==='dark'?WALLPAPER.dA:WALLPAPER.lA}" data-p="wallpaper" title="Wallpaper"></i>`;
+  p.innerHTML=`<div><h1>pith Android: current UI</h1><p class="lede">Rebuilt from the Compose code in <code>apps/android</code>: same tokens, sizes, copy and behaviour. Tap around: the dock, the pen, bullets, task rings (swipe right to cycle, hold for status), links, #tags, ⋯, the gear or tree badge. Double-tap a block to edit. Scroll up at the top of Journal or Library to pull to search.</p></div>
+  <div><h2>Screens</h2><div class="pgrid">${PRESETS.map(([n])=>`<span class="pbtn2 ${preset===n?'on':''}" data-p="preset" data-v="${n}">${n}</span>`).join('')}</div></div>
+  <div><h2>Appearance</h2>
+    <div class="prow"><span>Theme</span><span class="seg">${['dark','light'].map(t=>`<span class="${S.theme===t?'on':''}" data-p="theme" data-v="${t}">${t[0].toUpperCase()+t.slice(1)}</span>`).join('')}</span></div>
+    <div class="prow"><span>Surface</span><span class="seg">${[['warm','Warm'],['pure','True B&W']].map(([k,l])=>`<span class="${S.surface===k?'on':''}" data-p="surface" data-v="${k}">${l}</span>`).join('')}</span></div>
+    <div class="prow"><span>Accent</span><span class="pswatches">${accentDots}</span></div>
+    <div class="prow"><span>Trees</span><span class="seg">${[1,2].map(n=>`<span class="${S.trees===n?'on':''}" data-p="trees" data-v="${n}">${n===1?'One':'Two'}</span>`).join('')}</span></div>
+  </div>
+  <div><div class="prow" style="margin-bottom:10px"><h2 style="margin:0">Inconsistencies</h2><span class="toggle ${S.audit?'on':''}" data-p="audit"><i></i>Mark on screen</span></div>
+  <ul class="issues">${ISSUES.map(([t,d],k)=>`<li data-n="${k+1}"><span class="n">${k+1}</span><span><b>${t}</b><small>${d}</small></span></li>`).join('')}</ul></div>`;
+  document.getElementById('caption').textContent=`412 × 892 dp · ${S.theme} · ${S.surface==='warm'?'warm':'true B&W'} · ${S.wallpaper?'wallpaper':PALETTES[S.accent].label.toLowerCase()}`;
+  placeAudit();
+}
+document.getElementById('panel').addEventListener('click',e=>{
+  const el=e.target.closest('[data-p]');if(!el)return;const v=el.dataset.v;
+  switch(el.dataset.p){
+    case 'preset': preset=v;PRESETS.find(x=>x[0]===v)[1]();break;
+    case 'theme': S.theme=v;break; case 'surface': S.surface=v;break;
+    case 'accent': S.accent=v;S.wallpaper=false;break; case 'wallpaper': S.wallpaper=true;break;
+    case 'trees': S.trees=+v;break; case 'audit': S.audit=!S.audit;break;
+  }
+  render();
+});
+document.getElementById('panel').addEventListener('mouseover',e=>{const li=e.target.closest('.issues li');const n=li?li.dataset.n:null;if(n!==hoverIssue){hoverIssue=n;placeAudit()}});
+document.getElementById('panel').addEventListener('mouseleave',()=>{hoverIssue=null;placeAudit()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!screen.querySelector('textarea'))back()});
+render();
+</script>
+</body>
+</html>
